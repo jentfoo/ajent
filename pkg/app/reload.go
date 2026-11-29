@@ -138,6 +138,10 @@ type reloadDeps struct {
 	running func() bool                           // nil skips the check
 	project func([]agent.ProjectInstruction) bool // system-block instructions; false while a turn runs
 	startup startupKeys                           // values as of the last start or reload
+	// discovery stands in for the bare goroutine running one model-discovery pass;
+	// tests run it inline so its cache write cannot land after the environment it
+	// reads has moved on. Nil spawns a goroutine.
+	discovery func(func())
 }
 
 // Reload re-reads config.json, models.json, mcp.json and AGENTS.md and re-applies
@@ -206,7 +210,7 @@ func (c *uiConsole) reloadModels(s config.Settings) {
 	} else if s.Model != "" { // a stale active model keeps serving by design; a named one warns
 		c.ui.Notify("model: configured default unavailable: "+rerr.Error(), tui.LevelWarn)
 	}
-	go func() {
+	pass := func() {
 		notify := func(msg string, warn bool) { c.ui.Notify(msg, levelOf(warn)) }
 		added := c.reg.RefreshModels(notify, true) // ignore cache age: an edit shows up without a restart
 		if c.ui == nil {
@@ -217,7 +221,12 @@ func (c *uiConsole) reloadModels(s config.Settings) {
 			msg = "discovered " + strconv.Itoa(added) + " more; " + msg
 		}
 		c.ui.NotifyKeyed("models", msg, tui.LevelInfo)
-	}()
+	}
+	if c.reload.discovery != nil {
+		c.reload.discovery(pass)
+	} else {
+		go pass()
+	}
 }
 
 // reloadSettings re-applies the merged settings live objects can take on the

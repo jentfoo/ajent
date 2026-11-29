@@ -18,10 +18,17 @@ import (
 	"github.com/jentfoo/ajent/pkg/tui"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/go-analyze/bulk"
 )
 
-const reloadModelsJSON = `{"providers":{"anthropic":{"apiKeyEnv":"TEST_API_KEY","models":[
+const reloadModelsJSON = `{"providers":{"anthropic":{"apiKeyEnv":"TEST_API_KEY","discover":false,"models":[
 	{"id":"alpha","contextWindow":100000},{"id":"beta","contextWindow":200000}]}}}`
+
+// runDiscoveryInline executes the background discovery pass on the caller's
+// goroutine, so its cache write lands while AJENT_HOME still points at this
+// test's home instead of leaking into a later one.
+func runDiscoveryInline(pass func()) { pass() }
 
 // newReloadConsole builds a console over a temp AJENT_HOME holding the given
 // config.json body, plus a two-model models.json.
@@ -61,7 +68,7 @@ func newReloadConsole(t *testing.T, cfg string) *uiConsole {
 		lane:   newStateLane(),
 		q:      newSteerQueue(nil, nil, nil, nil, nil), // offer/stopDrain fake a live drain
 		starts: newStartState(true),                    // the base block is committed, refreshBase applies
-		reload: reloadDeps{startup: startupKeysOf(set.Settings())},
+		reload: reloadDeps{startup: startupKeysOf(set.Settings()), discovery: runDiscoveryInline},
 	}
 }
 
@@ -101,7 +108,7 @@ func TestUIConsoleReload(t *testing.T) {
 	t.Run("adopts_widened_window", func(t *testing.T) {
 		c := newReloadConsole(t, `{}`) // no config model: the registry's default stays live
 
-		writeUserModels(t, `{"providers":{"anthropic":{"apiKeyEnv":"TEST_API_KEY","models":[
+		writeUserModels(t, `{"providers":{"anthropic":{"apiKeyEnv":"TEST_API_KEY","discover":false,"models":[
 			{"id":"alpha","contextWindow":400000}]}}}`)
 		require.NoError(t, c.Reload(t.Context()))
 		assert.Equal(t, 400000, c.st.Model.ContextWindow) // agent state rebases too
@@ -212,18 +219,13 @@ func TestUIConsoleReloadDiscovery(t *testing.T) {
 	log.attach(c.ui.hub)
 
 	require.NoError(t, c.Reload(t.Context()))
-	assert.Eventually(t, func() bool { return len(c.reg.Models()) == 2 },
-		5*time.Second, 10*time.Millisecond) // a fresh cache entry alone would keep "cached"
+	assert.Len(t, c.reg.Models(), 2) // a fresh cache entry alone would keep "cached"
 	assert.Equal(t, 1, hits)
 
-	assert.Eventually(t, func() bool {
-		for _, row := range log.noticesSeen() {
-			if strings.Contains(row, "model discovery finished: 2 models known") {
-				return true
-			}
-		}
-		return false
-	}, 5*time.Second, 10*time.Millisecond)
+	finished := bulk.SliceFilter(func(row string) bool {
+		return strings.Contains(row, "model discovery finished: 2 models known")
+	}, log.noticesSeen())
+	assert.NotEmpty(t, finished)
 }
 
 func TestStartupKeysChanged(t *testing.T) {
