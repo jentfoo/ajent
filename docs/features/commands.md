@@ -133,7 +133,7 @@ of repeating it.
 | `/tools` | none | open the tool picker for this session (rules below) |
 | `/session` | `[name]` | bare reports the current name or says the session is unnamed. With a name, name it so `ajent --resume <name>` finds it later. A malformed or already-taken name is a warning notice (`sessions.md`) |
 | `/mcp` | `[connect\|disconnect\|logs\|reload] [name]` | bare prints the server table (state, transport, tool count, latency). The verbs connect, disconnect, show logs and re-read `mcp.json` live (`mcp.md`) |
-| `/reload` | none | re-read `config.json`, `models.json`, `mcp.json` and `AGENTS.md` into the running session. Tools a reload discovers arrive disabled until `/tools` enables them |
+| `/reload` | none | re-read `config.json`, `models.json`, `mcp.json` and `AGENTS.md` into the running session, re-polling model discovery past each provider's cache age (`models.md`). Tools a reload discovers arrive disabled until `/tools` enables them |
 | `/agents` | `[list\|stop <id>\|all]` | bare lists every sub-agent job (id, status, elapsed, task). `stop` cancels one id or all in-flight ones (`agents.md`) |
 | `/settings` | `[section]` | open the settings menu. A section name jumps straight to that editor and returns, while bare stays in the menu until dismissed |
 | `/update` | none | check for a newer release and reinstall it, reporting by notice while you keep typing (`cli.md`) |

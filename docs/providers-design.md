@@ -589,7 +589,8 @@ setup wizard's probe for a custom URL of unknown family.
 Refetch is conditional on `ETag` / `Last-Modified`, and a `304` keeps the models and
 only bumps the check time. Results cache to a file under the config dir. Time to
 live is generous for hosted catalogues and short for local servers, whose loaded
-model changes far more often.
+model changes far more often. `/reload` runs its pass with the time to live
+ignored, so an edited server shows up without a restart.
 
 Discovery **never blocks startup and is never fatal**: `NewRegistry` is cache
 only, `Registry.Refresh` runs in the background, and a provider that fails keeps

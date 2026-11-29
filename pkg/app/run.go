@@ -171,7 +171,7 @@ func Run(o RunOptions) int {
 			return // nothing configured yet, the setup wizard owns the first provider
 		}
 		notify := func(msg string, warn bool) { ui.Notify(msg, levelOf(warn)) }
-		if added := reg.RefreshModels(notify); added > 0 {
+		if added := reg.RefreshModels(notify, false); added > 0 {
 			ui.NotifyKeyed("models", "discovered "+strconv.Itoa(added)+" more models", tui.LevelInfo)
 		}
 	}()

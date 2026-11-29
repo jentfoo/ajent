@@ -504,14 +504,15 @@ func (r *Registry) Refresh(ctx context.Context, opts DiscoverOptions) (map[strin
 // endpoint cannot leave it running for the life of the process.
 const DiscoverTimeout = 30 * time.Second
 
-// RefreshModels runs one discovery pass bounded by DiscoverTimeout, saves the
-// resulting cache, and reports pass warnings and cache-write failures through
-// notify. It returns how many models the pass added.
-func (r *Registry) RefreshModels(notify func(msg string, warn bool)) int {
+// RefreshModels runs one discovery pass bounded by DiscoverTimeout and saves the
+// resulting cache, reporting pass warnings and cache-write failures through
+// notify. With force, providers re-poll even when their cached entry is still
+// fresh. It returns how many models the pass added.
+func (r *Registry) RefreshModels(notify func(msg string, warn bool), force bool) int {
 	ctx, cancel := context.WithTimeout(context.Background(), DiscoverTimeout)
 	defer cancel()
 	before := len(r.Models())
-	cache, warnings := r.Refresh(ctx, DiscoverOptions{})
+	cache, warnings := r.Refresh(ctx, DiscoverOptions{Force: force})
 	for _, w := range warnings {
 		notify(w, true)
 	}

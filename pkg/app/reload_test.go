@@ -2,9 +2,13 @@ package app
 
 import (
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
@@ -184,6 +188,42 @@ func TestUIConsoleReload(t *testing.T) {
 		require.Error(t, c.Reload(t.Context()))
 		assert.Equal(t, llm.LevelLow, c.st.Reasoning.Level)
 	})
+}
+
+func TestUIConsoleReloadDiscovery(t *testing.T) {
+	// not parallel: t.Setenv pins AJENT_HOME
+
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits++
+		_, _ = w.Write([]byte(`{"data":[{"id":"m-one"},{"id":"m-two"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	c := newReloadConsole(t, `{}`)
+	writeUserModels(t, `{"providers":{"openrouter":{"baseUrl":"`+srv.URL+`"}}}`)
+	file, _, err := llm.LoadUserFile()
+	require.NoError(t, err)
+	fresh := time.Now().Add(-time.Second).UnixMilli() // inside every TTL
+	c.reg.Load(file, map[string]llm.CacheEntry{"openrouter": {
+		Models: []llm.ModelConfig{{ID: "cached"}}, CheckedAt: fresh,
+	}})
+	log := &emitLog{}
+	log.attach(c.ui.hub)
+
+	require.NoError(t, c.Reload(t.Context()))
+	assert.Eventually(t, func() bool { return len(c.reg.Models()) == 2 },
+		5*time.Second, 10*time.Millisecond) // a fresh cache entry alone would keep "cached"
+	assert.Equal(t, 1, hits)
+
+	assert.Eventually(t, func() bool {
+		for _, row := range log.noticesSeen() {
+			if strings.Contains(row, "model discovery finished: 2 models known") {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 10*time.Millisecond)
 }
 
 func TestStartupKeysChanged(t *testing.T) {

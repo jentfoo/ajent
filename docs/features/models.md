@@ -207,8 +207,8 @@ Endpoint behavior worth knowing:
 At startup ajent refreshes every provider quietly: models discovery adds show
 up as one notice (`discovered N more models`). The active pointer survives a
 refresh in place, so new window or capability data take effect without a
-restart. `/reload` re-reads the file against the live session too (see
-`commands.md`).
+restart. `/reload` re-polls every provider regardless of cache age and reports
+when all have been polled (see `commands.md`).
 
 ## Reasoning levels
 

@@ -174,7 +174,7 @@ func (c *uiConsole) Reload(ctx context.Context) error {
 }
 
 // reloadModels re-reads models.json and config overrides onto the live registry,
-// then starts background discovery so a newly added provider lists its models
+// then starts background discovery so an edited server lists its new models
 // without blocking the command.
 func (c *uiConsole) reloadModels(s config.Settings) {
 	if c.reg == nil {
@@ -208,9 +208,15 @@ func (c *uiConsole) reloadModels(s config.Settings) {
 	}
 	go func() {
 		notify := func(msg string, warn bool) { c.ui.Notify(msg, levelOf(warn)) }
-		if added := c.reg.RefreshModels(notify); added > 0 && c.ui != nil {
-			c.ui.NotifyKeyed("models", "discovered "+strconv.Itoa(added)+" more models", tui.LevelInfo)
+		added := c.reg.RefreshModels(notify, true) // ignore cache age: an edit shows up without a restart
+		if c.ui == nil {
+			return
 		}
+		msg := "model discovery finished: " + strconv.Itoa(len(c.reg.Models())) + " models known"
+		if added > 0 {
+			msg = "discovered " + strconv.Itoa(added) + " more; " + msg
+		}
+		c.ui.NotifyKeyed("models", msg, tui.LevelInfo)
 	}()
 }
 
