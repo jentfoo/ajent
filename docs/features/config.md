@@ -129,7 +129,7 @@ unbounded. Keys are `tools.limits.<tool>.lines` and `.bytes`:
 | `tools.limits.ls` | 500 / unbounded | `AJENT_TOOLS_LIMITS_LS_LINES` |
 | `tools.limits.git` | unbounded (shared by all four `git_*` readers) | `AJENT_TOOLS_LIMITS_GIT_*` |
 | `tools.limits.other` | unbounded (MCP and extension tools without their own bound) | `AJENT_TOOLS_LIMITS_OTHER_*` |
-| `tools.limits.refInject` | 500 lines / 131072 bytes, per `@path` reference | `AJENT_TOOLS_LIMITS_REFINJECT_*` |
+| `tools.limits.refInject` | 2000 lines / 131072 bytes, per `@path` reference | `AJENT_TOOLS_LIMITS_REFINJECT_*` |
 | `tools.limits.refTotal` | unbounded lines / 131072 bytes across all `@path` content | `AJENT_TOOLS_LIMITS_REFTOTAL_*` |
 
 ## Permissions

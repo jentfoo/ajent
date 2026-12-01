@@ -32,7 +32,7 @@ var (
 	otherOutput = Limit{Lines: 200, Bytes: 64 << 10} // MCP and any tool without its own bound
 	// refInject bounds a single @file injected in full, above either axis the
 	// reference being annotated with its shape instead so the model reads it explicitly.
-	refInject = Limit{Lines: 500, Bytes: 128 << 10}
+	refInject = Limit{Lines: 2000, Bytes: 128 << 10}
 	// refTotal caps total bytes for one message's references, and once reached the rest
 	// annotate rather than silently dropping a file.
 	refTotal = Limit{Bytes: 128 << 10}

@@ -97,7 +97,7 @@ Rules worth knowing:
   already in context unchanged since its last injection is never duplicated.
   Re-expanding an annotated reference replaces its measurement instead of
   stacking a second one
-- defaults: one reference up to 500 lines / 128kb, 128kb total per message.
+- defaults: one reference up to 2000 lines / 128kb, 128kb total per message.
   Above either bound the reference annotates. `tools.limits.refInject` and
   `tools.limits.refTotal` re-tune both (`config.md`)
 One invariant spans both user-initiated forms: `!` runs and `@` references go

@@ -719,7 +719,7 @@ func writeBigLines(t *testing.T, dir string, name string) {
 	t.Helper()
 
 	var b strings.Builder
-	for i := 0; i < 600; i++ {
+	for i := 0; i < tools.RefInjectLimit().Lines+100; i++ {
 		b.WriteString("line\n")
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(b.String()), 0o600))
