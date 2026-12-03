@@ -158,7 +158,7 @@ func buildAnthropicBody(req Request) ([]byte, error) {
 		Stream:    true,
 	}
 	if len(req.System) > 0 {
-		body.System = []antBlock{{Type: antTypeText, Text: blocksText(req.System)}}
+		body.System = []antBlock{{Type: antTypeText, Text: BlocksText(req.System)}}
 	}
 	if len(req.Tools) > 0 {
 		body.Tools = anthropicTools(req.Tools, caps, deferred)

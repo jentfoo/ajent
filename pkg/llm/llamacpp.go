@@ -72,7 +72,7 @@ func parseLlamaProps(body []byte) ([]ModelConfig, error) {
 }
 
 // countBlocks renders a message's content into token-countable text, including
-// tool calls and results that blocksText skips. Images contribute a size marker.
+// tool calls and results that BlocksText skips. Images contribute a size marker.
 func countBlocks(blocks BlockList) string {
 	var b strings.Builder
 	for _, blk := range blocks {
@@ -118,7 +118,7 @@ func (p *compatProvider) CountTokens(ctx context.Context, req Request) (int, err
 	}
 	req = Prepare(req)
 	var text strings.Builder
-	text.WriteString(blocksText(req.System))
+	text.WriteString(BlocksText(req.System))
 	for _, m := range req.Messages {
 		text.WriteString(countBlocks(m.Content))
 	}

@@ -3,6 +3,10 @@
 // I/O: it defines the File and CacheEntry shapes and their JSON schema, while
 // reading, writing, file names and paths belong to the harness. NewRegistry
 // performs no I/O either.
+//
+// Message's serialized shape is a persistence contract: stable across SDK
+// versions, a change to it is a migration for every harness that stores
+// messages. Where and how messages are stored is the harness's.
 package llm
 
 import (
@@ -15,7 +19,7 @@ import (
 type Role string
 
 const (
-	RoleSystem    Role = "system"
+	RoleSystem    Role = "system" // in Messages, see Request.System
 	RoleUser      Role = "user"
 	RoleAssistant Role = "assistant"
 	RoleTool      Role = "tool"
@@ -52,6 +56,10 @@ type Origin struct {
 type Message struct {
 	Role    Role      `json:"role"`
 	Content BlockList `json:"content"`
+	// Meta is harness-owned data riding with the message, never sent to a
+	// provider. Values must be JSON-serialisable; decoding yields what
+	// encoding/json produces (numbers as float64).
+	Meta map[string]any `json:"meta,omitempty"`
 
 	Origin *Origin    `json:"-"` // producing endpoint identity, rebuild only
 	Stop   StopReason `json:"-"` // terminating stop reason, rebuild only

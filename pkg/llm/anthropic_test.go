@@ -335,6 +335,14 @@ func TestBuildAnthropicBody(t *testing.T) {
 		return m
 	}
 
+	t.Run("system_message_in_messages_is_dropped", func(t *testing.T) {
+		req := baseReq()
+		req.Messages = append(req.Messages, Text(RoleSystem, "mid list"))
+		body, err := buildAnthropicBody(req)
+		require.NoError(t, err)
+		assert.NotContains(t, string(body), "mid list") // no mid-conversation system role
+	})
+
 	t.Run("shape", func(t *testing.T) {
 		t.Run("system_is_a_top_level_field", func(t *testing.T) {
 			body, err := buildAnthropicBody(baseReq())

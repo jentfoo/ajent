@@ -614,6 +614,15 @@ func TestBuildCompatBody(t *testing.T) {
 		return m
 	}
 
+	t.Run("system_message_in_messages_passes_through", func(t *testing.T) {
+		req := baseReq()
+		req.Model = compatModel(func(c *Capabilities) { c.RequiresUserOpener = false })
+		req.Messages = []Message{Text(RoleSystem, "mid list"), Text(RoleUser, "hi")}
+		body, err := buildCompatBody(req, compatProfile{})
+		require.NoError(t, err)
+		assert.Contains(t, string(body), `"content":"mid list","role":"system"`)
+	})
+
 	t.Run("basic_shape", func(t *testing.T) {
 		body, err := buildCompatBody(baseReq(), compatProfile{})
 		require.NoError(t, err)

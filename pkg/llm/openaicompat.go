@@ -250,7 +250,7 @@ func compatMessages(req Request, caps Capabilities) ([]compatMessage, error) {
 		if caps.DeveloperRole {
 			role = roleDeveloper
 		}
-		out = append(out, compatMessage{Role: role, Content: blocksText(req.System)})
+		out = append(out, compatMessage{Role: role, Content: BlocksText(req.System)})
 	}
 	for _, m := range msgs {
 		converted, err := compatMessageFor(m, caps, on)
@@ -302,7 +302,7 @@ func compatMessageFor(m Message, caps Capabilities, on bool) ([]compatMessage, e
 	for _, b := range m.Content {
 		if tr, ok := b.(ToolResultBlock); ok {
 			rm := compatMessage{
-				Role: roleTool, ToolCallID: tr.CallID, Content: blocksText(tr.Content),
+				Role: roleTool, ToolCallID: tr.CallID, Content: BlocksText(tr.Content),
 			}
 			if caps.RequiresToolResultName && tr.ToolName != "" {
 				rm.Name = tr.ToolName
@@ -379,7 +379,7 @@ func compatMessageFor(m Message, caps Capabilities, on bool) ([]compatMessage, e
 // present. An error reports images on a model without image input.
 func compatContent(blocks BlockList, caps Capabilities) ([]compatPart, string, error) {
 	if !HasImageBlocks(blocks) {
-		return nil, blocksText(blocks), nil
+		return nil, BlocksText(blocks), nil
 	}
 	if !caps.Images {
 		return nil, "", errors.New("llm: model does not accept image input")
@@ -411,19 +411,6 @@ func resolveReasonField(m Message, caps Capabilities) string {
 		}
 	}
 	return ""
-}
-
-// blocksText joins the text of every non-empty text block with a newline. This
-// differs from the separator-less join used for assistant parts, which is only hit by
-// responses phase blocks replayed onto compat.
-func blocksText(blocks BlockList) string {
-	var texts []string
-	for _, blk := range blocks {
-		if t, ok := blk.(TextBlock); ok && t.Text != "" {
-			texts = append(texts, t.Text)
-		}
-	}
-	return strings.Join(texts, "\n")
 }
 
 // imageDataURL renders an image as the base64 data URL both OpenAI dialects

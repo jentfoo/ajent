@@ -1,8 +1,12 @@
-package llm
+// Package llmtext renders llm messages and blocks as display text: clipboard
+// turns, final answers and image placeholders.
+package llmtext
 
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/jentfoo/ajent/pkg/llm"
 )
 
 // copyCall is the clipboard shape of one tool call: the name and its verbatim input.
@@ -22,9 +26,9 @@ type copyResult struct {
 // CopyTurn renders the newest assistant turn as clipboard text: text blocks
 // verbatim, then every tool call followed by its paired result as JSON.
 // Empty when there is no assistant message.
-func CopyTurn(msgs []Message) string {
+func CopyTurn(msgs []llm.Message) string {
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == RoleAssistant {
+		if msgs[i].Role == llm.RoleAssistant {
 			return CopyAssistant(msgs, i)
 		}
 	}
@@ -33,14 +37,14 @@ func CopyTurn(msgs []Message) string {
 
 // CopyAssistant renders assistant message i as clipboard text, pairing each
 // call with the result that follows it. A call with no result copies alone.
-func CopyAssistant(msgs []Message, i int) string {
+func CopyAssistant(msgs []llm.Message, i int) string {
 	results := resultsAfter(msgs, i)
 	parts := make([]string, 0, len(msgs[i].Content)+1)
-	if text := blocksText(msgs[i].Content); text != "" {
+	if text := llm.BlocksText(msgs[i].Content); text != "" {
 		parts = append(parts, text)
 	}
 	for _, b := range msgs[i].Content {
-		call, ok := b.(ToolCallBlock)
+		call, ok := b.(llm.ToolCallBlock)
 		if !ok {
 			continue
 		}
@@ -53,10 +57,10 @@ func CopyAssistant(msgs []Message, i int) string {
 // CopyResults renders the tool results of message i with their matching calls,
 // found by scanning backward through the conversation. A result whose call is
 // missing copies alone.
-func CopyResults(msgs []Message, i int) string {
+func CopyResults(msgs []llm.Message, i int) string {
 	var parts []string
 	for _, b := range msgs[i].Content {
-		res, ok := b.(ToolResultBlock)
+		res, ok := b.(llm.ToolResultBlock)
 		if !ok {
 			continue
 		}
@@ -67,7 +71,7 @@ func CopyResults(msgs []Message, i int) string {
 }
 
 // copyPairLines renders a call and/or a result as clipboard JSON lines.
-func copyPairLines(call ToolCallBlock, res ToolResultBlock, withCall, withResult bool) []string {
+func copyPairLines(call llm.ToolCallBlock, res llm.ToolResultBlock, withCall, withResult bool) []string {
 	out := make([]string, 0, 2) // worst case 2 slots
 	if withCall {
 		if s := marshalCopy(copyCall{Name: call.Name, Input: call.Input}); s != "" {
@@ -99,14 +103,14 @@ func marshalCopy(v any) string {
 
 // resultsAfter collects the tool results answering assistant message i, keyed
 // by call id. Scanning stops at the next assistant message.
-func resultsAfter(msgs []Message, i int) map[string]ToolResultBlock {
-	out := make(map[string]ToolResultBlock)
+func resultsAfter(msgs []llm.Message, i int) map[string]llm.ToolResultBlock {
+	out := make(map[string]llm.ToolResultBlock)
 	for j := i + 1; j < len(msgs); j++ {
-		if msgs[j].Role == RoleAssistant {
+		if msgs[j].Role == llm.RoleAssistant {
 			break
 		}
 		for _, b := range msgs[j].Content {
-			if r, ok := b.(ToolResultBlock); ok {
+			if r, ok := b.(llm.ToolResultBlock); ok {
 				out[r.CallID] = r
 			}
 		}
@@ -115,13 +119,13 @@ func resultsAfter(msgs []Message, i int) map[string]ToolResultBlock {
 }
 
 // callFor finds the call carrying callID, scanning backward from message i.
-func callFor(msgs []Message, i int, callID string) (ToolCallBlock, bool) {
+func callFor(msgs []llm.Message, i int, callID string) (llm.ToolCallBlock, bool) {
 	for j := i - 1; j >= 0; j-- {
 		for _, b := range msgs[j].Content {
-			if c, ok := b.(ToolCallBlock); ok && c.ID == callID {
+			if c, ok := b.(llm.ToolCallBlock); ok && c.ID == callID {
 				return c, true
 			}
 		}
 	}
-	return ToolCallBlock{}, false
+	return llm.ToolCallBlock{}, false
 }

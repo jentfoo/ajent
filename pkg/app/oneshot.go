@@ -15,6 +15,7 @@ import (
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/mcp"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/refs"
@@ -307,7 +308,7 @@ func RunHeadless(o HeadlessOptions) int {
 		Text: expanded.Text, After: expanded.Run, Prepared: true,
 	})
 	toolsReg.Close() // kill background commands so none outlives the run
-	answer := llm.FinalAnswer(st.Messages)
+	answer := llmtext.FinalAnswer(st.Messages)
 	res := drain.result()
 	status, code := headlessOutcome(err, res, answer)
 	if status != statusOK {

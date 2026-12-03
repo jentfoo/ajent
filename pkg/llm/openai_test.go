@@ -432,6 +432,17 @@ func TestBuildResponsesBody(t *testing.T) {
 		return m
 	}
 
+	t.Run("system_message_in_messages_stays_an_item", func(t *testing.T) {
+		req := baseReq()
+		req.Messages = append(req.Messages, Text(RoleSystem, "mid list"))
+		body, err := buildResponsesBody(req)
+		require.NoError(t, err)
+		// not wire-neutral with Request.System: instructions stay top level while
+		// the message ships as a developer-role item
+		assert.Contains(t, string(body), `"instructions":"be terse"`)
+		assert.Contains(t, string(body), `"role":"developer"`)
+	})
+
 	t.Run("system_becomes_instructions", func(t *testing.T) {
 		body, err := buildResponsesBody(baseReq())
 		require.NoError(t, err)

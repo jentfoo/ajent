@@ -70,7 +70,7 @@ func buildResponsesBody(req Request) ([]byte, error) {
 	body := respRequest{
 		Model:        req.Model.ID,
 		Input:        items,
-		Instructions: blocksText(req.System),
+		Instructions: BlocksText(req.System),
 		Stream:       true,
 	}
 	if req.MaxTokens > 0 {
@@ -248,7 +248,7 @@ func responsesItems(m Message, caps Capabilities, schemaByName map[string]ToolSc
 // plain text string, or an array of input_text/input_image parts when the result
 // kept images and the model accepts them.
 func toolResultOutput(caps Capabilities, blocks BlockList) any {
-	text := blocksText(blocks)
+	text := BlocksText(blocks)
 	if caps.Dialect != DialectOpenAIResponses || !caps.Images || !hasImage(blocks) {
 		return text
 	}

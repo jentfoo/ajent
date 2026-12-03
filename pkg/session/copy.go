@@ -6,6 +6,7 @@ import (
 	"github.com/go-analyze/bulk"
 
 	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 )
 
 // CopyTexts returns the clipboard payload for each entry id in ids, in order:
@@ -46,7 +47,7 @@ func copyEntryText(ti treeIndex, id string) string {
 	m := md.Message
 	switch {
 	case m.Role == llm.RoleAssistant:
-		return llm.CopyAssistant(turnMessages(ti, e, m), 0)
+		return llmtext.CopyAssistant(turnMessages(ti, e, m), 0)
 	case m.Role == llm.RoleUser && llm.OnlyToolResults(m.Content):
 		return resultText(ti, e, m)
 	case m.Role == llm.RoleUser:
@@ -107,7 +108,7 @@ func resultText(ti treeIndex, e Entry, m llm.Message) string {
 		}, need)
 	}
 	slices.Reverse(chain)
-	return llm.CopyResults(append(chain, m), len(chain))
+	return llmtext.CopyResults(append(chain, m), len(chain))
 }
 
 // callsAnswered reports whether every call in the assistant message has a

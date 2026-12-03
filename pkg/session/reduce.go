@@ -181,7 +181,8 @@ func applyReduce(m llm.Message, stripThinking bool, stubs map[string]Stub) llm.M
 	if !changed {
 		return m // nothing was touched, reuse the caller's message
 	}
-	return llm.Message{Role: m.Role, Content: out}
+	m.Content = out
+	return m
 }
 
 // stubResult rewrites a tool result to its stubbed or elided form.

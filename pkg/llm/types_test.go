@@ -2,6 +2,9 @@ package llm
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -122,6 +125,35 @@ func TestMessageMarshalJSON(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, string(data), `"role":"user"`)
 	})
+}
+
+func TestMessageGolden(t *testing.T) {
+	t.Parallel()
+
+	// the committed bytes are the compatibility surface: a change to them is a
+	// migration for every harness that stores messages
+	meta := map[string]map[string]any{
+		"image.json":          {"turn": float64(7)},
+		"legacy_no_meta.json": nil,
+		"text.json":           {"kind": "note", "turn": float64(3)},
+		"thinking.json":       {"turn": float64(4)},
+		"tool_call.json":      {"turn": float64(5)},
+		"tool_result.json":    {"turn": float64(6)},
+	}
+	for name, want := range meta {
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("testdata", "message", name))
+			require.NoError(t, err)
+
+			var m Message
+			require.NoError(t, json.Unmarshal(data, &m))
+			assert.Equal(t, want, m.Meta) // pre-Meta transcripts decode with Meta nil
+
+			out, err := json.Marshal(m)
+			require.NoError(t, err)
+			assert.Equal(t, strings.TrimSpace(string(data)), string(out))
+		})
+	}
 }
 
 func TestText(t *testing.T) {

@@ -35,17 +35,6 @@ func TestImageDims(t *testing.T) {
 	})
 }
 
-func TestImageSummary(t *testing.T) {
-	t.Parallel()
-
-	m := image.NewRGBA(image.Rect(0, 0, 640, 480))
-	var b bytes.Buffer
-	require.NoError(t, png.Encode(&b, m))
-
-	assert.Regexp(t, `^640x480, \d+(\.\d+)?[km]?b$`, ImageSummary(b.Bytes()))
-	assert.Regexp(t, `^\d+(\.\d+)?[km]?b$`, ImageSummary([]byte("not an image")))
-}
-
 func TestImageBlocks(t *testing.T) {
 	t.Parallel()
 

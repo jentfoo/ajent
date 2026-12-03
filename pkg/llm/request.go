@@ -10,7 +10,10 @@ import (
 
 // Request is one model call.
 type Request struct {
-	Model       Model
+	Model Model
+	// System is the system prompt. A RoleSystem message inside Messages is a
+	// different slot: Prepare passes it through, both openai dialects send it
+	// as a system/developer message, anthropic drops it.
 	System      BlockList
 	Messages    []Message
 	Tools       []ToolSchema

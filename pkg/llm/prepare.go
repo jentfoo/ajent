@@ -767,8 +767,9 @@ func repairTurns(msgs []Message, caps Capabilities) []Message {
 			continue // a message emptied by skipped results is dropped
 		}
 		lastWasResults = m.Role == RoleUser && OnlyToolResults(content)
-		// Stop rides along so a rebuilt turn matches what a clean pass would emit
-		out = append(out, Message{Role: m.Role, Stop: m.Stop, Content: content})
+		// Role, Stop and Meta ride along so a rebuilt turn matches what a clean pass
+		// would emit
+		out = append(out, Message{Role: m.Role, Stop: m.Stop, Meta: m.Meta, Content: content})
 	}
 
 	flushPending(len(msgs))
