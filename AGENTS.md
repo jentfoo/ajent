@@ -15,14 +15,13 @@ make lint         # gofmt changed files, then golangci-lint + go vet
 
 ## Documentation contract
 
-`docs/*-design.md` captures **architecture and design decisions**, not a mirror of the
-codebase. Each covers one package boundary or cross-cutting concern and records the **why**
-behind how things are shaped: ownership rules, cache-stability requirements, ordering
-guarantees, precedence. Read these as invariants that must hold when you change code. Read
-the doc for a package before working in it and treat its stated constraints as tests to satisfy,
-updating only when your change alters one of those decisions or adds a new architectural
-one. Implementation details (function bodies, struct fields, wiring) belong in the code and its
-comments, not here.
+`docs/*-design.md` describes the **high-level architecture**, never a mirror of the
+codebase. Each doc covers one package boundary or cross-cutting concern: import rules,
+ownership, and the invariants code changes must hold (purity, cache stability, ordering,
+precedence), plus a short why for each. Read the doc before working in a package, and
+update it only when your change alters the architecture or adds a boundary. Rationale
+for helpers, fields or defaults belongs in code comments, user-facing reference in
+`docs/features/`.
 
 `docs/control-api.md` is the exception in kind: a wire reference for external controllers rather
 than a design record, so it intentionally mirrors exact payload keys and vocabularies. Update it
