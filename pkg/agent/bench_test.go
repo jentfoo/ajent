@@ -8,8 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // benchStreamEvents shapes one streamed response the way providers deliver it:

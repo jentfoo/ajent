@@ -7,9 +7,9 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/strutil"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // Result is a bridged tool call's outcome before mapping onto agent.ToolResult.

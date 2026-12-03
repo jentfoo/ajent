@@ -2,7 +2,7 @@ package app
 
 import (
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // reasoningFor resolves a config reasoning block against m, falling back to

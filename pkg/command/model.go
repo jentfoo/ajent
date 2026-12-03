@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tui"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // modelCommand resolves arg by name, or opens the picker when empty, and

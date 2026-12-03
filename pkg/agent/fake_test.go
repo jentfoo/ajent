@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // hangStream is a Stream that delivers its first event immediately then blocks

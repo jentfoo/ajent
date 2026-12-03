@@ -12,10 +12,10 @@ import (
 	"golang.org/x/term"
 
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tools"
 	"github.com/jentfoo/ajent/pkg/tui"
 	"github.com/jentfoo/ajent/pkg/version"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // Run carries the parsed command line through config load, model resolution and
@@ -277,7 +277,7 @@ func isTerminal(f *os.File) bool {
 // returns load warnings plus an error when the models file cannot be read.
 func registryFor(set *config.Set) (*llm.Registry, []string, error) {
 	wireModelsFiles()
-	file, w, err := loadUserModelsFile()
+	file, w, err := config.LoadUserModelsFile()
 	if err != nil {
 		return nil, nil, err
 	}

@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jentfoo/ajent/pkg/httputil"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tokens"
+	"github.com/jentfoo/ajent/sdk/httputil"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // contextThrottle is the minimum Used movement that triggers a Context emit, and

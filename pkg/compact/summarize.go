@@ -8,10 +8,10 @@ import (
 	"strings"
 
 	"github.com/go-analyze/bulk"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tokens"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // Summariser prompts, from docs/prompt-design.md. They are the exact-format spec

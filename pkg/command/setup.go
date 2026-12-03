@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tui"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // probeProvider and probeAll are the wizard's discovery steps through the live

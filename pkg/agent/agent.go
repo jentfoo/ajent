@@ -5,9 +5,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jentfoo/ajent/pkg/httputil"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
+	"github.com/jentfoo/ajent/sdk/httputil"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // CompactReason tells the compact hook why it was asked to reduce context.

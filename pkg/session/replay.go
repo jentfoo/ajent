@@ -4,8 +4,8 @@ import (
 	"strings"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/llmtext"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // ReplayOptions controls how a resume is condensed onto the sink.

@@ -21,12 +21,12 @@ import (
 	"github.com/jentfoo/ajent/pkg/client"
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/paths"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tui"
 	"github.com/jentfoo/ajent/pkg/version"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // ctlWait bounds one line read from a control socket.

@@ -9,8 +9,8 @@ import (
 	"sync"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tui"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // helpMaxAnswer bounds one docs answer, so a question costs like the bounded

@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // fakeTool is a minimal Tool used to prove the structural filter.

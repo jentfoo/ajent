@@ -1,9 +1,9 @@
 package compact
 
 import (
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tokens"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // branchView caches per-entry decodes and token estimates for one pass over a

@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
+	"github.com/jentfoo/ajent/sdk/llm"
 	"github.com/stretchr/testify/assert"
 )
 

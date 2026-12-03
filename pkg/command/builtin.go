@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/go-analyze/bulk"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tui"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // notice levels re-exported for handlers

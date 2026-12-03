@@ -3,7 +3,7 @@ package llm
 import (
 	"time"
 
-	"github.com/jentfoo/ajent/pkg/httputil"
+	"github.com/jentfoo/ajent/sdk/httputil"
 )
 
 // Prompt retry defaults. A model call is not an ordinary API request: provider

@@ -4,7 +4,7 @@ import (
 	"maps"
 	"sync"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // Accounting is a session's token ledger: per-response usage, running totals,

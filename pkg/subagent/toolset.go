@@ -7,7 +7,7 @@ import (
 	"github.com/go-analyze/bulk"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // ToolSource is the parent registry's view a child tool set is built from.

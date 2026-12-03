@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jentfoo/ajent/pkg/httputil"
+	"github.com/jentfoo/ajent/sdk/httputil"
 )
 
 // overflowPhrases are the substrings each vendor uses to say the input did not

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // Kind is a content class with its own bytes-per-token ratio.
@@ -38,7 +38,7 @@ const (
 	// toolResultOverhead is the type/tool_use_id framing around a result's content.
 	toolResultOverhead = 10
 	// unknownBlockTokens is charged for a block this estimator has no arm for.
-	// llm.Block is sealed, so it only fires when a type lands in pkg/llm without
+	// llm.Block is sealed, so it only fires when a type lands in sdk/llm without
 	// one here: a small constant keeps that visible as calibration drift without
 	// paying to marshal anything on the hot path.
 	unknownBlockTokens = 16

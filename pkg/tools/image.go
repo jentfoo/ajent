@@ -10,8 +10,8 @@ import (
 
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/img"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/strutil"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // imagesOff gates every image path: on, image blocks are replaced by a short

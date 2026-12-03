@@ -5,8 +5,8 @@ import (
 
 	"github.com/go-analyze/bulk"
 
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/llmtext"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // CopyTexts returns the clipboard payload for each entry id in ids, in order:

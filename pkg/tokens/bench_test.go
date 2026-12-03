@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 	"github.com/stretchr/testify/require"
 )
 
 // benchConversation builds a representative working session: a user ask, then
 // turn pairs of thinking, prose and parallel tool calls answered by results,
-// with an image riding in the first turn. Shaped like pkg/llm's Prepare
+// with an image riding in the first turn. Shaped like sdk/llm's Prepare
 // fixture, since the estimator runs over the same transcripts.
 func benchConversation() []llm.Message {
 	img := llm.ImageBlock{MediaType: "image/jpeg", Data: make([]byte, 2048)}

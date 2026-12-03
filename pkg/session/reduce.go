@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/go-analyze/bulk"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tools"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // Stub replaces one recorded tool result when context is rebuilt: Text swaps its

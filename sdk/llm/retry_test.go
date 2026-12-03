@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jentfoo/ajent/pkg/httputil"
+	"github.com/jentfoo/ajent/sdk/httputil"
 	"github.com/stretchr/testify/assert"
 )
 

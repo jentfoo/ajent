@@ -3,7 +3,7 @@ package llmtext
 import (
 	"strings"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // LastAssistantMessage returns the newest assistant message in msgs, or nil

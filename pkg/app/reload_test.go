@@ -12,10 +12,10 @@ import (
 
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
 	"github.com/jentfoo/ajent/pkg/tui"
+	"github.com/jentfoo/ajent/sdk/llm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -56,7 +56,7 @@ func newReloadConsole(t *testing.T, cfg string) *uiConsole {
 
 	set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
 	require.NoError(t, err)
-	file, _, err := loadUserModelsFile()
+	file, _, err := config.LoadUserModelsFile()
 	require.NoError(t, err)
 	reg, _ := llm.NewRegistry(file, nil, llm.RegistryOptions{})
 	active, err := reg.Resolve("anthropic/alpha")
@@ -209,7 +209,7 @@ func TestUIConsoleReloadDiscovery(t *testing.T) {
 
 	c := newReloadConsole(t, `{}`)
 	writeUserModels(t, `{"providers":{"openrouter":{"baseUrl":"`+srv.URL+`"}}}`)
-	file, _, err := loadUserModelsFile()
+	file, _, err := config.LoadUserModelsFile()
 	require.NoError(t, err)
 	fresh := time.Now().Add(-time.Second).UnixMilli() // inside every TTL
 	c.reg.Load(file, map[string]llm.CacheEntry{"openrouter": {

@@ -3,8 +3,8 @@ package llmtext
 import (
 	"strconv"
 
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/strutil"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // ImagePlaceholder is the one text stand-in for an image block, used

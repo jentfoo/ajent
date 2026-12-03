@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/strutil"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // Control tool names. AskUserTool is a built-in the planning and reviewing

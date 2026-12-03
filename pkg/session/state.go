@@ -6,8 +6,8 @@ import (
 	"fmt"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // State rebuilds agent state from a branch, resolving model switches through

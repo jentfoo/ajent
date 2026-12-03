@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jentfoo/ajent/pkg/httputil"
+	"github.com/jentfoo/ajent/sdk/httputil"
 )
 
 var (

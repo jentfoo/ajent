@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // Errors SetSetting reports, mapped by the control server onto wire codes.

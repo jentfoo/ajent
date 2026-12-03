@@ -14,8 +14,8 @@ import (
 	"sync"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tools"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // Survey's terminal errors. The fan-out is the whole value of a run, so a

@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // applyTestLimits narrows the package limits for the test's duration, restoring

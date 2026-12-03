@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/httputil"
+	"github.com/jentfoo/ajent/sdk/httputil"
 )
 
 const (

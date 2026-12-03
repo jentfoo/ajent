@@ -183,7 +183,7 @@ func (c *uiConsole) reloadModels(s config.Settings) {
 	if c.reg == nil {
 		return
 	}
-	file, warns, err := loadUserModelsFile()
+	file, warns, err := config.LoadUserModelsFile()
 	c.warn(warns)
 	if err != nil {
 		c.ui.Notify("models: "+err.Error(), tui.LevelWarn)

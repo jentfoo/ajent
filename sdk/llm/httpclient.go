@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jentfoo/ajent/pkg/httputil"
+	"github.com/jentfoo/ajent/sdk/httputil"
 )
 
 // defaultUserAgent is the User-Agent requests carry when the harness sets none:
@@ -20,7 +20,7 @@ var defaultUserAgent = "ajent-sdk/" + moduleVersion()
 // modulePath is the module this package ships in. Main.Version names the
 // consumer binary, so the module's own Deps entry is the one that counts; a
 // replace directive carries no version and falls back to dev.
-const modulePath = "github.com/jentfoo/ajent"
+const modulePath = "github.com/jentfoo/ajent/sdk"
 
 // moduleVersion resolves this module's version once from the build info.
 func moduleVersion() string {

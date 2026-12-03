@@ -3,9 +3,9 @@ package compact
 import (
 	"math"
 
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tokens"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // tokensFor estimates the input tokens branch contributes under cd through the

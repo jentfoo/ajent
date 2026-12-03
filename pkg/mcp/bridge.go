@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // defaultCallTimeout bounds a single MCP tool call when the server sets none.

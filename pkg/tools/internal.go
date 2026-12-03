@@ -5,8 +5,8 @@ import (
 	"os"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/strutil"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // decode unmarshals raw tool arguments into v, with model-facing errors from strutil.DecodeArgs.
