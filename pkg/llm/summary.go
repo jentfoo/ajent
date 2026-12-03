@@ -10,46 +10,26 @@ import (
 // Its text is partial and must never be persisted or acted on.
 var ErrTruncated = errors.New("generation stopped at the output token cap: the response is incomplete")
 
-// RunSummary drives one model call through an accumulator and returns its
-// assistant text plus the usage the provider reported, including whatever a
-// failed call already billed after the stream opened. A response stopped at
-// the output token cap is an error, never partial text.
+// RunSummary drives one model call and returns its assistant text plus the
+// usage the provider reported, including whatever a failed call already billed
+// after the stream opened. A response stopped at the output token cap is an
+// error, never partial text.
 func RunSummary(ctx context.Context, p Provider, req Request) (string, Usage, error) {
-	st, err := p.Stream(ctx, req)
+	c, err := Complete(ctx, p, req)
 	if err != nil {
-		return "", Usage{}, err
+		return "", c.Usage, err
 	}
-	defer func() { _ = st.Close() }()
-	stop := CloseOnDone(ctx, st)
-	defer stop()
-
-	var acc Accumulator
-	for ev, ok := st.Next(); ok; ev, ok = st.Next() {
-		acc.Add(ev)
-		if ctx.Err() != nil {
-			return "", acc.Usage(), ctx.Err() // cancelled: stop consuming the response
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return "", acc.Usage(), err // deliberate close leaves st.Err nil, never return partial text
-	}
-	if err := st.Err(); err != nil {
-		return "", acc.Usage(), err
-	}
-	if err := acc.Err(); err != nil {
-		return "", acc.Usage(), err
-	}
-	if acc.StopReason() == StopMaxTokens {
-		return "", acc.Usage(), ErrTruncated
+	if c.Stop == StopMaxTokens {
+		return "", c.Usage, ErrTruncated
 	}
 
 	var sb strings.Builder
-	for _, b := range acc.Message().Content {
+	for _, b := range c.Message.Content {
 		if tb, ok := b.(TextBlock); ok {
 			sb.WriteString(tb.Text)
 		}
 	}
-	return sb.String(), acc.Usage(), nil
+	return sb.String(), c.Usage, nil
 }
 
 // BlocksText joins a block list's text blocks with newlines, whitespace-only blocks

@@ -7,6 +7,52 @@
 // Message's serialized shape is a persistence contract: stable across SDK
 // versions, a change to it is a migration for every harness that stores
 // messages. Where and how messages are stored is the harness's.
+//
+// # Blocking calls
+//
+// Complete is the front door for callers that do not want deltas: one request
+// in, the accumulated assistant Message, the Usage the provider reported, the
+// Stop reason and the stream Meta out. Usage is reported even when the call
+// fails, and a MaxTokens stop is not an error. Providers with a counting
+// endpoint implement Counter; type-assert it for exact input token counts
+// rather than estimating.
+//
+// # Request escapes
+//
+// Three Compat fields splice extra keys into a built request body, for server
+// options this package does not model. ExtraBody is the general form,
+// honoured by the openai-responses and openai-completions dialects and ignored
+// by anthropic. ChatTemplateKwargs and ChatTemplateArgs are the named
+// convenience for vLLM, LM Studio and Qwen-template servers, and are
+// chat-completions only. Values are map[string]json.RawMessage merged verbatim
+// over the built body, so a key that collides with one the builder emits
+// replaces it. Each is a per-provider default overridable per model.
+//
+// # Discovery without files
+//
+// A harness that configures a server and lets the catalogue fill itself builds
+// the File in memory, with no models.json and no home directory:
+//
+//	optIn := true
+//	f := llm.File{Providers: map[string]llm.ProviderConfig{
+//		"local": {
+//			API: llm.DialectOpenAICompletions, BaseURL: "http://localhost:8080/v1",
+//			APIKey: key, Discover: &optIn,
+//		},
+//	}}
+//	reg, _ := llm.NewRegistry(f, nil, llm.RegistryOptions{Env: os.Getenv})
+//	cache, _ := reg.Refresh(ctx, llm.DiscoverOptions{UserAgent: "myharness/1"})
+//
+// NewRegistry makes no request; Refresh asks the server's list endpoint and
+// returns the cache for the harness to persist and hand back on the next
+// start.
+//
+// # The reasoning knob
+//
+// Request.Reasoning.Level is the knob a consumer trips on most: an effort
+// parameter is emitted only when the model declares Reasoning and the
+// requested level is not off. A model entry without it stays silent whatever
+// the request asks, so declare reasoning on every model that accepts it.
 package llm
 
 import (
