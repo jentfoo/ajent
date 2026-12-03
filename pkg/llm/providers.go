@@ -37,7 +37,9 @@ func (c *Providers) ProviderFor(m Model) (Provider, error) {
 	if !ok {
 		return nil, fmt.Errorf("no provider configured for %s", m.Key())
 	}
-	p, err := NewProvider(m.Provider, cfg, flavor, ProviderOptions{Dialect: m.Caps.Dialect, BaseURL: m.BaseURL})
+	p, err := NewProvider(m.Provider, cfg, flavor, ProviderOptions{
+		Dialect: m.Caps.Dialect, BaseURL: m.BaseURL, UserAgent: c.reg.userAgent,
+	})
 	if err != nil {
 		return nil, err
 	}

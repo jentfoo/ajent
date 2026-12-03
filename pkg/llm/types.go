@@ -1,5 +1,8 @@
 // Package llm provides one streaming interface over every supported model
-// provider, plus the model registry and configuration that feed it.
+// provider, plus the model registry that feeds it. The package does no file
+// I/O: it defines the File and CacheEntry shapes and their JSON schema, while
+// reading, writing, file names and paths belong to the harness. NewRegistry
+// performs no I/O either.
 package llm
 
 import (

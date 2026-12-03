@@ -17,8 +17,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/jentfoo/ajent/pkg/config"
 )
 
 var testNow = time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC)
@@ -202,52 +200,6 @@ func TestFresh(t *testing.T) {
 			assert.Equal(t, tc.expected, fresh(tc.entry, tc.ttl, testNow))
 		})
 	}
-}
-
-func TestSaveCache(t *testing.T) {
-	t.Parallel()
-
-	t.Run("round_trips", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), CacheFileName)
-		entries := map[string]CacheEntry{
-			"openrouter": {Models: []ModelConfig{{ID: "m1", ContextWindow: ptr(1000)}},
-				CheckedAt: testNow.UnixMilli(), ETag: `W/"x"`},
-		}
-		require.NoError(t, SaveCache(path, entries))
-
-		got := LoadCache(path)
-		require.Contains(t, got, "openrouter")
-		assert.Equal(t, entries["openrouter"].ETag, got["openrouter"].ETag)
-		require.Len(t, got["openrouter"].Models, 1)
-		assert.Equal(t, 1000, *got["openrouter"].Models[0].ContextWindow)
-	})
-
-	t.Run("written_privately", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), CacheFileName)
-		require.NoError(t, SaveCache(path, nil))
-		assert.Empty(t, config.CheckSecretPerms(path))
-	})
-}
-
-func TestLoadCache(t *testing.T) {
-	t.Parallel()
-
-	t.Run("missing_file_is_empty", func(t *testing.T) {
-		assert.Empty(t, LoadCache(filepath.Join(t.TempDir(), "absent.json")))
-	})
-
-	t.Run("corrupt_file_is_empty", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), CacheFileName)
-		require.NoError(t, os.WriteFile(path, []byte(`{`), 0o600))
-		assert.Empty(t, LoadCache(path))
-	})
-
-	t.Run("wrong_version_is_discarded", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), CacheFileName)
-		require.NoError(t, os.WriteFile(path,
-			[]byte(`{"version":99,"providers":{"a":{"models":[{"id":"m"}]}}}`), 0o600))
-		assert.Empty(t, LoadCache(path))
-	})
 }
 
 // discoveryServer serves a fixture at the given path and counts the requests.

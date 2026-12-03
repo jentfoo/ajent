@@ -70,6 +70,9 @@ type sessRec struct {
 	// resumeAuto re-arms automatic compaction: a shorter branch may reduce where
 	// the one it left could not. Nil until main wires it.
 	resumeAuto func()
+	// set is the live settings, read for the compaction threshold a switch or
+	// fork stamps onto the model it restores. Nil until main wires it.
+	set *config.Set
 
 	// pickMu guards pickStop, the cancel of the rewind picker the keyboard
 	// holds open: a rewind from the other surface fires it, so a tree-dependent
@@ -621,7 +624,6 @@ func (r *sessRec) restoreState(set *config.Set, reg *llm.Registry, st *agent.Sta
 	rwarns = append(rwarns, set.SeedSession(overrides)...)
 	applyImagesBlock(set) // a session saved with images blocked resumes blocked
 	resumed := set.Settings()
-	reg.SetCompactDefault(resumed.Compaction.Threshold) // models declaring none pick up the session default
 
 	rebuilt, warns := session.State(branch, modelResolver(reg))
 	if len(rebuilt.Messages) == 0 && rebuilt.Model.ID == "" {
@@ -634,13 +636,13 @@ func (r *sessRec) restoreState(set *config.Set, reg *llm.Registry, st *agent.Sta
 	}
 	st.Messages = rebuilt.Messages
 	if rebuilt.Model.ID != "" {
-		st.Model = rebuilt.Model
+		st.Model = withCompactThreshold(rebuilt.Model, resumed.Compaction.Threshold)
 	}
 	// the recorded set feeds the driver's post-registration re-apply and the MCP
 	// manager's connect-time restore, so the resumed frame's tools survive
 	st.Tools = rebuilt.Tools
 	if _, ok := llm.ParseLevel(resumed.Reasoning.Level); ok || resumed.Reasoning.Retain != "" {
-		st.Reasoning = llm.ReasoningFrom(resumed.Reasoning, st.Model)
+		st.Reasoning = reasoningFor(resumed.Reasoning, st.Model)
 	}
 	// a recorded empty set disables everything registered; unrecorded keeps the
 	// config default. Tri-state survives the transcript: JSON [] unmarshals non-nil.
@@ -648,6 +650,12 @@ func (r *sessRec) restoreState(set *config.Set, reg *llm.Registry, st *agent.Sta
 		toolsReg.SetEnabled(resumed.Tools.Enabled)
 	}
 	st.Tokens = rebuilt.Tokens // a resumed ledger reflects the branch's recorded usage
+	if rebuilt.Model.ID != "" {
+		// the rebuild bound its ledger to the unstamped model, so rebase it onto
+		// st.Model; SetWindow keeps the recorded terms while the compact term
+		// reads the stamped threshold
+		st.Tokens.SetWindow(st.Model)
+	}
 	return branch, append(rwarns, warns...)
 }
 
@@ -683,6 +691,7 @@ var errTurnRunning = errors.New("a turn is running")
 // turn claims the loop first, with nothing moved. Callers hold the state lane
 // (rewindTo, forkTo), so the swap cannot interleave with another transaction.
 func (r *sessRec) switchState(ui *hubUI, ag *agent.Agent, reg *llm.Registry, head, cause, prefix string) error {
+	threshold := r.compactThreshold()
 	var rebuilt agent.State
 	if head != "" {
 		// rebuild before moving HEAD, so a failed read leaves writer and state in step
@@ -702,12 +711,14 @@ func (r *sessRec) switchState(ui *hubUI, ag *agent.Agent, reg *llm.Registry, hea
 	// sees the restored context. The swap runs before the head move and callbacks:
 	// a refused swap must leave all of them in step with the untouched state.
 	var live llm.Model
+	var stamped llm.Model // what the swap assigned, for the ledger rebase below
 	var ledger *tokens.Accounting
 	if !ag.WithState(func(st *agent.State) {
 		live = st.Model // read before the overwrite below, for a branch that names no model
 		st.Messages = rebuilt.Messages
 		if rebuilt.Model.ID != "" {
-			st.Model = rebuilt.Model
+			stamped = withCompactThreshold(rebuilt.Model, threshold)
+			st.Model = stamped
 		}
 		if rebuilt.Tokens != nil {
 			st.Tokens = rebuilt.Tokens // ledger rebuilt for exactly this branch point
@@ -728,7 +739,11 @@ func (r *sessRec) switchState(ui *hubUI, ag *agent.Agent, reg *llm.Registry, hea
 	}
 	// both of these need the agent lock WithState holds, so they run after it, not
 	// inside the closure.
-	if rebuilt.Model.ID == "" && live.ID != "" {
+	if stamped.ID != "" {
+		// the rebuild bound its ledger to the unstamped model, so rebase it onto
+		// the stamped copy the swap assigned
+		ledger.SetWindow(stamped)
+	} else if live.ID != "" {
 		// the branch named no model of its own: frame what the rebuild measured
 		// against the live one rather than leaving a zero window, which would
 		// rescale the bar off the compaction threshold onto the raw context size
@@ -745,6 +760,15 @@ func (r *sessRec) baseEstimate(ag *agent.Agent) int {
 		committed = r.starts.committed.marked()
 	}
 	return ag.BaseEstimate(committed)
+}
+
+// compactThreshold is the configured threshold a restored model takes when it
+// declares none of its own. Zero before the driver wires the settings.
+func (r *sessRec) compactThreshold() float64 {
+	if r.set == nil {
+		return 0
+	}
+	return r.set.Settings().Compaction.Threshold
 }
 
 func pushSwitchedContext(ui *hubUI, t *tokens.Accounting) {
@@ -795,10 +819,11 @@ func (r *sessRec) restoreForkModel(ui *hubUI, ag *agent.Agent, reg *llm.Registry
 	if m.ID == "" || ag == nil {
 		return nil
 	}
+	m = withCompactThreshold(m, r.compactThreshold())
 	var ledger *tokens.Accounting
 	if !ag.WithState(func(st *agent.State) {
 		st.Model = m
-		st.Tokens.SetModel(m)
+		st.Tokens.SetModel(st.Model)
 		st.Tokens.Reseed(tokens.EstimateFor(m, st.Reasoning.Retain, st.Messages))
 		ledger = st.Tokens
 	}) {

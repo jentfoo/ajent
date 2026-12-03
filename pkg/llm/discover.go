@@ -2,7 +2,6 @@ package llm
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"maps"
@@ -11,73 +10,22 @@ import (
 	"os"
 	"strings"
 	"time"
-
-	"github.com/jentfoo/ajent/pkg/config"
 )
 
 const (
-	// CacheFileName holds discovery results between runs.
-	CacheFileName = "models.json"
-	cacheVersion  = 1
 	// hosted catalogues change rarely, a local server's loaded model does not
 	hostedTTL = 24 * time.Hour
 	localTTL  = time.Minute
 )
 
-// CacheEntry is one provider's cached discovery result.
+// CacheEntry is one provider's cached discovery result. The SDK defines the
+// shape; reading and writing the cache file behind it is the harness's.
 type CacheEntry struct {
 	Source       string        `json:"source,omitempty"`
 	Models       []ModelConfig `json:"models"`
 	CheckedAt    int64         `json:"checkedAt"` // unix milliseconds
 	LastModified string        `json:"lastModified,omitempty"`
 	ETag         string        `json:"etag,omitempty"`
-}
-
-// Cache is the decoded discovery cache.
-type Cache struct {
-	Version   int                   `json:"version"`
-	Providers map[string]CacheEntry `json:"providers"`
-}
-
-// LoadCache reads the discovery cache. A missing, unreadable or outdated cache
-// yields an empty result rather than an error, since it is only ever a hint.
-func LoadCache(path string) map[string]CacheEntry {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	var c Cache
-	if err = json.Unmarshal(data, &c); err != nil || c.Version != cacheVersion {
-		return nil
-	}
-	return c.Providers
-}
-
-// LoadUserCache reads the discovery cache from the configuration directory.
-func LoadUserCache() map[string]CacheEntry {
-	path, err := config.CachePath(CacheFileName)
-	if err != nil {
-		return nil
-	}
-	return LoadCache(path)
-}
-
-// SaveCache writes the discovery cache atomically.
-func SaveCache(path string, entries map[string]CacheEntry) error {
-	data, err := json.MarshalIndent(Cache{Version: cacheVersion, Providers: entries}, "", "  ")
-	if err != nil {
-		return err
-	}
-	return config.WriteFileAtomic(path, data, config.SecretPerm)
-}
-
-// SaveUserCache writes the discovery cache to the configuration directory.
-func SaveUserCache(entries map[string]CacheEntry) error {
-	path, err := config.CachePath(CacheFileName)
-	if err != nil {
-		return err
-	}
-	return SaveCache(path, entries)
 }
 
 // fresh reports whether an entry is still within its time to live.
@@ -197,6 +145,7 @@ type DiscoverOptions struct {
 	Transport http.RoundTripper // tests inject
 	Log       func(HTTPLogEvent)
 	Now       func() time.Time // defaults to time.Now
+	UserAgent string           // empty uses the package default
 	Force     bool             // ignore the time to live
 }
 
@@ -316,7 +265,7 @@ func discoverOne(ctx context.Context, name string, cfg ProviderConfig, flavor Fl
 	client, err := newHTTPClient(clientOptions{
 		provider: name, baseURL: baseURL, headers: headers,
 		timeouts: mergeTimeouts(def.timeouts, cfg.Timeouts), retry: cfg.Retry,
-		transport: opts.Transport, log: opts.Log,
+		transport: opts.Transport, log: opts.Log, userAgent: opts.UserAgent,
 	})
 	if err != nil {
 		return prev, err

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -166,12 +167,14 @@ func Run(o RunOptions) int {
 		ui.Notify(w, tui.LevelWarn)
 	}
 
+	// a fire-and-forget probe that outlives this function, so it roots nowhere:
+	// RefreshModels bounds itself by DiscoverTimeout
 	go func() {
 		if len(reg.ProviderNames()) == 0 {
 			return // nothing configured yet, the setup wizard owns the first provider
 		}
 		notify := func(msg string, warn bool) { ui.Notify(msg, levelOf(warn)) }
-		if added := reg.RefreshModels(notify, false); added > 0 {
+		if added := reg.RefreshModels(context.Background(), notify, false, saveUserModelsCache); added > 0 {
 			ui.NotifyKeyed("models", "discovered "+strconv.Itoa(added)+" more models", tui.LevelInfo)
 		}
 	}()
@@ -273,7 +276,8 @@ func isTerminal(f *os.File) bool {
 // registryFor loads the user models file and builds a Registry over it. It
 // returns load warnings plus an error when the models file cannot be read.
 func registryFor(set *config.Set) (*llm.Registry, []string, error) {
-	file, w, err := llm.LoadUserFile()
+	wireModelsFiles()
+	file, w, err := loadUserModelsFile()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -281,10 +285,7 @@ func registryFor(set *config.Set) (*llm.Registry, []string, error) {
 	if m := set.Settings().Model; m != "" {
 		file.DefaultModel = m
 	}
-	reg, rw := llm.NewRegistry(file, llm.LoadUserCache(), llm.RegistryOptions{})
+	reg, rw := llm.NewRegistry(file, loadUserModelsCache(), llm.RegistryOptions{UserAgent: version.UserAgent()})
 	warnings = append(warnings, rw...)
-	// models declaring no compactThreshold of their own follow the config setting,
-	// so the trigger, the context bar and the compaction tail all read one number.
-	reg.SetCompactDefault(set.Settings().Compaction.Threshold)
 	return reg, warnings, nil
 }

@@ -19,6 +19,9 @@ type ProviderOptions struct {
 	// values so the adapter speaks exactly what the registry resolved.
 	Dialect Dialect
 	BaseURL string
+	// UserAgent is the product string requests carry; empty uses the package
+	// default.
+	UserAgent string
 }
 
 // NewProvider returns the streaming adapter serving one configured provider.
@@ -72,6 +75,7 @@ func NewProvider(name string, cfg ProviderConfig, flavor Flavor, opts ProviderOp
 		retry:     cfg.Retry,
 		transport: opts.Transport,
 		log:       opts.Log,
+		userAgent: opts.UserAgent,
 	})
 	if err != nil {
 		return nil, err

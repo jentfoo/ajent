@@ -28,30 +28,30 @@ type Registry struct {
 	flavors  map[string]Flavor
 	eras     map[string]string // per-provider declaration fingerprints; adapter caches key on them
 	env      func(string) string
-	file     File
-	cache    map[string]CacheEntry
-	active   Model
-	hasModel bool
-	// compactDefault is the compaction threshold applied to models that declare
-	// none of their own, and declaredCompact remembers which ones did. Re-applying a
-	// new default cannot mistake a previous default for a declaration.
-	compactDefault  float64
-	declaredCompact map[string]struct{}
+	// userAgent is the product string requests built from this registry send;
+	// empty uses the package default.
+	userAgent string
+	file      File
+	cache     map[string]CacheEntry
+	active    Model
+	hasModel  bool
 }
 
 // RegistryOptions configures a Registry.
 type RegistryOptions struct {
-	Env func(string) string // defaults to os.Getenv
+	Env       func(string) string // defaults to os.Getenv
+	UserAgent string              // empty uses the package default
 }
 
 // NewRegistry builds a registry from a models file and any cached discovery
-// results. It performs no network calls, so an offline start still works.
+// results. It performs no I/O: the caller decoded both. It also makes no
+// network calls, so an offline start still works.
 func NewRegistry(f File, cache map[string]CacheEntry, opts RegistryOptions) (*Registry, []string) {
 	env := opts.Env
 	if env == nil {
 		env = os.Getenv
 	}
-	r := &Registry{env: env, file: f, cache: cache}
+	r := &Registry{env: env, userAgent: opts.UserAgent, file: f, cache: cache}
 	warnings := r.rebuild(f, cache)
 	return r, append(warnings, r.activateDefault(f)...)
 }
@@ -167,10 +167,6 @@ func (r *Registry) rebuild(f File, cache map[string]CacheEntry) []string {
 	defer r.mu.Unlock()
 	r.entries, r.flavors, r.eras = entries, flavors, eras
 	r.models = models
-	// only user-declared thresholds land here
-	declared := bulk.SliceFilter(func(m Model) bool { return m.CompactThreshold != 0 }, models)
-	r.declaredCompact = bulk.SliceToSetBy(Model.Key, declared)
-	r.applyCompactDefault()
 	r.byKey = make(map[string]int, len(models))
 	r.byAlias = make(map[string]int, len(models))
 	r.dupAlias = make(map[string]struct{}) // duplicates are the rare case
@@ -215,32 +211,6 @@ func providerFingerprint(cfg ProviderConfig) string {
 	h := fnv.New64a()
 	_, _ = h.Write(data)
 	return strconv.FormatUint(h.Sum64(), 16)
-}
-
-// SetCompactDefault sets the compaction threshold for models that declare none of
-// their own, as a fraction (<1) of the window or an absolute token count (>=1).
-// Zero restores the built-in default. It re-applies to the current catalogue and
-// to models a later discovery adds.
-func (r *Registry) SetCompactDefault(v float64) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.compactDefault = v
-	r.applyCompactDefault()
-}
-
-// applyCompactDefault stamps compactDefault onto every model that declared no
-// threshold of its own. Callers hold r.mu.
-func (r *Registry) applyCompactDefault() {
-	for i := range r.models {
-		if _, declared := r.declaredCompact[r.models[i].Key()]; !declared {
-			r.models[i].CompactThreshold = r.compactDefault
-		}
-	}
-	if r.hasModel {
-		if _, declared := r.declaredCompact[r.active.Key()]; !declared {
-			r.active.CompactThreshold = r.compactDefault
-		}
-	}
 }
 
 // zeroModelsWarning builds the empty-provider warning, suggesting discovery
@@ -458,6 +428,29 @@ func (r *Registry) Load(f File, cache map[string]CacheEntry) []string {
 	return append(warnings, r.activateDefault(f)...)
 }
 
+// discoverDefaults fills a discovery call's environment and product string from
+// the registry.
+func (r *Registry) discoverDefaults(opts DiscoverOptions) DiscoverOptions {
+	if opts.Env == nil {
+		opts.Env = r.env
+	}
+	if opts.UserAgent == "" {
+		opts.UserAgent = r.userAgent
+	}
+	return opts
+}
+
+// Probe runs ProbeProvider with the registry's environment and product string.
+func (r *Registry) Probe(ctx context.Context, name string, cfg ProviderConfig, opts DiscoverOptions) (CacheEntry, error) {
+	return ProbeProvider(ctx, name, cfg, r.discoverDefaults(opts))
+}
+
+// ProbeAll runs the package ProbeAll with the registry's environment and
+// product string.
+func (r *Registry) ProbeAll(ctx context.Context, cfg ProviderConfig, opts DiscoverOptions) (CacheEntry, error) {
+	return ProbeAll(ctx, cfg, r.discoverDefaults(opts))
+}
+
 // Refresh runs discovery and rebuilds the model list from the result, returning
 // the updated cache to persist and any warnings.
 //
@@ -467,9 +460,7 @@ func (r *Registry) Load(f File, cache map[string]CacheEntry) []string {
 // is reported through warnings rather than switched away from, and a concurrent
 // switch always governs.
 func (r *Registry) Refresh(ctx context.Context, opts DiscoverOptions) (map[string]CacheEntry, []string) {
-	if opts.Env == nil {
-		opts.Env = r.env
-	}
+	opts = r.discoverDefaults(opts)
 	r.mu.RLock()
 	file, prev := r.file, r.cache
 	r.mu.RUnlock()
@@ -504,19 +495,21 @@ func (r *Registry) Refresh(ctx context.Context, opts DiscoverOptions) (map[strin
 // endpoint cannot leave it running for the life of the process.
 const DiscoverTimeout = 30 * time.Second
 
-// RefreshModels runs one discovery pass bounded by DiscoverTimeout and saves the
-// resulting cache, reporting pass warnings and cache-write failures through
-// notify. With force, providers re-poll even when their cached entry is still
-// fresh. It returns how many models the pass added.
-func (r *Registry) RefreshModels(notify func(msg string, warn bool), force bool) int {
-	ctx, cancel := context.WithTimeout(context.Background(), DiscoverTimeout)
+// RefreshModels runs one discovery pass bounded by DiscoverTimeout and hands
+// the resulting cache to save, reporting pass warnings and save failures
+// through notify. With force, providers re-poll even when their cached entry
+// is still fresh. It returns how many models the pass added.
+func (r *Registry) RefreshModels(ctx context.Context, notify func(msg string, warn bool),
+	force bool, save func(map[string]CacheEntry) error,
+) int {
+	ctx, cancel := context.WithTimeout(ctx, DiscoverTimeout)
 	defer cancel()
 	before := len(r.Models())
 	cache, warnings := r.Refresh(ctx, DiscoverOptions{Force: force})
 	for _, w := range warnings {
 		notify(w, true)
 	}
-	if err := SaveUserCache(cache); err != nil {
+	if err := save(cache); err != nil {
 		notify("could not save the model cache: "+err.Error(), true)
 	}
 	return len(r.Models()) - before

@@ -146,7 +146,10 @@ func newPlanController(d planDeps) *plan.Controller {
 		},
 		ResolveModel: func(key string) (llm.Model, bool) {
 			m, err := d.reg.Resolve(key)
-			return m, err == nil
+			if err != nil {
+				return llm.Model{}, false
+			}
+			return withCompactThreshold(m, d.rec.compactThreshold()), true
 		},
 
 		Messages: func() []llm.Message { return d.st.Messages },

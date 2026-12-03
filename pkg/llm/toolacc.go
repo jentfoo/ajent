@@ -4,9 +4,29 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-
-	"github.com/jentfoo/ajent/pkg/strutil"
+	"unicode/utf8"
 )
+
+// clip truncates s to at most n runes, the budget's last rune becoming an
+// ellipsis when s is cut.
+func clip(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= n { // the common fit path, no allocation
+		return s
+	}
+	if n == 1 {
+		return "…"
+	}
+	for off := range s { // byte offset where the budget's last rune starts
+		if n == 1 {
+			return s[:off] + "…"
+		}
+		n--
+	}
+	return "" // unreachable: s has more than n runes
+}
 
 // toolAccumulator assembles tool calls from chat-completions deltas, which
 // arrive as unframed JSON fragments keyed by an array index. The wire index is
@@ -149,7 +169,7 @@ func (a *toolAccumulator) closeCall(c *partialCall) Event {
 			Block: ToolCallBlock{ID: c.id, Name: c.name, Input: json.RawMessage(raw)},
 			Err: fmt.Errorf("%w: arguments arrived on index %d after its call closed, "+
 				"with no id or name to attribute them by: %s",
-				ErrReusedToolIndex, c.wire, strutil.Clip(raw, 120)),
+				ErrReusedToolIndex, c.wire, clip(raw, 120)),
 		}
 	}
 	input, err := finishToolInput(c.args.String())
@@ -175,7 +195,7 @@ func finishToolInput(raw string) (json.RawMessage, error) {
 	if raw == "" || raw == `""` {
 		return json.RawMessage("{}"), nil // several local models mean "no arguments"
 	} else if !json.Valid([]byte(raw)) {
-		return json.RawMessage(raw), fmt.Errorf("%w: %s", ErrMalformedToolArgs, strutil.Clip(raw, 120))
+		return json.RawMessage(raw), fmt.Errorf("%w: %s", ErrMalformedToolArgs, clip(raw, 120))
 	}
 	return json.RawMessage(raw), nil
 }

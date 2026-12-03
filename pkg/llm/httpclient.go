@@ -6,12 +6,42 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/jentfoo/ajent/pkg/httputil"
-	"github.com/jentfoo/ajent/pkg/version"
 )
+
+// defaultUserAgent is the User-Agent requests carry when the harness sets none:
+// this module's version from the build info, "dev" when that names no version.
+var defaultUserAgent = "ajent-sdk/" + moduleVersion()
+
+// modulePath is the module this package ships in. Main.Version names the
+// consumer binary, so the module's own Deps entry is the one that counts; a
+// replace directive carries no version and falls back to dev.
+const modulePath = "github.com/jentfoo/ajent"
+
+// moduleVersion resolves this module's version once from the build info.
+func moduleVersion() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "dev"
+	}
+	if bi.Main.Path == modulePath && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return bi.Main.Version
+	}
+	for _, dep := range bi.Deps {
+		if dep.Path != modulePath {
+			continue
+		}
+		if dep.Version != "" {
+			return dep.Version
+		}
+		break // replaced or otherwise unversioned: dev below
+	}
+	return "dev"
+}
 
 // Timeouts bound one request. An unset field takes the dialect default, and an
 // explicit "0s" disables that bound, which is what a lm-studio endpoint needs
@@ -40,13 +70,14 @@ type HTTPLogEvent = httputil.LogEvent
 
 // httpClient is the shared transport every provider adapter runs on.
 type httpClient struct {
-	provider string
-	base     *url.URL
-	headers  map[string]string
-	timeouts httputil.Timeouts
-	retry    httputil.RetryPolicy
-	hc       *http.Client
-	log      func(HTTPLogEvent)
+	provider  string
+	userAgent string
+	base      *url.URL
+	headers   map[string]string
+	timeouts  httputil.Timeouts
+	retry     httputil.RetryPolicy
+	hc        *http.Client
+	log       func(HTTPLogEvent)
 }
 
 // clientOptions configures an httpClient.
@@ -58,6 +89,7 @@ type clientOptions struct {
 	retry     RetryPolicy
 	transport http.RoundTripper
 	log       func(HTTPLogEvent)
+	userAgent string // empty uses the package default
 }
 
 // newHTTPClient builds a client for one provider endpoint.
@@ -67,14 +99,19 @@ func newHTTPClient(opts clientOptions) (*httpClient, error) {
 		return nil, err
 	}
 	bounds := opts.timeouts.bounds()
+	userAgent := opts.userAgent
+	if userAgent == "" {
+		userAgent = defaultUserAgent
+	}
 	return &httpClient{
-		provider: opts.provider,
-		base:     base,
-		headers:  opts.headers,
-		timeouts: bounds,
-		retry:    opts.retry.bounds(),
-		hc:       httputil.New(httputil.Options{Timeouts: bounds, Transport: opts.transport}),
-		log:      opts.log,
+		provider:  opts.provider,
+		userAgent: userAgent,
+		base:      base,
+		headers:   opts.headers,
+		timeouts:  bounds,
+		retry:     opts.retry.bounds(),
+		hc:        httputil.New(httputil.Options{Timeouts: bounds, Transport: opts.transport}),
+		log:       opts.log,
 	}, nil
 }
 
@@ -103,7 +140,7 @@ func (c *httpClient) do(ctx context.Context, r httpReq) (*http.Response, error) 
 		Body:      r.body,
 		Headers:   headers,
 		Name:      c.provider,
-		UserAgent: version.UserAgent(),
+		UserAgent: c.userAgent,
 		Error:     c.errorFunc(r.classify),
 		Timeouts:  c.timeouts,
 		Retry:     c.retry,

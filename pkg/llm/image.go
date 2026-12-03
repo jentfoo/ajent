@@ -8,8 +8,8 @@ import (
 	_ "image/png"  // registered for header dimension reads
 	"slices"
 	"strconv"
+	"strings"
 
-	"github.com/jentfoo/ajent/pkg/strutil"
 	_ "golang.org/x/image/webp" // registered here so ImageDims never depends on who else linked a decoder
 )
 
@@ -42,6 +42,25 @@ func ImageBlocks(blocks BlockList) []ImageBlock {
 	return out
 }
 
+// humanSize abbreviates a byte count as 259b, 3.5kb or 1.2mb: binary units,
+// one decimal place, trailing .0 dropped. Quantities just below 1mb round up
+// to 1024kb rather than reading 1023.6kb.
+func humanSize(n int64) string {
+	const (
+		kb = 1024.0
+		mb = 1024.0 * 1024.0
+	)
+	f := float64(n)
+	switch {
+	case f >= mb || f/kb >= kb-0.05: // a half-step below 1mb rounds up to 1024kb
+		return strings.TrimSuffix(strconv.FormatFloat(f/mb, 'f', 1, 64), ".0") + "mb"
+	case f >= kb:
+		return strings.TrimSuffix(strconv.FormatFloat(f/kb, 'f', 1, 64), ".0") + "kb"
+	default:
+		return strconv.FormatInt(n, 10) + "b"
+	}
+}
+
 // ImageSummary describes an image payload's dimensions and size, e.g.
 // "640x480, 12kb", from its header alone. The size alone when the format is
 // not registered.
@@ -50,7 +69,7 @@ func ImageSummary(data []byte) string {
 	if w, h, ok := ImageDims(data); ok {
 		s = strconv.Itoa(w) + "x" + strconv.Itoa(h) + ", "
 	}
-	return s + strutil.HumanSize(int64(len(data)))
+	return s + humanSize(int64(len(data)))
 }
 
 // ImagePlaceholder is the one text stand-in for an image block, used

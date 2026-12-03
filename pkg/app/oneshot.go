@@ -61,10 +61,11 @@ func RunHeadless(o HeadlessOptions) int {
 	if providerFor == nil {
 		providerFor = llm.NewProviders(o.Reg).ProviderFor
 	}
+	active := withCompactThreshold(o.Active, o.Set.Settings().Compaction.Threshold)
 	st := &agent.State{
-		Model:     o.Active,
-		Reasoning: llm.ReasoningFrom(o.Set.Settings().Reasoning, o.Active),
-		Tokens:    tokens.New(o.Active),
+		Model:     active,
+		Reasoning: reasoningFor(o.Set.Settings().Reasoning, active),
+		Tokens:    tokens.New(active),
 	}
 
 	// recording keeps -p composable: a follow-up --continue rejoins this transcript

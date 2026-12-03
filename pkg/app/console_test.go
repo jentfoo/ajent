@@ -558,7 +558,7 @@ func TestUIConsoleReasoningRetainDoesNotLatch(t *testing.T) {
 	priced := llm.Model{Provider: "p", ID: "big",
 		Caps: llm.Capabilities{Reasoning: true}}
 	st := &agent.State{Model: local,
-		Reasoning: llm.ReasoningFrom(config.Reasoning{}, local), Tokens: tokens.New(local)}
+		Reasoning: reasoningFor(config.Reasoning{}, local), Tokens: tokens.New(local)}
 	set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
 	require.NoError(t, err)
 	reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})

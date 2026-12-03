@@ -2,19 +2,11 @@ package llm
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
-
-	"github.com/go-analyze/bulk"
-	"github.com/jentfoo/ajent/pkg/config"
 )
-
-// ModelsFileName is the configuration file listing providers and their models.
-const ModelsFileName = "models.json"
 
 // Dialect is the wire protocol a provider speaks.
 type Dialect uint8
@@ -356,103 +348,6 @@ type Compat struct {
 	VercelGatewayRouting       json.RawMessage            `json:"vercelGatewayRouting,omitempty"`
 
 	ExtraBody map[string]json.RawMessage `json:"extraBody,omitempty"`
-}
-
-// LoadFile reads a models.json, returning the decoded file and warnings for
-// anything questionable in it. A missing, empty or comment-only file returns
-// the zero value without error.
-//
-// Line comments and trailing commas are accepted, so an existing configuration
-// loads unchanged. A syntax error names the line and column it is on.
-func LoadFile(path string) (File, []string, error) {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return File{}, nil, nil
-	} else if err != nil {
-		return File{}, nil, err
-	}
-	data, err := config.RelaxedObject(path, raw)
-	if err != nil {
-		return File{}, nil, err
-	} else if data == nil {
-		return File{}, nil, nil // blank or comment-only content behaves as an absent file
-	}
-
-	var f File
-	if err = json.Unmarshal(data, &f); err != nil {
-		return File{}, nil, config.JSONError(path, raw, err)
-	}
-
-	unknown, err := config.UnknownKeys(data, f)
-	if err != nil {
-		return File{}, nil, config.JSONError(path, raw, err)
-	}
-	warnings := make([]string, 0, len(unknown))
-	for _, k := range unknown {
-		warnings = append(warnings, fmt.Sprintf("%s: unrecognized key %q", path, k))
-	}
-	// encoding/json keeps the last of a repeated key, so the earlier one looks applied and is not
-	for _, k := range config.DuplicateKeys(data) {
-		warnings = append(warnings, fmt.Sprintf("%s: duplicate key %q, the last one wins", path, k))
-	}
-	// a permissive mode on a file holding a literal key is worth a warning
-	if slices.ContainsFunc(bulk.MapValuesSlice(f.Providers), func(p ProviderConfig) bool { return p.APIKey != "" }) {
-		if w := config.CheckSecretPerms(path); w != "" {
-			warnings = append(warnings, w)
-		}
-	}
-	return f, warnings, nil
-}
-
-// LoadUserFile reads the models.json in the ajent configuration directory.
-func LoadUserFile() (File, []string, error) {
-	path, err := config.UserPath(ModelsFileName)
-	if err != nil {
-		return File{}, nil, err
-	}
-	return LoadFile(path)
-}
-
-// SaveUserFile writes the models file to the ajent configuration directory,
-// atomically and with secret permissions since it may hold a literal key. A
-// bounded cross-process lock covers the read-modify-write, like config.json's
-// user layer.
-//
-// f overlays the existing file: fields the File schema declares follow f, and
-// unrecognized keys anywhere in the current contents survive the rewrite. The
-// returned warnings report content a landed save dropped, such as // comments;
-// an error means nothing was written, so no warnings ride one.
-func SaveUserFile(f File) ([]string, error) {
-	path, err := config.UserPath(ModelsFileName)
-	if err != nil {
-		return nil, err
-	}
-	over, err := json.Marshal(f)
-	if err != nil {
-		return nil, err
-	}
-
-	release := config.LockSave()
-	defer release()
-
-	raw, droppedComments, err := config.ReadForSave(path)
-	if err != nil {
-		return nil, err
-	}
-
-	out, err := config.OverlayJSON(raw, over, File{})
-	if err != nil {
-		return nil, config.JSONError(path, raw, err)
-	}
-	if err = config.WriteFileAtomic(path, out, config.SecretPerm); err != nil {
-		return nil, err
-	}
-
-	var warns []string
-	if droppedComments {
-		warns = append(warns, path+" has comments; saving removed them")
-	}
-	return warns, nil
 }
 
 // compatWarnings reports configuration that will not behave as authored for the

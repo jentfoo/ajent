@@ -11,8 +11,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/jentfoo/ajent/pkg/version"
 )
 
 const testAPIKey = "sk-secret-do-not-leak"
@@ -193,10 +191,34 @@ func TestResolveKey(t *testing.T) {
 func TestHTTPClientDo(t *testing.T) {
 	t.Parallel()
 
-	t.Run("sends_the_ajent_user_agent", func(t *testing.T) {
+	t.Run("sends_the_configured_user_agent", func(t *testing.T) {
 		var ua, auth string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ua, auth = r.Header.Get("User-Agent"), r.Header.Get("Authorization")
+			_, _ = io.WriteString(w, "ok")
+		}))
+		t.Cleanup(srv.Close)
+
+		c, err := newHTTPClient(clientOptions{
+			provider:  "testprov",
+			baseURL:   srv.URL,
+			headers:   map[string]string{"Authorization": "Bearer " + testAPIKey},
+			retry:     RetryPolicy{Attempts: 1}, // no real retry sleeps in failure-path tests
+			userAgent: "testagent/1.2",
+		})
+		require.NoError(t, err)
+		resp, err := c.do(t.Context(), httpReq{method: http.MethodGet, path: "/v1/x"})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = resp.Body.Close() })
+
+		assert.Equal(t, "testagent/1.2", ua)
+		assert.Equal(t, "Bearer "+testAPIKey, auth) // client headers still apply
+	})
+
+	t.Run("empty_user_agent_sends_the_default", func(t *testing.T) {
+		var ua string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ua = r.Header.Get("User-Agent")
 			_, _ = io.WriteString(w, "ok")
 		}))
 		t.Cleanup(srv.Close)
@@ -206,9 +228,7 @@ func TestHTTPClientDo(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = resp.Body.Close() })
 
-		assert.Equal(t, version.UserAgent(), ua)
-		assert.Contains(t, ua, "ajent/")
-		assert.Equal(t, "Bearer "+testAPIKey, auth) // client headers still apply
+		assert.Contains(t, ua, "ajent-sdk/")
 	})
 
 	t.Run("request_headers_override_the_client", func(t *testing.T) {

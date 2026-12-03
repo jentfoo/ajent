@@ -711,7 +711,7 @@ func writeServeHome(t *testing.T, controlEnabled bool) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv(config.EnvHome, home)
-	require.NoError(t, os.WriteFile(filepath.Join(home, llm.ModelsFileName), []byte(serveModelsJSON), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, config.ModelsFileName), []byte(serveModelsJSON), 0o600))
 	var conf string
 	if controlEnabled {
 		conf = `{"control": {"enabled": true}}`

@@ -3,12 +3,10 @@ package command
 import (
 	"context"
 	"errors"
-	"os"
 	"slices"
 	"sync"
 	"testing"
 
-	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tui"
 
@@ -29,11 +27,11 @@ func stubProbe(t *testing.T, entry llm.CacheEntry, err error) *[]string {
 	t.Cleanup(testProbes.Unlock) // unlock runs after the restore below
 
 	probed := &[]string{}
-	probeProvider = func(_ context.Context, name string, _ llm.ProviderConfig, _ llm.DiscoverOptions) (llm.CacheEntry, error) {
+	probeProvider = func(_ *llm.Registry, _ context.Context, name string, _ llm.ProviderConfig, _ llm.DiscoverOptions) (llm.CacheEntry, error) {
 		*probed = append(*probed, name)
 		return entry, err
 	}
-	t.Cleanup(func() { probeProvider = llm.ProbeProvider })
+	t.Cleanup(func() { probeProvider = (*llm.Registry).Probe })
 	return probed
 }
 
@@ -45,18 +43,12 @@ func stubProbeAll(t *testing.T, entry llm.CacheEntry, err error) *[]llm.Provider
 	t.Cleanup(testProbes.Unlock) // unlock runs after the restore below
 
 	probed := &[]llm.ProviderConfig{}
-	probeAll = func(_ context.Context, cfg llm.ProviderConfig, _ llm.DiscoverOptions) (llm.CacheEntry, error) {
+	probeAll = func(_ *llm.Registry, _ context.Context, cfg llm.ProviderConfig, _ llm.DiscoverOptions) (llm.CacheEntry, error) {
 		*probed = append(*probed, cfg)
 		return entry, err
 	}
-	t.Cleanup(func() { probeAll = llm.ProbeAll })
+	t.Cleanup(func() { probeAll = (*llm.Registry).ProbeAll })
 	return probed
-}
-
-// setupHome isolates the config directory so the wizard writes into a temp dir.
-func setupHome(t *testing.T) {
-	t.Helper()
-	t.Setenv(config.EnvHome, t.TempDir())
 }
 
 // pickName finds a provider choice's index by its models.json key.
@@ -64,18 +56,33 @@ func pickName(name string) int {
 	return slices.IndexFunc(providerSetupChoices, func(ch setupChoice) bool { return ch.name == name })
 }
 
-// writtenFile loads what the wizard saved, failing the test when it did not.
-func writtenFile(t *testing.T) llm.File {
+// fileStub records what the wizard wrote through the file seams.
+type fileStub struct {
+	saved     llm.File                  // the last SaveUserFile payload
+	cache     map[string]llm.CacheEntry // what the cache seams hold
+	saveWarns []string                  // what SaveUserFile reports on success
+	saveErr   error                     // what SaveUserFile fails with
+}
+
+// stubFiles replaces the file plumbing pkg/app wires at startup with an
+// in-memory file seeded from existing. Call after stubProbe, which holds
+// testProbes for the subtest, since both reassign package vars.
+func stubFiles(t *testing.T, existing llm.File) *fileStub {
 	t.Helper()
 
-	path, err := config.UserPath(llm.ModelsFileName)
-	require.NoError(t, err)
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	f, _, err := llm.LoadFile(path)
-	require.NoError(t, err)
-	require.NotEmpty(t, data)
-	return f
+	st := &fileStub{cache: make(map[string]llm.CacheEntry)}
+	LoadUserFile = func() (llm.File, []string, error) { return existing, nil, nil }
+	SaveUserFile = func(f llm.File) ([]string, error) {
+		st.saved = f
+		return st.saveWarns, st.saveErr
+	}
+	LoadUserCache = func() map[string]llm.CacheEntry { return st.cache }
+	SaveUserCache = func(entries map[string]llm.CacheEntry) error {
+		st.cache = entries
+		return nil
+	}
+	t.Cleanup(func() { LoadUserFile, SaveUserFile, LoadUserCache, SaveUserCache = nil, nil, nil, nil })
+	return st
 }
 
 func TestProviderSetup(t *testing.T) {
@@ -83,7 +90,6 @@ func TestProviderSetup(t *testing.T) {
 	stub := llm.CacheEntry{Models: []llm.ModelConfig{{ID: "glm-5", Name: "GLM-5", ContextWindow: ptrInt(200000)}}}
 
 	t.Run("dismissed_at_provider_pick", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 
 		err := ProviderSetup(t.Context(), c)
@@ -92,16 +98,16 @@ func TestProviderSetup(t *testing.T) {
 	})
 
 	t.Run("env_key_skips_the_prompt", func(t *testing.T) {
-		setupHome(t)
 		t.Setenv("ZAI_API_KEY", "envkey")
 		c := newFakeConsole(t)
 		probed := stubProbe(t, stub, nil)
+		st := stubFiles(t, llm.File{})
 		c.picks = []fakePick{{result: pickName("zai")}, {result: 0}} // provider, then model
 
 		require.NoError(t, ProviderSetup(t.Context(), c))
 
 		assert.Equal(t, []string{"zai"}, *probed)
-		f := writtenFile(t)
+		f := st.saved
 		require.Contains(t, f.Providers, "zai")
 		assert.Equal(t, "ZAI_API_KEY", f.Providers["zai"].APIKeyEnv)
 		assert.Empty(t, f.Providers["zai"].APIKey)
@@ -109,23 +115,23 @@ func TestProviderSetup(t *testing.T) {
 	})
 
 	t.Run("pasted_key_is_saved", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 		stubProbe(t, stub, nil)
+		st := stubFiles(t, llm.File{})
 		c.picks = []fakePick{{result: pickName("zai")}, {result: 0}}
 		c.inputs = []string{"sk-secret"}
 
 		require.NoError(t, ProviderSetup(t.Context(), c))
 
-		f := writtenFile(t)
+		f := st.saved
 		assert.Equal(t, "sk-secret", f.Providers["zai"].APIKey)
 		assert.Empty(t, f.Providers["zai"].APIKeyEnv)
 	})
 
 	t.Run("key_prompt_is_masked", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 		stubProbe(t, stub, nil)
+		stubFiles(t, llm.File{})
 		c.picks = []fakePick{{result: pickName("zai")}, {result: 0}}
 		c.inputs = []string{"sk-secret"}
 
@@ -136,28 +142,27 @@ func TestProviderSetup(t *testing.T) {
 	})
 
 	t.Run("empty_key_still_writes_the_entry", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 		stubProbe(t, stub, nil)
+		st := stubFiles(t, llm.File{})
 		c.picks = []fakePick{{result: pickName("zai")}, {result: 0}}
 		c.inputs = []string{"  "}
 
 		require.NoError(t, ProviderSetup(t.Context(), c))
 
-		f := writtenFile(t)
-		assert.Empty(t, f.Providers["zai"].APIKey)
+		assert.Empty(t, st.saved.Providers["zai"].APIKey)
 	})
 
 	t.Run("probe_failure_asks_for_a_model_id", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 		stubProbe(t, llm.CacheEntry{}, errors.New("unreachable"))
+		st := stubFiles(t, llm.File{})
 		c.picks = []fakePick{{result: pickName("deepseek")}}
 		c.inputs = []string{"", "deepseek-chat"} // key prompt, then model id
 
 		require.NoError(t, ProviderSetup(t.Context(), c))
 
-		f := writtenFile(t)
+		f := st.saved
 		require.Len(t, f.Providers["deepseek"].Models, 1)
 		assert.Equal(t, "deepseek-chat", f.Providers["deepseek"].Models[0].ID)
 		assert.Equal(t, "deepseek-chat", f.DefaultModel)
@@ -165,49 +170,46 @@ func TestProviderSetup(t *testing.T) {
 	})
 
 	t.Run("local_server_skips_the_model_prompt", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 		stubProbe(t, llm.CacheEntry{}, errors.New("refused"))
+		st := stubFiles(t, llm.File{})
 		c.picks = []fakePick{{result: pickName("lmstudio")}}
 		c.inputs = []string{"http://192.168.1.100:1234/v1"}
 
 		require.NoError(t, ProviderSetup(t.Context(), c))
 
-		f := writtenFile(t)
-		assert.Equal(t, "http://192.168.1.100:1234/v1", f.Providers["lmstudio"].BaseURL)
-		assert.Empty(t, f.DefaultModel)
+		assert.Equal(t, "http://192.168.1.100:1234/v1", st.saved.Providers["lmstudio"].BaseURL)
+		assert.Empty(t, st.saved.DefaultModel)
 	})
 
 	t.Run("bare_local_url_inherits_the_flavor_path", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 		stubProbe(t, llm.CacheEntry{}, errors.New("refused"))
+		st := stubFiles(t, llm.File{})
 		c.picks = []fakePick{{result: pickName("lmstudio")}}
 		c.inputs = []string{"http://192.168.1.100:1234"}
 
 		require.NoError(t, ProviderSetup(t.Context(), c))
 
-		f := writtenFile(t)
-		assert.Equal(t, "http://192.168.1.100:1234/v1", f.Providers["lmstudio"].BaseURL)
+		assert.Equal(t, "http://192.168.1.100:1234/v1", st.saved.Providers["lmstudio"].BaseURL)
 	})
 
 	t.Run("scheme_less_local_url_defaults_to_http", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 		stubProbe(t, llm.CacheEntry{}, errors.New("refused"))
+		st := stubFiles(t, llm.File{})
 		c.picks = []fakePick{{result: pickName("llamacpp")}}
 		c.inputs = []string{"192.168.1.100:8080"}
 
 		require.NoError(t, ProviderSetup(t.Context(), c))
 
-		f := writtenFile(t)
-		assert.Equal(t, "http://192.168.1.100:8080", f.Providers["llamacpp"].BaseURL)
+		assert.Equal(t, "http://192.168.1.100:8080", st.saved.Providers["llamacpp"].BaseURL)
 	})
 
 	t.Run("scheme_less_custom_url_defaults_to_http", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 		probed := stubProbeAll(t, stub, nil)
+		stubFiles(t, llm.File{})
 		c.picks = []fakePick{{result: pickName(customProviderName)}, {result: 0}}
 		c.inputs = []string{"127.0.0.1:9000/v1"}
 
@@ -218,23 +220,22 @@ func TestProviderSetup(t *testing.T) {
 	})
 
 	t.Run("local_default_url_stays_unset", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 		stubProbe(t, stub, nil)
+		st := stubFiles(t, llm.File{})
 		c.picks = []fakePick{{result: pickName("lmstudio")}, {result: 0}}
 		c.inputs = []string{""} // accept the flavor default
 
 		require.NoError(t, ProviderSetup(t.Context(), c))
 
-		f := writtenFile(t)
-		assert.Empty(t, f.Providers["lmstudio"].BaseURL)
-		assert.Equal(t, "glm-5", f.DefaultModel)
+		assert.Empty(t, st.saved.Providers["lmstudio"].BaseURL)
+		assert.Equal(t, "glm-5", st.saved.DefaultModel)
 	})
 
 	t.Run("custom_url_opts_into_discovery", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 		probed := stubProbeAll(t, stub, nil)
+		st := stubFiles(t, llm.File{})
 		c.picks = []fakePick{{result: pickName(customProviderName)}, {result: 0}}
 		c.inputs = []string{"http://127.0.0.1:9000/v1"}
 
@@ -242,14 +243,12 @@ func TestProviderSetup(t *testing.T) {
 
 		require.Len(t, *probed, 1)
 		assert.Equal(t, "http://127.0.0.1:9000/v1", (*probed)[0].BaseURL)
-		f := writtenFile(t)
-		require.Contains(t, f.Providers, customProviderName)
-		assert.NotNil(t, f.Providers[customProviderName].Discover)
-		assert.True(t, *f.Providers[customProviderName].Discover)
+		require.Contains(t, st.saved.Providers, customProviderName)
+		assert.NotNil(t, st.saved.Providers[customProviderName].Discover)
+		assert.True(t, *st.saved.Providers[customProviderName].Discover)
 	})
 
 	t.Run("custom_without_a_url_is_cancelled", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 		stubProbe(t, stub, nil)
 		c.picks = []fakePick{{result: pickName(customProviderName)}}
@@ -260,90 +259,53 @@ func TestProviderSetup(t *testing.T) {
 	})
 
 	t.Run("esc_at_model_pick_keeps_the_entry", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 		stubProbe(t, stub, nil)
+		st := stubFiles(t, llm.File{})
 		c.picks = []fakePick{{result: pickName("zai")}} // the model pick is dismissed
 		c.inputs = []string{""}                         // key prompt: empty accepted
 
 		require.NoError(t, ProviderSetup(t.Context(), c))
 
-		f := writtenFile(t)
-		require.Contains(t, f.Providers, "zai")
-		assert.Empty(t, f.DefaultModel)
+		require.Contains(t, st.saved.Providers, "zai")
+		assert.Empty(t, st.saved.DefaultModel)
 	})
 
 	t.Run("esc_at_model_id_prompt_keeps_the_entry", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 		stubProbe(t, llm.CacheEntry{}, errors.New("unreachable"))
+		st := stubFiles(t, llm.File{})
 		c.picks = []fakePick{{result: pickName("deepseek")}}
 		c.inputs = []string{"sk-key"}
 
 		require.NoError(t, ProviderSetup(t.Context(), c))
 
-		f := writtenFile(t)
-		require.Contains(t, f.Providers, "deepseek")
-		assert.Empty(t, f.Providers["deepseek"].Models)
+		require.Contains(t, st.saved.Providers, "deepseek")
+		assert.Empty(t, st.saved.Providers["deepseek"].Models)
 	})
 
 	t.Run("merges_into_an_existing_file", func(t *testing.T) {
-		setupHome(t)
 		existing := llm.File{Providers: map[string]llm.ProviderConfig{
 			"anthropic": {APIKeyEnv: "ANTHROPIC_API_KEY"},
 		}}
-		_, err := llm.SaveUserFile(existing)
-		require.NoError(t, err)
-
 		c := newFakeConsole(t)
 		stubProbe(t, stub, nil)
+		st := stubFiles(t, existing)
 		c.picks = []fakePick{{result: pickName("zai")}, {result: 0}}
 		c.inputs = []string{""}
 
 		require.NoError(t, ProviderSetup(t.Context(), c))
 
-		f := writtenFile(t)
-		require.Contains(t, f.Providers, "anthropic")
-		require.Contains(t, f.Providers, "zai")
-		assert.Equal(t, "glm-5", f.DefaultModel)
-	})
-
-	t.Run("unknown_keys_survive_the_save", func(t *testing.T) {
-		setupHome(t)
-		path, err := config.UserPath(llm.ModelsFileName)
-		require.NoError(t, err)
-		// a hand written file with fields this build does not declare
-		handEdited := `{` +
-			`"importedFrom": "pi", ` +
-			`"providers": {"anthropic": {` +
-			`"apiKeyEnv": "ANTHROPIC_API_KEY", "futureField": true,` +
-			`"models": [{"id": "claude-x", "vendorHint": "keep me"}]}}}`
-		require.NoError(t, os.WriteFile(path, []byte(handEdited), config.SecretPerm))
-
-		c := newFakeConsole(t)
-		stubProbe(t, stub, nil)
-		c.picks = []fakePick{{result: pickName("zai")}, {result: 0}}
-		c.inputs = []string{""}
-
-		require.NoError(t, ProviderSetup(t.Context(), c))
-
-		data, err := os.ReadFile(path)
-		require.NoError(t, err)
-		assert.Contains(t, string(data), "importedFrom")
-		assert.Contains(t, string(data), "futureField")
-		assert.Contains(t, string(data), "vendorHint")
-		f := writtenFile(t)
-		require.Contains(t, f.Providers, "zai")
+		require.Contains(t, st.saved.Providers, "anthropic") // the earlier configuration survives
+		require.Contains(t, st.saved.Providers, "zai")
+		assert.Equal(t, "glm-5", st.saved.DefaultModel)
 	})
 
 	t.Run("comment_loss_is_warned", func(t *testing.T) {
-		setupHome(t)
-		path, err := config.UserPath(llm.ModelsFileName)
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(path, []byte("{ // hand edited\n}\n"), config.SecretPerm))
-
 		c := newFakeConsole(t)
 		stubProbe(t, stub, nil)
+		st := stubFiles(t, llm.File{})
+		st.saveWarns = []string{"comments were dropped"}
 		c.picks = []fakePick{{result: pickName("zai")}, {result: 0}}
 		c.inputs = []string{""}
 
@@ -352,24 +314,23 @@ func TestProviderSetup(t *testing.T) {
 	})
 
 	t.Run("probe_result_is_cached", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 		stubProbe(t, stub, nil)
+		st := stubFiles(t, llm.File{})
 		c.picks = []fakePick{{result: pickName("zai")}, {result: 0}}
 		c.inputs = []string{""}
 
 		require.NoError(t, ProviderSetup(t.Context(), c))
 
-		cache := llm.LoadUserCache()
-		require.Contains(t, cache, "zai")
-		require.Len(t, cache["zai"].Models, 1)
-		assert.Equal(t, "glm-5", cache["zai"].Models[0].ID)
+		require.Contains(t, st.cache, "zai")
+		require.Len(t, st.cache["zai"].Models, 1)
+		assert.Equal(t, "glm-5", st.cache["zai"].Models[0].ID)
 	})
 
 	t.Run("registry_loads_the_written_provider", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 		stubProbe(t, stub, nil)
+		stubFiles(t, llm.File{})
 		c.picks = []fakePick{{result: pickName("zai")}, {result: 0}}
 		c.inputs = []string{""}
 
@@ -381,13 +342,12 @@ func TestProviderSetup(t *testing.T) {
 	})
 
 	t.Run("write_failure_is_reported", func(t *testing.T) {
-		setupHome(t)
 		c := newFakeConsole(t)
 		stubProbe(t, stub, nil)
 		c.picks = []fakePick{{result: pickName("zai")}, {result: 0}}
 		c.inputs = []string{""}
-		saveUserFile = func(llm.File) ([]string, error) { return nil, errors.New("disk on fire") }
-		t.Cleanup(func() { saveUserFile = llm.SaveUserFile })
+		st := stubFiles(t, llm.File{})
+		st.saveErr = errors.New("disk on fire")
 
 		err := ProviderSetup(t.Context(), c)
 		require.Error(t, err)

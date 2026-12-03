@@ -7,8 +7,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/jentfoo/ajent/pkg/config"
 )
 
 func TestLevelValue(t *testing.T) {
@@ -218,39 +216,6 @@ func TestMaxOutputFor(t *testing.T) {
 			assert.Equal(t, tc.expected, MaxOutputFor(tc.m, tc.input))
 		})
 	}
-}
-
-func TestReasoningFrom(t *testing.T) {
-	t.Parallel()
-
-	m := Model{Provider: "p", ID: "m"}
-	m.Caps.Reasoning = true
-
-	t.Run("config_mapping", func(t *testing.T) {
-		rc := ReasoningFrom(config.Reasoning{Level: "high", Retain: "none", Hide: true, Budget: 5000}, m)
-		assert.Equal(t, LevelHigh, rc.Level)
-		assert.Equal(t, RetainNone, rc.Retain)
-		assert.True(t, rc.Hide)
-		assert.Equal(t, 5000, rc.Budget)
-	})
-
-	t.Run("empty_block_falls_back_to_defaults", func(t *testing.T) {
-		d := ReasoningFrom(config.Reasoning{}, m)
-		assert.Equal(t, LevelMedium, d.Level)
-		assert.Equal(t, RetainWholeTurn, d.Retain)
-	})
-
-	t.Run("flavor_retain_default", func(t *testing.T) {
-		local := flavorDefaults[FlavorLMStudio].caps
-		mLocal := Model{Provider: "lmstudio", ID: "m", Caps: local}
-		mPriced := Model{Provider: "anthropic", ID: "m", Caps: Capabilities{Reasoning: true}}
-
-		assert.Equal(t, RetainAll, ReasoningFrom(config.Reasoning{}, mLocal).Retain)
-		assert.Equal(t, RetainWholeTurn, ReasoningFrom(config.Reasoning{}, mPriced).Retain)
-		// an explicit choice always wins over the flavor default
-		assert.Equal(t, RetainWholeTurn,
-			ReasoningFrom(config.Reasoning{Retain: "wholeTurn"}, mLocal).Retain)
-	})
 }
 
 func TestReasoningConfigUnmarshal(t *testing.T) {
