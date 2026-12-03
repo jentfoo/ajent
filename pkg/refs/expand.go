@@ -8,9 +8,9 @@ import (
 
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/strutil"
-	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
 	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 // idPrefix leads every injected @ reference call id, passed to the run
@@ -251,8 +251,8 @@ func (x *Expander) Expand(text string) Result {
 	// step as the reads arrive.
 	var est int
 	for _, p := range plan {
-		est += tokens.EstimateToolPair(
-			llm.ToolCallBlock{ID: p.id, Name: p.name, Input: p.input}, p.body, tokens.KindCode)
+		est += sdktokens.EstimateToolPair(
+			llm.ToolCallBlock{ID: p.id, Name: p.name, Input: p.input}, p.body, sdktokens.KindCode)
 	}
 	res := Result{Text: out, Est: est, Notices: notices}
 	if len(plan) > 0 {

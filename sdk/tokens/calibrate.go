@@ -1,6 +1,9 @@
 package tokens
 
-import "sync"
+import (
+	"maps"
+	"sync"
+)
 
 // calibrateAlpha is the EWMA smoothing applied to each reported/predicted ratio.
 const calibrateAlpha = 0.3
@@ -10,6 +13,9 @@ const calibrateAlpha = 0.3
 // prompt sizes. The smoothed ratio then multiplies future estimates at read time,
 // so a late correction fixes numbers already accumulated.
 type Calibrator struct {
+	// Min and Max clamp the factor after each Feed. Zero leaves that bound off.
+	Min, Max float64
+
 	mu      sync.Mutex
 	factors map[string]float64 // model key -> multiplier applied to raw estimates
 }
@@ -42,6 +48,12 @@ func (c *Calibrator) Feed(key string, predicted, reported int) {
 	default:
 		factor = calibrateAlpha*ratio + (1-calibrateAlpha)*prev
 	}
+	if c.Min > 0 {
+		factor = max(factor, c.Min)
+	}
+	if c.Max > 0 {
+		factor = min(factor, c.Max)
+	}
 	c.factors[key] = factor
 }
 
@@ -55,4 +67,21 @@ func (c *Calibrator) Factor(key string) float64 {
 		return f
 	}
 	return 1
+}
+
+// Snapshot returns a copy of the per-model factors for a harness to persist
+// however it wants. Keys are llm Model.Key() strings. The SDK does no file I/O.
+func (c *Calibrator) Snapshot() map[string]float64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return maps.Clone(c.factors)
+}
+
+// Restore reinstates factors from a Snapshot, replacing whatever was loaded.
+func (c *Calibrator) Restore(m map[string]float64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.factors = maps.Clone(m)
 }

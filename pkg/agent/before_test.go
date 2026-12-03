@@ -11,6 +11,7 @@ import (
 
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 func TestInputBeforeAppendedAheadOfText(t *testing.T) {
@@ -272,7 +273,7 @@ func TestInputSettledSeesReadsAccounted(t *testing.T) {
 	read := llm.Message{Role: llm.RoleUser, Content: llm.BlockList{llm.ToolResultBlock{
 		CallID: "ref-1-a.go", Content: llm.BlockList{llm.TextBlock{Text: strings.Repeat("x", 8000)}},
 	}}}
-	reserve := tokens.EstimateMessages([]llm.Message{read})
+	reserve := sdktokens.EstimateMessages([]llm.Message{read})
 	ledger.SetSubmit(reserve) // the host holds the reads' tokens from submit
 
 	var atDelivered, afterRelease int

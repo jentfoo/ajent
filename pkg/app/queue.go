@@ -14,10 +14,10 @@ import (
 	"github.com/jentfoo/ajent/pkg/ctl"
 	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/session"
-	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tui"
 	tuisink "github.com/jentfoo/ajent/pkg/tui/sink"
 	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 // Recall refusals: the newest queued prompt's payload cannot cross the wire,
@@ -354,7 +354,7 @@ func (s *steerQueue) attachFlushedLocked() {
 	}
 	first := &s.items[0]
 	first.input.Before = append(before, first.input.Before...)
-	first.est += tokens.EstimateMessages(agent.BeforeMessages(before))
+	first.est += sdktokens.EstimateMessages(agent.BeforeMessages(before))
 }
 
 // stopDrain marks draining off while items stay queued as rows: a failing provider

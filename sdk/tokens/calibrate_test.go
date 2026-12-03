@@ -69,4 +69,62 @@ func TestCalibrator(t *testing.T) {
 		c.Feed("k", 1000, 0)
 		assert.InDelta(t, settled, c.Factor("k"), 1e-9)
 	})
+
+	t.Run("unclamped_by_default", func(t *testing.T) {
+		c := NewCalibrator()
+
+		// zero bounds leave the factor free to settle anywhere
+		c.Feed("k", 100, 400)
+		assert.InDelta(t, 4.0, c.Factor("k"), 1e-9)
+	})
+
+	t.Run("clamped_to_bounds", func(t *testing.T) {
+		c := &Calibrator{Min: 0.5, Max: 3.0}
+
+		// a sample beyond either bound seeds at the clamp instead of the ratio
+		c.Feed("k", 100, 400) // ratio four clamps to Max
+		assert.InDelta(t, 3.0, c.Factor("k"), 1e-9)
+
+		low := &Calibrator{Min: 0.5, Max: 3.0}
+		low.Feed("k", 100, 25) // ratio 0.25 clamps to Min
+		assert.InDelta(t, 0.5, low.Factor("k"), 1e-9)
+
+		// a settled factor clamps the same way after each further feed
+		low.Feed("k", 100, 10) // EWMA would land at 0.425
+		assert.InDelta(t, 0.5, low.Factor("k"), 1e-9)
+	})
+
+	t.Run("snapshot_is_a_copy", func(t *testing.T) {
+		c := NewCalibrator()
+		c.Feed("p/m", 100, 250)
+
+		snap := c.Snapshot()
+		require.InDelta(t, 2.5, snap["p/m"], 1e-9)
+
+		// later feeds change the calibrator, never the returned map
+		c.Feed("p/m", 100, 100)
+		c.Feed("q/r", 100, 100)
+		assert.Len(t, snap, 1)
+		assert.InDelta(t, 2.5, snap["p/m"], 1e-9)
+	})
+
+	t.Run("restore_round_trip", func(t *testing.T) {
+		c := NewCalibrator()
+		c.Feed("p/m", 100, 250)
+		snap := c.Snapshot()
+
+		// a fresh calibrator picks up the persisted factor as-is
+		restored := NewCalibrator()
+		restored.Restore(snap)
+		assert.InDelta(t, 2.5, restored.Factor("p/m"), 1e-9)
+
+		// and continues the EWMA from there rather than reseeding
+		restored.Feed("p/m", 100, 350)
+		assert.InDelta(t, 0.3*3.5+0.7*2.5, restored.Factor("p/m"), 1e-9)
+
+		// restore replaces rather than merges
+		restored.Restore(map[string]float64{"other": 1.5})
+		assert.InDelta(t, 1.0, restored.Factor("p/m"), 1e-9)
+		assert.InDelta(t, 1.5, restored.Factor("other"), 1e-9)
+	})
 }

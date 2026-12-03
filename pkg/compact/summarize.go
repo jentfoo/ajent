@@ -12,6 +12,7 @@ import (
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 // Summariser prompts, from docs/prompt-design.md. They are the exact-format spec
@@ -157,7 +158,7 @@ func summariseRegion(ctx context.Context, v *branchView, start, end int, prev st
 	merge := prev
 	for from := start; from < end; {
 		span := v.spanTokens(from, end)
-		maxOut := summarizeBudget(model, span, tokens.EstimateText(merge, tokens.KindProse))
+		maxOut := summarizeBudget(model, span, sdktokens.EstimateText(merge, sdktokens.KindProse))
 		plan, err := v.fitPrompt(from, end, merge, opts.Instructions, stubs, model, maxOut)
 		if err != nil {
 			return "", 0, err
@@ -310,7 +311,7 @@ type fitPlan struct {
 func (v *branchView) fitPrompt(spanStart, end int, prev, instructions string, stubs []session.Stub, model llm.Model, maxOut int) (fitPlan, error) {
 	avail := promptBudget(model, maxOut)
 	fits := func(p string) bool {
-		return avail <= 0 || tokens.EstimateText(p, tokens.KindCode) <= avail
+		return avail <= 0 || sdktokens.EstimateText(p, sdktokens.KindCode) <= avail
 	}
 
 	for _, clip := range clipLadder { // the first rung keeps output whole
@@ -358,7 +359,7 @@ func promptBudget(model llm.Model, maxOut int) int {
 	if model.ContextWindow <= 0 {
 		return 0
 	}
-	system := tokens.EstimateText(summarizerSystem, tokens.KindProse)
+	system := sdktokens.EstimateText(summarizerSystem, sdktokens.KindProse)
 	margin := max(512, model.ContextWindow/64)
 	return model.ContextWindow - maxOut - system - margin
 }

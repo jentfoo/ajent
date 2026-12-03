@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-analyze/bulk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -67,4 +68,32 @@ func TestModuleBoundary(t *testing.T) {
 		"github.com/stretchr/testify", // tests only
 		"golang.org/x/image",
 	}, direct)
+}
+
+// TestTokensBoundary pins sdk/tokens' one in-module edge: the estimator and
+// calibrator may import sdk/llm and nothing else here; the deps llm itself
+// carries (httputil) ride along.
+func TestTokensBoundary(t *testing.T) {
+	t.Parallel()
+
+	llmOut, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "./llm").CombinedOutput()
+	require.NoError(t, err)
+	allowed := bulk.SliceToSet(strings.Fields(string(llmOut)))
+
+	out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "-test", "./tokens").CombinedOutput()
+	require.NoError(t, err)
+
+	var bad []string
+	for _, p := range strings.Fields(string(out)) {
+		if p != sdkModule && !strings.HasPrefix(p, sdkModule+"/") {
+			continue // stdlib and third-party paths
+		}
+		if strings.HasSuffix(p, ".test") {
+			continue // generated test mains, their packages are listed too
+		}
+		if _, ok := allowed[p]; !ok && p != sdkModule+"/tokens" {
+			bad = append(bad, p)
+		}
+	}
+	assert.Empty(t, bad, "sdk/tokens may depend only on sdk/llm within the module: %s", strings.Join(bad, " "))
 }

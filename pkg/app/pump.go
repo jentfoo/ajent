@@ -12,10 +12,10 @@ import (
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/ctl"
 	"github.com/jentfoo/ajent/pkg/refs"
-	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tui"
 	tuisink "github.com/jentfoo/ajent/pkg/tui/sink"
 	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 type pumpLine struct {
@@ -251,9 +251,9 @@ func stampQueueID(in *agent.Input, queueID string) {
 }
 
 func submitEstimate(in agent.Input, pending int) int {
-	est := tokens.EstimateText(in.Text, tokens.KindProse) + tokens.EstimateBlocks(in.Blocks) + pending
+	est := sdktokens.EstimateText(in.Text, sdktokens.KindProse) + sdktokens.EstimateBlocks(in.Blocks) + pending
 	if len(in.Before) > 0 {
-		est += tokens.EstimateMessages(agent.BeforeMessages(in.Before))
+		est += sdktokens.EstimateMessages(agent.BeforeMessages(in.Before))
 	}
 	return est
 }

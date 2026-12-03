@@ -23,6 +23,7 @@ import (
 	"github.com/jentfoo/ajent/pkg/tui"
 	tuisink "github.com/jentfoo/ajent/pkg/tui/sink"
 	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 const (
@@ -318,7 +319,7 @@ func Driver(term *tui.UI, set *config.Set, reg *llm.Registry, active llm.Model, 
 	if term != nil {
 		ui.SetOnEdit(func(text string) {
 			gate.edit(text)
-			st.Tokens.SetCompose(tokens.EstimateText(text, tokens.KindProse))
+			st.Tokens.SetCompose(sdktokens.EstimateText(text, sdktokens.KindProse))
 			pushContext()
 		})
 	}

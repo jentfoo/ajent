@@ -17,6 +17,7 @@ import (
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/sdk/httputil"
 	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 // contextThrottle is the minimum Used movement that triggers a Context emit, and
@@ -446,8 +447,8 @@ func (a *Agent) stream(ctx context.Context, sink Sink) (llm.Message, llm.Usage, 
 	// the request is already normalized, so estimate the prepared messages directly.
 	// fixed also seeds the ledger base below; EstimateFixed tokenizes the whole
 	// system block plus every tool schema, so it runs once per call.
-	fixed := tokens.EstimateFixed(req)
-	predicted := fixed + tokens.EstimateMessages(req.Messages)
+	fixed := sdktokens.EstimateFixed(req)
+	predicted := fixed + sdktokens.EstimateMessages(req.Messages)
 	// the system prompt and tool schemas are built into every request, so they
 	// must occupy context from the very first turn, not just after an exact report.
 	a.state.Tokens.SetBase(fixed) // replaced, so it self-corrects any seeded floor
@@ -587,7 +588,7 @@ func (a *Agent) forward(sink Sink, keepThink bool, prog *toolProgress, ev llm.Ev
 		if p, ok := prog.delta(ev.ToolCallID, ev.Index, ev.Text); ok {
 			sink.ToolProgress(p)
 		}
-		t.Stream(tokens.EstimateText(ev.Text, tokens.KindProse))
+		t.Stream(sdktokens.EstimateText(ev.Text, sdktokens.KindProse))
 		a.syncContext(false)
 	case llm.EventToolCallEnd:
 		if p, ok := prog.end(ev.ToolCallID, ev.Index); ok {
@@ -599,12 +600,12 @@ func (a *Agent) forward(sink Sink, keepThink bool, prog *toolProgress, ev llm.Ev
 			sink.Thinking(ev.Text)
 		}
 		if keepThink {
-			t.Stream(tokens.EstimateText(ev.Text, tokens.KindProse))
+			t.Stream(sdktokens.EstimateText(ev.Text, sdktokens.KindProse))
 		}
 		a.syncContext(false) // the live bucket grew, repaint when it moves enough
 	case llm.EventTextDelta:
 		sink.Text(ev.Text)
-		t.Stream(tokens.EstimateText(ev.Text, tokens.KindProse))
+		t.Stream(sdktokens.EstimateText(ev.Text, sdktokens.KindProse))
 		a.syncContext(false)
 	case llm.EventThinkingEnd:
 		if !a.state.Reasoning.Hide {
@@ -826,7 +827,7 @@ func (a *Agent) append(info MessageInfo) {
 	// messages without a provider report occupy context only as an estimate. An
 	// assistant response that reported usage is already counted in outputExact.
 	if info.Usage == (llm.Usage{}) {
-		a.state.Tokens.Add(tokens.EstimateMessages([]llm.Message{info.Message}))
+		a.state.Tokens.Add(sdktokens.EstimateMessages([]llm.Message{info.Message}))
 	}
 }
 

@@ -13,9 +13,9 @@ import (
 
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/strutil"
-	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
 	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 // Stager runs `!` shell commands directly through the real bash tool path and
@@ -89,7 +89,7 @@ func (s *Stager) reportStaged() {
 	}
 	s.mu.Unlock()
 	if fn != nil {
-		fn(tokens.EstimateMessages(msgs))
+		fn(sdktokens.EstimateMessages(msgs))
 	}
 }
 

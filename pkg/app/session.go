@@ -20,6 +20,7 @@ import (
 	"github.com/jentfoo/ajent/pkg/tui"
 	tuisink "github.com/jentfoo/ajent/pkg/tui/sink"
 	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 // snapshot is a transcript's open-time parse: the entries head recovery read,
@@ -824,7 +825,7 @@ func (r *sessRec) restoreForkModel(ui *hubUI, ag *agent.Agent, reg *llm.Registry
 	if !ag.WithState(func(st *agent.State) {
 		st.Model = m
 		st.Tokens.SetModel(st.Model)
-		st.Tokens.Reseed(tokens.EstimateFor(m, st.Reasoning.Retain, st.Messages))
+		st.Tokens.Reseed(sdktokens.EstimateFor(m, st.Reasoning.Retain, st.Messages))
 		ledger = st.Tokens
 	}) {
 		return errTurnRunning

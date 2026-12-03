@@ -16,11 +16,11 @@ import (
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/subagent"
-	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
 	"github.com/jentfoo/ajent/pkg/tui"
 	tuisink "github.com/jentfoo/ajent/pkg/tui/sink"
 	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 // uiConsole implements command.Console over the objects the driver already
@@ -416,7 +416,7 @@ func (c *uiConsole) applyModel(m llm.Model) {
 	// occupancy. Remeasure against the actual in-memory messages: a switch to a
 	// smaller window must reflect that it now overflows, or threshold auto-compaction
 	// could never fire on this model.
-	t.Reseed(tokens.EstimateFor(c.st.Model, c.st.Reasoning.Retain, c.st.Messages))
+	t.Reseed(sdktokens.EstimateFor(c.st.Model, c.st.Reasoning.Retain, c.st.Messages))
 	c.ui.SetContext(tuisink.ContextInfo(t.Context()))
 }
 

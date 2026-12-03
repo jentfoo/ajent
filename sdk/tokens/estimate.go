@@ -201,9 +201,9 @@ func EstimateFor(m llm.Model, retain llm.RetainPolicy, msgs []llm.Message) int {
 // or listing produces: both messages' framing, the call's arguments, and body
 // bytes of result content under kind. Callers reserve this before running the
 // call, so it must stay in step with what EstimateMessages bills for the same
-// pair once it lands. The result side counts no tool name because agent.InjectPair
-// leaves it unset. llm.Prepare fills it in at request build time, which is past
-// what the ledger bills.
+// pair once it lands. The result side counts no tool name because the host
+// injecting the pair leaves it unset. llm.Prepare fills it in at request build
+// time, which is past what the ledger bills.
 func EstimateToolPair(call llm.ToolCallBlock, body int64, kind Kind) int {
 	return 2*messageOverhead + estimateToolCall(call) +
 		toolResultOverhead + EstimateText(call.ID, KindOpaque) + estimateBytes(body, kind)

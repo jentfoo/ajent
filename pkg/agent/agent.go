@@ -5,9 +5,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/sdk/httputil"
 	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 // CompactReason tells the compact hook why it was asked to reduce context.
@@ -154,7 +154,7 @@ func (a *Agent) BaseEstimate(tools bool) int {
 			req.Tools = ts.Schemas() // registry-cached
 		}
 	}
-	return tokens.EstimateFixed(req)
+	return sdktokens.EstimateFixed(req)
 }
 
 // Steer queues input to be injected into the running turn at its next step

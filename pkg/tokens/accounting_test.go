@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 func TestAccountingPendingLiveLifecycle(t *testing.T) {
@@ -152,7 +153,7 @@ func TestAccountingComposeGrowsAndClears(t *testing.T) {
 
 	// composing text raises Used and marks it estimated, exactly once per buffer.
 	paste := strings.Repeat("x", 40000) // ~10k tokens of prose
-	a.SetCompose(EstimateText(paste, KindProse))
+	a.SetCompose(sdktokens.EstimateText(paste, sdktokens.KindProse))
 	cs := a.Context()
 	assert.True(t, cs.Estimated)
 	big := cs.Used
@@ -163,7 +164,7 @@ func TestAccountingComposeGrowsAndClears(t *testing.T) {
 	assert.Less(t, small, big)
 
 	// clearing (submit empties the editor -> empty text estimates to zero)
-	a.SetCompose(EstimateText("", KindProse))
+	a.SetCompose(sdktokens.EstimateText("", sdktokens.KindProse))
 	cs = a.Context()
 	assert.Zero(t, cs.Used)
 	assert.False(t, cs.Estimated)
