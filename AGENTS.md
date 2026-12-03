@@ -23,32 +23,17 @@ update it only when your change alters the architecture or adds a boundary. Rati
 for helpers, fields or defaults belongs in code comments, user-facing reference in
 `docs/features/`.
 
-`docs/control-api.md` is the exception in kind: a wire reference for external controllers rather
-than a design record, so it intentionally mirrors exact payload keys and vocabularies. Update it
+`docs/control-api.md` describes and mirrors the exact control wire format. Update it
 together with `pkg/ctl` whenever a shape, method or vocabulary changes.
 
-The docs build on each other: `agent-loop-design.md` is the core (tools,
-sessions and compaction all depend on it), and several reference the prompt surfaces
-collected in `prompt-design.md`. When a change crosses boundaries, read (and if needed
-update) every document that names the affected package.
-
-The README carries the other half of the contract: what **new users** must know to
-get started. It covers model setup (`~/.ajent/models.json`), the important
-`config.json` options, common flags, and general patterns (like slash commands) that
-make everything else discoverable on their own. It highlights what a newcomer needs,
-not every function or feature. Those live in `--help`, `/commands`, and
-`docs/features/`. Update it when you introduce something new users need to find.
-Don't grow it into a reference mirroring either surface.
+The README highlights what a newcomer needs, not every function or feature. Update it
+when you introduce something new users need to find.
 
 `docs/features/` completes that user-facing half: one usage-level file per surface,
 written for the people using ajent rather than the engineers building it, so feature
 questions get answered from what ajent actually does instead of guesswork, covering
 everything the README trims out. Any change that adds, renames or alters something
-user visible (a flag, keybinding, command, config key, dialog, notice or default)
-updates the matching file in the same commit as the code. One fact lives in
-exactly one file: cross-reference another file by name rather than restating it, and a
-README claim may never contradict its features entry.
-
+user visible updates the matching file. One fact lives in exactly one file.
 - `agents.md` - sub-agents (`agent_start`/`poll`/`list`) and the `/plan` two-model workflow
 - `cli.md` - install, update, first run, every command-line flag, headless one-shots (prompt sources, exit codes, `-o json` events, scripting)
 - `commands.md` - input-line grammar (`/command`, `!shell`, `!!`, `@path`), completion,
@@ -168,25 +153,29 @@ Depth lives in the design docs above.
 
 ### Context lifecycle
 
-Three tiers, not one pattern. **App-owned root**: `pkg/app` derives a context from background,
-cancelled on quit and every return path. It feeds the prompt pump, staged shells via the stager's
-root, setup probes and clipboard reads. **Owned root + explicit cancel** for components that tear
-down themselves (`Close`). The MCP manager `m.ctx` keeps reconnect outliving transient callers;
-the sub-agent manager seeds its job-root from the host (`Options.Root`, app-root or the headless
-signal context) and cancels it in `Close`. Per-job sub-agent contexts are reached through the
-manager's handles. **Self-bounded one-shots**
-with a timeout need no parent, such as shell completion, model refresh and update check.
-Synchronous guard probes in `tools.MustSerialize` / `permit` stay bare background on purpose,
-since inheriting caller state could carry the user-initiated exemption. Derive from an existing
-root rather than adding fresh `context.Background()`. When a new one is genuinely needed, comment why.
+Three tiers, not one pattern:
+
+- **App-owned root**: `pkg/app` derives one from background, cancelled on quit and every return
+  path. It feeds the prompt pump, the stager (staged shells), setup probes and clipboard reads.
+- **Owned root + explicit cancel**: for components that tear themselves down via `Close`. The MCP
+  manager keeps reconnect outliving transient callers. The sub-agent manager seeds its job-root
+  from the host (`Options.Root`, app-root or the headless signal context) and cancels it in
+  `Close`; per-job contexts are reached through the manager's handles.
+- **Self-bounded one-shots**: short operations with their own timeout need no parent (shell
+  completion, model refresh, update check).
+
+Exception: guard probes (`tools.MustSerialize`, `permit`) answer for model calls, which are never
+user-initiated, so they probe on bare background, never an inherited exemption mark.
+
+Derive from an existing root rather than adding a fresh `context.Background()`. When a new root
+is genuinely needed, comment why.
 
 ## Code Style
 
 - Use `var` style for zero-value initialization: `var foo bool`, not `foo := false`. Applies to every type.
 - Comments are concise short phrases, not full sentences, and only where they add non-obvious context — never restating a single line of code.
 - Wrap comments at ~100 columns.
-- Godocs describe inputs and outputs, not how the function works.
-- Follow existing naming conventions and neighboring code style.
+- Godocs describe usage, inputs and outputs, not repeating the function implementation.
 
 **Collection handling** — reach for stdlib `slices`/`maps`/`strings` and `github.com/go-analyze/bulk` before a manual loop:
 
