@@ -73,11 +73,11 @@ func TestPreparePreservesMeta(t *testing.T) {
 		assert.Equal(t, in.Meta, out[0].Meta)
 	})
 
-	t.Run("turn_repair", func(t *testing.T) {
+	t.Run("repair_carries_meta", func(t *testing.T) {
 		in := Message{
 			Role: RoleAssistant,
 			Content: BlockList{
-				ToolCallBlock{ID: "", Name: "read", Input: json.RawMessage(`{}`)},
+				ToolCallBlock{ID: "", Name: "read", Input: json.RawMessage(`bogus`)},
 				TextBlock{Text: "hi"},
 			},
 			Meta: map[string]any{"turn": float64(2)},
@@ -85,21 +85,10 @@ func TestPreparePreservesMeta(t *testing.T) {
 		out := Prepare(Request{Model: m, Messages: []Message{in}}).Messages
 		require.Len(t, out, 1)
 		assert.Equal(t, in.Meta, out[0].Meta)
-	})
 
-	t.Run("repair_helpers", func(t *testing.T) {
-		in := Message{
-			Role: RoleAssistant,
-			Content: BlockList{
-				ToolCallBlock{ID: "", Name: "read", Input: json.RawMessage(`bogus`)},
-			},
-			Meta: map[string]any{"turn": float64(2)},
-		}
 		fixed, changed := RepairToolCallIDs(in, nil)
 		require.True(t, changed)
 		assert.Equal(t, in.Meta, fixed.Meta)
-
-		inputs := RepairToolInputs(in)
-		assert.Equal(t, in.Meta, inputs.Meta)
+		assert.Equal(t, in.Meta, RepairToolInputs(in).Meta)
 	})
 }

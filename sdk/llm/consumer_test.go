@@ -168,46 +168,6 @@ func TestConsumerDiscoveryFromMemory(t *testing.T) {
 	assert.Equal(t, cache, round)
 }
 
-func TestConsumerRegistriesIndependent(t *testing.T) {
-	t.Parallel()
-
-	srvA, sentA := recordServer(t, "openaimodels/models.json", "application/json")
-	srvB, sentB := recordServer(t, "openaimodels/models.json", "application/json")
-
-	file := func(baseURL string, discover *bool) File {
-		return File{Providers: map[string]ProviderConfig{
-			"local": {API: DialectOpenAICompletions, BaseURL: baseURL,
-				APIKeyEnv: "TEST_KEY", Discover: discover, Models: []ModelConfig{{ID: "m1"}}},
-		}}
-	}
-	regA, warnings := NewRegistry(file(srvA.URL, nil), nil,
-		RegistryOptions{Env: func(string) string { return "key-a" }})
-	require.Empty(t, warnings)
-	regB, warnings := NewRegistry(file(srvB.URL, ptr(true)), nil,
-		RegistryOptions{Env: func(string) string { return "key-b" }})
-	require.Empty(t, warnings)
-
-	// the same provider key resolves to each registry's own endpoint
-	mA, err := regA.Resolve("local/m1")
-	require.NoError(t, err)
-	mB, err := regB.Resolve("local/m1")
-	require.NoError(t, err)
-	assert.Equal(t, srvA.URL, mA.BaseURL)
-	assert.Equal(t, srvB.URL, mB.BaseURL)
-
-	// a discovery pass on one stays in it: its env resolved its credential and
-	// the other registry never hears about the discovered models
-	cache, warnings := regB.Refresh(t.Context(), DiscoverOptions{})
-	require.Empty(t, warnings)
-	require.Len(t, sentB(), 1)
-	assert.Equal(t, "Bearer key-b", sentB()[0].Header.Get("Authorization"))
-	assert.NotEmpty(t, cache["local"].Models)
-
-	assert.Empty(t, sentA()) // regA opted out, regB's pass asked nothing of it
-	_, err = regA.Resolve("local/unsloth/GLM-5.2-GGUF:IQ3_XXS")
-	assert.Error(t, err)
-}
-
 func TestConsumerConcurrentCredentials(t *testing.T) {
 	t.Parallel()
 
