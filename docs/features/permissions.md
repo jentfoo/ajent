@@ -142,7 +142,7 @@ elide to 16 rows / 480 characters with a `…+N lines` marker.
 |---|---|---|
 | Allow | number or Enter | runs once. Notice: `Tool call allowed this time` |
 | Allow with note | | runs and injects the note you type into the model's context as steering, so it learns why without stopping the turn |
-| Switch to auto+write and allow | | `write`/`edit` dialogs only, under allow-read or auto: lifts the gate to auto+write (notice: `permissions mode: auto+write`) and runs the call. From then on in-scope writes run without asking; session grants are cleared like any mode change. Prefer it over "for session" for writes: it also upgrades shell and extension-tool judging to the workspace rules |
+| Switch to auto+write and allow | | `write`/`edit` dialogs only, under allow-read or auto: lifts the gate to auto+write (notice: `permissions mode: auto+write`) and runs the call. From then on in-scope writes run without asking, and session grants are cleared like any mode change. Prefer it over "for session" for writes: it also upgrades shell and extension-tool judging to the workspace rules |
 | Allow `x` for session | | remembers the grant (see Session memory). Notice: `Tool allowed for session`. Offered only when the line offers reliable memory |
 | Deny | Esc | refuses. An optional typed reason reaches the model as a user message (`denied by user: <reason>`), an empty one denies plainly |
 
