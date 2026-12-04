@@ -283,48 +283,4 @@ The `-p/--prompt` flags turn the interactive agent into a scriptable one shot. P
 
 ## Control socket
 
-Setting `"control": { "enabled": true }` exposes the running session on a local
-unix socket, `~/.ajent/control/<session-id>/<token>.sock`, so another program can watch
-it live: streaming output, tool activity, notices and every dialog the session
-opens are announced as it happens, and the transcript can be read back to
-reconcile. A controller that claims the control seat (`attach`) can also drive
-the session with the same authority as the keyboard: submitting prompts,
-commands and shell lines, answering dialogs (approval prompts included),
-interrupting and ending it. Only one connection holds the seat; everyone else
-is a read-only observer. It is **off by default** and same-user local only
-(the socket and its directory are locked to your account), so enabling it
-shares nothing beyond your own account. Each serving instance owns its own
-socket and registry file under the session's directory, so two ajent processes
-can serve one session side by side without fighting, and a killed instance's
-files are collected the next time an ajent instance starts.
-
-`ajent --serve` runs the same session with **no terminal at all**: the socket is
-the only front end, prompts and dialogs hold until a controller answers them,
-and the run stays up until it is ended. Serve implies control whatever
-`control.enabled` says, since without a socket it would have no prompt source.
-A plain one-shot (`-p`, piped stdio) never opens a socket: it exits with its
-one turn, so there is nothing to attach to.
-
-`ajent --attach [name|id|socket]` turns a second ajent process into that controller,
-with a full terminal of its own: it backfills the conversation, then mirrors
-streaming output, tool activity and status live, and every input works from
-either side — prompts, slash commands and `!shell` submit remotely, Esc and
-ctrl+c interrupt, Shift+Tab cycles the permission mode, double-Esc rewinds,
-and dialogs (approval prompts included) open in both terminals with the first
-answer winning. Attach claims the control seat; if another controller holds it,
-`--force` takes the seat from that holder, announced to every attached terminal,
-and without it the second process attaches as a read-only viewer instead. Detaching is local
-to the attached terminal: ctrl+c twice leaves the session running, and only
-`/exit` (from either side) ends it. The target resolves like `--resume` does:
-an exact name, a full id or a unique prefix. Bare `--attach` opens a picker of
-live sessions; with no match, ajent says what is running. If the connection
-drops while the session lives on, the attach terminal keeps its scrollback and
-reconnects automatically, following a restarted instance when exactly one
-remains.
-
-You never need the socket to share a session between terminals: two `ajent
---continue` (or `--resume <name>`) processes on one session work concurrently.
-Their entries interleave in one transcript tree, each writer keeps its own
-branch, `--delete` refuses while a peer is live, and resume picks up each
-writer's branch after a crash. Attach is for mirroring one *live* run, not a
-prerequisite for sharing.
+Setting `"control": { "enabled": true }` exposes the running session on a local unix socket, `~/.ajent/control/<session-id>/<token>.sock`, so another program can watch it live: streaming output, tool activity, notices and every dialog the session opens are announced as it happens, and the transcript can be read back to reconcile. A controller that claims the control seat (`attach`) can also drive the session with the same authority as the keyboard: submitting prompts, commands and shell lines, answering dialogs (approval prompts included), interrupting and ending it. Only one connection holds the seat; everyone else is a read-only observer. It is **off by default** and same-user local only (the socket and its directory are locked to your account), so enabling it shares nothing beyond your own account. Each serving instance owns its own socket and registry file under the session's directory, so two ajent processes can serve one session side by side without fighting, and a killed instance's files are collected the next time an ajent instance starts.
