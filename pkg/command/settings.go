@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tui"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // settingsRow is one /settings menu entry: its display, and the editor that

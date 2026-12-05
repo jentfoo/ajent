@@ -6,8 +6,9 @@ import (
 	"fmt"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
+	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 // State rebuilds agent state from a branch, resolving model switches through
@@ -90,7 +91,7 @@ func State(branch []Entry, resolve func(key string) (llm.Model, error)) (agent.S
 	if rewritten {
 		// the summary message assembly prepends is not an entry, so measuring the
 		// assembled list is also what accounts for it
-		st.Tokens.Reseed(tokens.EstimateFor(st.Model, st.Reasoning.Retain, st.Messages))
+		st.Tokens.Reseed(sdktokens.EstimateFor(st.Model, st.Reasoning.Retain, st.Messages))
 	}
 
 	if !wellFormed(st.Messages) {
@@ -123,7 +124,7 @@ func NewestCompaction(branch []Entry) (cd CompactionData, idx int, found bool, e
 // request will carry.
 func rebuildUsage(t *tokens.Accounting, key string, md MessageData) {
 	if tokens.Zero(md.Usage) { // unreported provider: estimate the message instead of exact terms
-		t.Add(tokens.EstimateMessages([]llm.Message{md.Message}))
+		t.Add(sdktokens.EstimateMessages([]llm.Message{md.Message}))
 		return
 	}
 	// prediction unknown on rebuild, so calibration stays unseeded. keepThink is

@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // statsSink counts tool calls and failures by name. It observes the same events

@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // gitStatusParams is the model-facing parameter block for git_status.

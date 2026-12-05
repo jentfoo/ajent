@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // Recorder bridges an agent turn stream onto a Writer. The Message hook is the

@@ -1,6 +1,6 @@
 package tokens
 
-import "github.com/jentfoo/ajent/pkg/llm"
+import "github.com/jentfoo/ajent/sdk/llm"
 
 // defaultCompactFraction is where an automatic compaction fires as a fraction of
 // the raw window when no compactThreshold configures it.

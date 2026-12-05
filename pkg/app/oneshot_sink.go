@@ -9,7 +9,7 @@ import (
 	"unicode"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // Run outcomes reported on the json result line.

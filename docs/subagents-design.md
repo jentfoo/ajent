@@ -24,7 +24,7 @@ prompt.
 
 The dependency edge is load-bearing:
 **`pkg/subagent ↛ pkg/tools`, `pkg/tui`, `pkg/command`, `pkg/session`, `pkg/permit`.**
-It imports only `agent`, `llm`, `strutil` and `tokens`.
+It imports only `agent`, `sdk/llm`, `llmtext`, `strutil` and `pkg/tokens`.
 
 - The parent tool registry arrives as a narrow interface (`ToolSource`) declared
   here, so the package never imports `pkg/tools`. `Options` fields are supplied by

@@ -14,7 +14,7 @@ import (
 
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/mcp"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/refs"
@@ -22,6 +22,7 @@ import (
 	"github.com/jentfoo/ajent/pkg/subagent"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // RunHeadless drives one turn with no terminal and returns the process exit
@@ -61,10 +62,11 @@ func RunHeadless(o HeadlessOptions) int {
 	if providerFor == nil {
 		providerFor = llm.NewProviders(o.Reg).ProviderFor
 	}
+	active := withCompactThreshold(o.Active, o.Set.Settings().Compaction.Threshold)
 	st := &agent.State{
-		Model:     o.Active,
-		Reasoning: llm.ReasoningFrom(o.Set.Settings().Reasoning, o.Active),
-		Tokens:    tokens.New(o.Active),
+		Model:     active,
+		Reasoning: reasoningFor(o.Set.Settings().Reasoning, active),
+		Tokens:    tokens.New(active),
 	}
 
 	// recording keeps -p composable: a follow-up --continue rejoins this transcript
@@ -306,7 +308,7 @@ func RunHeadless(o HeadlessOptions) int {
 		Text: expanded.Text, After: expanded.Run, Prepared: true,
 	})
 	toolsReg.Close() // kill background commands so none outlives the run
-	answer := llm.FinalAnswer(st.Messages)
+	answer := llmtext.FinalAnswer(st.Messages)
 	res := drain.result()
 	status, code := headlessOutcome(err, res, answer)
 	if status != statusOK {

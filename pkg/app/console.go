@@ -13,14 +13,14 @@ import (
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/subagent"
-	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
 	"github.com/jentfoo/ajent/pkg/tui"
 	tuisink "github.com/jentfoo/ajent/pkg/tui/sink"
+	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 // uiConsole implements command.Console over the objects the driver already
@@ -343,26 +343,26 @@ func (c *uiConsole) reapplyModel() {
 // reapplyReasoning rebuilds the live reasoning config from the resolved settings,
 // mirroring what a fresh start derives.
 func (c *uiConsole) reapplyReasoning() {
-	rc := llm.ReasoningFrom(c.set.Settings().Reasoning, c.st.Model)
+	rc := reasoningFor(c.set.Settings().Reasoning, c.st.Model)
 	c.queueState("reasoning", func() {
 		c.st.Reasoning = rc
 		c.ui.SetStatusSegment(segment(segReasoning, levelOrEmpty(rc), ""))
 	})
 }
 
-// applyCompactThreshold re-defaults the registry and refreshes the live model,
-// so a /settings edit moves the trigger, context bar and compaction tail at once
-// instead of waiting for a restart.
+// applyCompactThreshold re-stamps the live model, so a /settings edit moves the
+// trigger, context bar and compaction tail at once instead of waiting for a
+// restart.
 func (c *uiConsole) applyCompactThreshold(value any) {
 	f, ok := value.(float64)
 	if !ok {
 		return
 	}
-	c.reg.SetCompactDefault(f)
 	m, err := c.reg.Resolve(c.st.Model.Key())
 	if err != nil {
 		return
 	}
+	m = withCompactThreshold(m, f)
 	c.st.Model = m // compactor.run reads the threshold from here
 	t := c.st.Tokens
 	t.SetWindow(m) // keeps every context term, SetModel would blank the bar
@@ -399,7 +399,7 @@ func (c *uiConsole) applyModel(m llm.Model) {
 	if parsed, ok := llm.ParseLevel(c.set.Settings().Reasoning.Level); ok {
 		lvl = parsed
 	}
-	c.st.Model = m
+	c.st.Model = withCompactThreshold(m, c.set.Settings().Compaction.Threshold)
 	c.st.Reasoning.Level = llm.ClampLevel(m, lvl)
 	c.reg.SetActive(m)
 	if c.comp != nil {
@@ -410,13 +410,13 @@ func (c *uiConsole) applyModel(m llm.Model) {
 	// rebase the ledger's window and reserve onto the new model so a mid-session
 	// /model rescales the bar immediately rather than on the next turn.
 	t := c.st.Tokens
-	t.SetModel(m) // drops every context term for the new window/reserve
-	c.ui.SetModelOf(m)
+	t.SetModel(c.st.Model) // drops every context term for the new window/reserve
+	c.ui.SetModelOf(c.st.Model)
 	// SetModel zeroed the ledger, so Used would read empty regardless of real
 	// occupancy. Remeasure against the actual in-memory messages: a switch to a
 	// smaller window must reflect that it now overflows, or threshold auto-compaction
 	// could never fire on this model.
-	t.Reseed(tokens.EstimateFor(m, c.st.Reasoning.Retain, c.st.Messages))
+	t.Reseed(sdktokens.EstimateFor(c.st.Model, c.st.Reasoning.Retain, c.st.Messages))
 	c.ui.SetContext(tuisink.ContextInfo(t.Context()))
 }
 

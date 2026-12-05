@@ -15,9 +15,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
+	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 // sinkCapturer records tool starts so the expander's display order is visible.
@@ -781,7 +782,7 @@ func TestExpandReserve(t *testing.T) {
 		require.NotNil(t, res.Run)
 		require.NotZero(t, res.Est)
 
-		landed := tokens.EstimateMessages(res.Run(t.Context()))
+		landed := sdktokens.EstimateMessages(res.Run(t.Context()))
 		require.NotZero(t, landed)
 
 		// the reserve must match what lands: framed, line-numbered content

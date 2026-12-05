@@ -10,7 +10,8 @@ the turn loop that tools, sessions and compaction all build on.
 `Agent` owns one `State`, which is the in-memory projection of the session: it
 holds the transcript messages, the model requests default to (and `/model`
 switches), the reasoning configuration and the active tool names in declaration
-order.
+order. The provider interface, message model and stream come from `sdk/llm`,
+and the loop over them is ajent's.
 
 `State` is owned by whatever goroutine runs a turn. The only fields guarded by
 the agent's mutex are the queue and the running flag, never `Messages`, so the
@@ -169,60 +170,45 @@ block byte-identical.
 The system block plus tool schemas ride with every request but carry no provider
 report of their own. The ledger holds that as a single **replaced** bucket:
 `SetBase(est)` overwrites it (never adds), and `Context()` folds it in only
-while there is no exact prompt report. Once `promptExact` lands the base drops
-out, since an exact count already includes system and schemas. Replacing rather
-than accumulating keeps a fresh epoch from double-counting across steps.
+while there is no exact prompt report. Replacing rather than accumulating keeps
+a fresh epoch from double-counting across steps. The estimator and calibrator
+behind those numbers are the SDK's (`sdk/tokens`). The ledger holding the
+buckets is ajent's (`pkg/tokens`).
 
-Two callers seed it: `Agent` exposes a base estimate so the front end can paint
-an honest bar before the first turn, and the stream itself calls `SetBase` with
-the real built request, which self-corrects whatever was seeded. Tool schemas
-join the base only once the tool block is **committed**, since `/tools` may
-still reshape the set until this run dispatches its first prompt (afterwards it
-only widens, so the base grows and never shrinks). Commitment belongs to the
-branch: a resumed one with history counts its schemas from startup while the
-free-selection window stays open. Every context-tree jump (rewind, fork)
-re-seeds the base itself, because the ledger `session.State` builds carries
-none of its own.
+Ownership of the estimate: `Agent` seeds a base so the front end can paint an
+honest bar before the first turn, the stream overwrites it with the real built
+request, and every context-tree jump (rewind, fork) re-seeds it, because the
+ledger `session.State` builds carries none of its own. Tool schemas join the
+base only once the tool block is **committed**, since `/tools` may still reshape
+the set until the run dispatches its first prompt (afterwards it only widens).
 
-A separate **submitted** bucket (`SetSubmit`) carries a sent prompt across the
-gap between the editor clearing and its message landing in state.
-`Input.Settled`, not `Delivered`, clears it. `Delivered` fires ahead of `After`
-so a queued batch's reads render under its echo, and releasing the reserve there
-would drop those reads for the repaint between the two. `Settled` fires once
-everything the input carries has been appended, so `pending` already owns it.
-
-A **staged** bucket (`SetStaged`) is its counterpart for `!` shell output
-waiting on a prompt that has not been typed yet. The stager reports its total as
-each run finishes and again at `Flush`, where it drops to zero and the submitted
-bucket takes over, so the same bytes are never counted twice. Like `composing`,
-it survives `Rebase`, `Reseed` and `SetModel`: staged output has not ridden any
-request, so nothing the provider reports has anything to say about it.
-
-`Reseed` replaces every context term with one estimate taken from a real message
-list (`tokens.EstimateFor(model, retain, msgs)`): a rebuilt branch, a plan fork
-or a compaction swap reseeds from its reduced messages, and a model switch drops
-the old window's terms and reseeds immediately so a smaller window reflects real
-occupancy. A reseeded figure stays an estimate (the bar keeps its `~`), unlike
-`Rebase`, which is reserved for exact tokenizer counts. Usage recorded against
-transcript entries is spend, never context: replaying a branch counts it toward
-totals for every entry including ones the cut removed, while the rebuilt context
-is measured fresh from the assembled messages, so the bar never reports bytes
-both inside and outside the window.
+A **submitted** bucket (`SetSubmit`) carries a sent prompt until `Input.Settled`
+lands it in state (`Delivered` fires ahead of `After`, so releasing there would
+drop a queued batch's reads from the repaint between the two), and a **staged**
+bucket (`SetStaged`) carries `!` shell output
+waiting on a prompt not yet typed. Like `composing`, they survive `Rebase`,
+`Reseed` and `SetModel`: nothing they count has ridden any request, so no
+provider report has anything to say about it. `Reseed` replaces every context
+term with one estimate taken from a real message list, so a reseeded figure
+stays an estimate (`~` on the bar). `Rebase` is its counterpart, reserved for
+exact tokenizer counts. Usage recorded against transcript entries is spend,
+never context: replay counts it toward totals for every entry including ones
+the cut removed, while the rebuilt context is measured fresh from the
+assembled messages.
 
 ### Step limit
 
 A runaway tool loop is bounded by the context window and compaction, not an
 arbitrary cap: the default is **unlimited** (`Options.MaxSteps <= 0`, the zero
-value), so a legitimate long turn is never cut short. A positive `MaxSteps`,
-when set, ends the turn cleanly with a notice once hit, not as an error. The cap
-is configurable: the `agent.maxSteps` config key (see config-design.md) is read
-once at startup, and absent or non-positive means unlimited.
+value), and a positive `MaxSteps`, when set, ends the turn cleanly with a notice
+once hit, not as an error. The cap is the `agent.maxSteps` config key, read once
+at startup (`features/config.md`).
 
 A step counts one model reply: `MaxSteps` and `TurnResult.Steps` count
-replies, not attempts. When the cap fires with calls
-still unanswered, it fills one in with its own marker,
-`not run: the turn hit its step limit`, not `interrupted by user`: the turn was
-capped, not cancelled, and the transcript says which one happened.
+replies, not attempts. When the cap fires with calls still unanswered, it fills
+one in with its own marker, `not run: the turn hit its step limit`, not
+`interrupted by user`: the turn was capped, not cancelled, and the transcript
+says which one happened.
 
 ## Streaming and cancellation
 

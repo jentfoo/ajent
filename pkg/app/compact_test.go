@@ -17,9 +17,10 @@ import (
 
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tokens"
+	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 // textStream is one scripted provider turn emitting parts as a text message.
@@ -881,7 +882,7 @@ func TestCompactorReseedReflectsReducedFullUsage(t *testing.T) {
 	}
 	// a settled calibrator overestimates raw estimates and a large ledger base sits
 	// on top. Both must apply to the reseed exactly as they do to every estimate.
-	predicted := tokens.EstimateMessages(msgs)
+	predicted := sdktokens.EstimateMessages(msgs)
 	st.Tokens.SetBase(9000)
 	st.Tokens.Response("test/m", llm.Usage{Input: predicted * 4, Output: 100}, predicted*2, true)
 
@@ -897,7 +898,7 @@ func TestCompactorReseedReflectsReducedFullUsage(t *testing.T) {
 	require.NoError(t, comp[0].Decode(&cd))
 	// recorded Before counts full usage: fixed overhead plus all messages
 	base := c.ag.BaseEstimate(true)
-	assert.Equal(t, base+tokens.EstimateMessages(msgs), cd.Before)
+	assert.Equal(t, base+sdktokens.EstimateMessages(msgs), cd.Before)
 	assert.Less(t, cd.After, cd.Before)
 
 	// the bar drops below the stale exact usage immediately and stays an estimate:

@@ -9,19 +9,27 @@ import (
 	"strings"
 
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tui"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
-// probeProvider is the wizard's discovery step, a variable so tests stub it.
-var probeProvider = llm.ProbeProvider
+// probeProvider and probeAll are the wizard's discovery steps through the live
+// registry, variables so tests stub them.
+var (
+	probeProvider = (*llm.Registry).Probe
+	probeAll      = (*llm.Registry).ProbeAll
+)
 
-// probeAll is the custom-URL discovery step, a variable so tests stub it.
-var probeAll = llm.ProbeAll
-
-// saveUserFile persists the models file, a variable so tests stub it.
-var saveUserFile = llm.SaveUserFile
+// The wizard reads and writes the models file and discovery cache through these
+// seams. command cannot import app, so app assigns them at startup. Tests stub
+// them directly.
+var (
+	LoadUserFile  func() (llm.File, []string, error)
+	SaveUserFile  func(f llm.File) ([]string, error)
+	LoadUserCache func() map[string]llm.CacheEntry
+	SaveUserCache func(entries map[string]llm.CacheEntry) error
+)
 
 // setupChoice is one wizard row: a provider the registry already understands.
 type setupChoice struct {
@@ -103,11 +111,11 @@ func ProviderSetup(ctx context.Context, c Console) error {
 	if err != nil {
 		return err
 	}
-	warns, err := saveUserFile(file)
+	warns, err := SaveUserFile(file)
 	if err != nil {
-		path, perr := config.UserPath(llm.ModelsFileName) // the user models file path for messages
+		path, perr := config.UserPath(config.ModelsFileName) // the user models file path for messages
 		if perr != nil {
-			path = "~/.ajent/" + llm.ModelsFileName
+			path = "~/.ajent/" + config.ModelsFileName
 		}
 		return fmt.Errorf("could not write %s: %w", path, err)
 	}
@@ -115,13 +123,13 @@ func ProviderSetup(ctx context.Context, c Console) error {
 		c.Notify(w, levelWarn)
 	}
 
-	cache := llm.LoadUserCache()
+	cache := LoadUserCache()
 	if cache == nil {
 		cache = make(map[string]llm.CacheEntry)
 	}
 	if len(entry.Models) > 0 {
 		cache[choice.name] = entry // the probe result stands in for the first refresh
-		if err := llm.SaveUserCache(cache); err != nil {
+		if err := SaveUserCache(cache); err != nil {
 			c.Notify("could not save the model cache: "+err.Error(), levelWarn)
 		}
 	}
@@ -131,14 +139,14 @@ func ProviderSetup(ctx context.Context, c Console) error {
 
 	c.Print(fmt.Sprintf(
 		"Provider **%s** is ready in `~/.ajent/%s`.\n\n- `/model` switches models\n- `/help` lists commands\n",
-		choice.name, llm.ModelsFileName))
+		choice.name, config.ModelsFileName))
 	return nil
 }
 
 // mergeUserFile lays the wizard's provider and default model over the
 // existing user file, so an earlier configuration never loses a provider.
 func mergeUserFile(file llm.File) (llm.File, error) {
-	base, _, err := llm.LoadUserFile()
+	base, _, err := LoadUserFile()
 	if err != nil {
 		return file, err
 	}
@@ -232,9 +240,9 @@ func setupModels(ctx context.Context, c Console, choice setupChoice, cfg llm.Pro
 		defer cancel()
 		var perr error
 		if choice.name == customProviderName {
-			entry, perr = probeAll(pctx, cfg, llm.DiscoverOptions{})
+			entry, perr = probeAll(c.Models(), pctx, cfg, llm.DiscoverOptions{})
 		} else {
-			entry, perr = probeProvider(pctx, choice.name, cfg, llm.DiscoverOptions{})
+			entry, perr = probeProvider(c.Models(), pctx, choice.name, cfg, llm.DiscoverOptions{})
 		}
 		if perr != nil {
 			c.Notify("discovery failed: "+perr.Error(), levelWarn)

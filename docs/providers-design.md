@@ -1,12 +1,12 @@
 # Provider Design
 
-How `pkg/llm` works, why it is shaped this way, and the rules you must not break
+How `sdk/llm` works, why it is shaped this way, and the rules you must not break
 when changing it.
 
 ## What it is
 
 One streaming interface over five vendors (anthropic, openai, openrouter,
-llama.cpp and lm-studio), so nothing above `pkg/llm` knows which one is
+llama.cpp and lm-studio), so nothing above `sdk/llm` knows which one is
 answering. Differences that cannot be normalised (reasoning encoding, cache
 control, tokenizer availability) are declared as *capabilities* rather than
 leaking upward as special cases.
@@ -41,8 +41,11 @@ so a base carrying a trailing `/v1` drops it and the chat path spells the
 prefix out. Both spellings of the server URL (`http://host:8080` and
 `http://host:8080/v1`) hit `/v1/chat/completions` exactly once.
 
-The rule `pkg/config ↛ pkg/llm` (see `config-design.md`) is why `models.json`
-decodes in `pkg/llm/config.go` rather than in `pkg/config`.
+The module rule (see `config-design.md`) is why `models.json` decodes outside
+the provider layer: the package defines the file schema (`File`,
+`ProviderConfig` and their JSON tags) and the registry consumes a decoded
+`File`, while reading and writing the file is the harness's. ajent's loader is
+`pkg/config`'s.
 
 ## The content model
 
@@ -88,6 +91,34 @@ Request
 
 Body construction is a pure function of the request, which is why request shape
 can be asserted in tests without a server.
+
+`Complete` is the blocking front door over that same pipeline: one call that
+drives the stream to its end and returns the accumulated `Message`, the usage
+billed so far on every error path, the stop reason and the stream metadata. A
+`MaxTokens` stop is not an error. The caller owns that decision (`RunSummary`
+is the stricter wrapper that turns it into `ErrTruncated`). Builders run
+`Prepare` themselves, so `Complete` does not.
+
+Three `Compat` fields are **request escapes** for server options the package
+does not model, each a per-provider default overridable per model:
+
+| Field | Honoured by |
+|---|---|
+| `ExtraBody` | openai-responses, openai-completions (anthropic ignores it) |
+| `ChatTemplateKwargs` | openai-completions |
+| `ChatTemplateArgs` | openai-completions |
+
+`ExtraBody` is the general form: a `map[string]json.RawMessage` merged verbatim
+over the built body at marshal time, so a key that collides with one the builder
+emits replaces it. A documented escape is a compatibility surface, so an
+`ExtraBody` key keeps winning over one the builder later starts emitting,
+silently. The two kwargs maps are the named convenience for vLLM, LM Studio and
+Qwen-template servers. `applyThinking` routes them into typed fields on the
+chat-completions body only under the matching `thinkingFormat`, resolving
+object values through the reasoning effort map (`$var`, `omitWhenOff`) while
+literal scalars pass through, and under `qwen-chat-template` the builder's own
+`enable_thinking` and `preserve_thinking` keys win so a user cannot break the
+toggle.
 
 ### Normalization (`Prepare`)
 
@@ -376,115 +407,22 @@ unless it still holds tool calls.
 
 ## Configuration
 
-`~/.ajent/models.json`, kept in the familiar shape so an existing configuration
-ports over cleanly:
+The `~/.ajent/models.json` shape, its flavors, lenient syntax and key resolution
+are user-facing and specified in `features/models.md`. The file schema is the
+SDK's (see "Layers"). Reading, writing and saving the file are ajent's, in
+`pkg/config`:
 
-```json
-{
-  "providers": {
-    "lmstudio": {
-      "baseUrl": "http://192.168.1.100:1111/v1",
-      "api": "openai-completions",
-      "apiKey": "lmstudio",
-      "timeouts": { "idle": "0s" },
-      "models": [
-        {
-          "id": "deepseek-v4-flash-0731",
-          "name": "DeepSeek V4 Flash",
-          "reasoning": true,
-          "input": ["text"],
-          "contextWindow": 400000,
-          "maxTokens": 40000,
-          "compat": {
-            "thinkingFormat": "deepseek",
-            "maxTokensField": "max_tokens",
-            "requiresReasoningContentOnAssistantMessages": true
-          },
-          "thinkingLevelMap": { "off": "none", "xhigh": "high", "max": "high" }
-        }
-      ]
-    },
-    "openrouter": { "apiKeyEnv": "OPENROUTER_API_KEY" }
-  }
-}
-```
+- The save goes through `config.OverlayJSON` (see config-design.md
+  "The writer"), so unknown keys survive, declared-but-unset fields do not
+  resurrect, and setup only ever adds.
+- `models.json` is user scope only, because it may hold a literal `apiKey`.
 
-Deliberate choices in this loader:
-
-- **`api` and `flavor` are separate.** `api` names the wire protocol to speak.
-  `flavor` selects discovery and quirk defaults. `flavor` defaults to the
-  provider key when that names a known one, so a bare provider key needs no
-  `flavor` field, but an OpenAI-compatible proxy in front of a known server can
-  borrow that server's flavor and still get the right defaults.
-- **Lenient syntax.** `//` line comments and trailing commas are accepted
-  because a config you cannot paste in is not a config you can use. Comments and
-  commas are blanked rather than deleted, so byte offsets still refer to the
-  original file and a genuine syntax error reports the line, column and the text
-  it is on.
-- **Blank means absent, stray values abort.** An empty or comment-only
-  models.json loads as nothing, like a missing one. Any other top-level value
-  that is not an object (a stray `null`, array or scalar) rejects the file with
-  the same line-accurate error instead of decoding as empty configuration.
-- **Duplicate keys warn.** `encoding/json` keeps the last silently, so a
-  repeated key is a setting that looks applied and is not. Hand-written configs
-  do this.
-- **Durations are finite.** A duration reads as a Go duration string or a bare
-  number of seconds. `inf`, `nan` and values beyond time.Duration's range error
-  like any other invalid spelling instead of becoming garbage transport bounds.
-- **`reasoning` is boolean-only**: `true` enables reasoning with the model's
-  resolved thinking format, and there is no style-name form.
-- **Unrecognised keys warn rather than fail.** A typo silently ignored is worse
-  than a warning, and a hard failure locks the user out of their agent.
-- **No pricing.** ajent does not track cost, and a `cost` block is an
-  unrecognised key: it warns like any typo rather than being silently accepted.
-
-- **An unrecognised `api` or `flavor` disables one provider, not the file.**
-  Some configs name protocols ajent cannot speak, and decoding used to return an
-  error, which aborts `encoding/json` for the whole document and loads *zero*
-  providers. Both now decode to `DialectUnknown` / `FlavorUnknown`. An unknown
-  dialect disables its provider, because a wrong dialect is a wrong protocol and
-  falling back would silently speak chat-completions at a Google endpoint. An
-  unknown flavor only degrades to `generic`, since a flavor picks defaults and
-  never the protocol.
-- **Models are displayed by `Display()`, which prefers `name`.** The `id` is
-  shown as a secondary detail while `name` drives matching. Defaulting `name` to
-  `id` makes the two agree for every entry that omits one. The divergence
-  remains only where a user set a descriptive `name`, and there showing it is
-  the point.
-
-`models.json` is user scope only, because it may hold a literal `apiKey`. The
-loader warns when such a file is group or world readable. Key resolution order
-is the configured env var, then the literal, then the dialect's conventional
-variable, then an error naming what to set.
-
-### First-run setup
-
-When the driver starts with zero providers configured, `command.ProviderSetup`
-(pkg/command) walks through the flavor catalogue: pick a provider, add a key or
-server URL, settle the models, write the file. The menu leads with the local
-servers and the custom URL row, then the hosted flavors (one per vendor), so
-regional catalogue variants (`-cn`, token-plan regions) stay reachable through
-`models.json` but are not listed. The wizard is a thin caller over the
-package's own pieces: `ProbeProvider` for one discovery pass (`ProbeAll` for
-the custom row, whose server family is unknown), `SaveUserFile` for the write,
-and `Registry.Load` for the in-place reload. It adds no provider machinery of
-its own. Its rule is the catalogue's: models come from discovery or from an id
-the user declared, never a compiled-in table, and the write merges over the
-existing file so setup only ever adds. A local server URL pasted without a path
-inherits the flavor default's path, so a bare `http://host:port` still reaches
-the OpenAI-compatible chat endpoint.
-
-Serve mode never opens the wizard (or any other first-run picker): there is no
-terminal to render it on, and a dialog that cannot be answered must not own
-startup. An unconfigured serve run skips straight past setup and tells
-controllers through a notice how to configure a provider instead.
-
-`SaveUserFile` follows config.json's writer contract (see
-config-design.md "The writer") by saving through `config.OverlayJSON`: declared
-fields follow the saved struct, unrecognized keys anywhere in the current file
-survive, array elements pair by their `id`, and a save over a commented file
-warns first. Declared-but-unset fields do not resurrect: what the struct view
-omits is gone.
+The first-run wizard (`command.ProviderSetup`, see `features/cli.md`,
+"First run") is a thin caller over `ProbeProvider` (one discovery pass,
+`ProbeAll` for the custom row whose server family is unknown), `Registry.Load`
+for the in-place reload and the models-file save above. It adds no provider
+machinery of its own. Serve mode never opens it: there is no terminal to render it on, and
+a dialog that cannot be answered must not own startup.
 
 ## Registry and discovery
 
@@ -531,71 +469,40 @@ before discovery ran, so a concurrent `/model` switch governs and no fallback
 computed from a stale key can stomp it.
 
 **`modelOverrides`** adjusts a *discovered* model by id without restating it as
-a full `ModelConfig`. It exists because discovery is the primary source for
-openrouter, lm-studio and llama.cpp, and correcting one field of one discovered
-entry should not cost a whole declaration. It only adjusts discovered models:
-ajent has no catalogue, so the only models a user has not defined are discovered
-ones. A user who declares a model declares it with the configuration they want,
-so an override on a declared id is **inert and warns**, rather than being
-ignored silently. Whether an undeclared id can be reached follows the merge
-rule: without additions the declaration is the whole list, so matching
-overrides warn as inert, while `discoverAdd` makes them apply to whatever
-arrives. An id that has not arrived yet stays silent either way, because
-discovery is asynchronous and its absence is not a mistake.
+a full `ModelConfig`. It only ever applies to discovered models: an override on
+a declared id is inert and warns, and an id discovery has not delivered yet
+stays silent, because discovery is asynchronous.
 
-Discovery endpoints supply a subset of model metadata, and the rest must come from
-`models[]`, `modelOverrides`, or the schema defaults. The hosted catalogue
-reports the most (identifiers, context window, completion size, modalities,
-reasoning and tool support), while the local servers report less, and llama.cpp
-reports only the id and the context window. Reasoning is discovered at runtime
-only by openrouter, and every other chat-completions list cannot say whether a model
-reasons, so those flavors carry it in their baseline (see Capabilities). The
-local endpoints report the context length the model was *loaded* with, which is
-often smaller than its maximum and which nothing else can know. Discovery also
-records whether an endpoint affirmatively reports a model as serving right now,
-since only the server knows that: `discoverAdd: "loaded"` keys off it, so such
-additions stay empty for endpoints without any load-state concept. A flavor's
-native endpoint is tried first, and the standard chat-completions list
-(`/v1/models`) backs it up when that
-yields nothing usable. A llama.cpp router serves no single loaded model on
-`/props`, so discovery falls through to the OpenAI list. lm-studio's native
-list moved to `/api/v1` in 0.4, and its candidates walk `/api/v1`, then `/api/v0`
-for older builds, then the OpenAI list. The generic flavor discovers only
-through that list, and only when `discover: true` opts in.
+Discovery endpoints supply a subset of model metadata, and the rest comes from
+`models[]`, `modelOverrides`, or the schema defaults. Reasoning is discovered at
+runtime only by openrouter, so every other chat-completions flavor carries it in
+its baseline (see Capabilities). The local endpoints report the context length
+the model was *loaded* with, which nothing else can know, and whether a model is
+serving right now, which `discoverAdd: "loaded"` keys off. A flavor's native
+endpoint is tried first and the standard chat-completions list backs it up. The
+discovery path resolves against the base URL, collapsing a `/v1` prefix the base
+already carries, while the native local endpoints anchor at the server root.
 
-The discovery path is resolved against the provider's base URL, collapsing a
-`/v1` prefix the base already carries: a server configured as `http://host/v1`
-serves its model list at `/models`, so asking for both would hit
-`.../v1/v1/models` and 404. The native local endpoints (`/api/v1/models`,
-`/api/v0/models`, `/props`) anchor at the **server root** instead, since they
-sit outside the OpenAI-compatible prefix: a base carrying `/v1` is asked for
-`http://host/api/v1/models`, never `http://host/v1/api/v1/models`, which is
-what keeps lm-studio's loaded-context-length metadata on the winning endpoint
-instead of two wasted 404s.
-
-The endpoints themselves are the touchpoints to extend when adding another
-server: the hosted catalogue's `/models`, lm-studio's `/api/v1/models` (and
-the `/api/v0` fallback), llama.cpp's `/props`, and the standard `/v1/models`
-fallback. `probeAllSpec` unions the known endpoints for `ProbeAll`, the
-setup wizard's probe for a custom URL of unknown family.
-
-Refetch is conditional on `ETag` / `Last-Modified`, and a `304` keeps the models and
-only bumps the check time. Results cache to a file under the config dir. Time to
-live is generous for hosted catalogues and short for local servers, whose loaded
-model changes far more often. `/reload` runs its pass with the time to live
-ignored, so an edited server shows up without a restart.
+Refetch is conditional on `ETag` / `Last-Modified`. `Discover` and `Refresh`
+return `CacheEntry` maps and the caller decides what to do with them: reading,
+writing and naming the cache file belong to the harness. ajent persists it under
+the config dir and hands it back on the next start, and `/reload` runs its pass
+with the time to live ignored.
 
 Discovery **never blocks startup and is never fatal**: `NewRegistry` is cache
 only, `Registry.Refresh` runs in the background, and a provider that fails keeps
 whatever was cached. Starting offline with a populated cache works, and starting
-offline with no cache still resolves declared models.
+offline with no cache still resolves declared models. `RefreshModels` runs one
+bounded pass and hands the resulting cache to a save function the caller
+supplies. The registry writes no files, and a save failure is reported through
+the notify channel like any other warning.
 
 ## Errors, retry and overflow
 
 Transport and provider failures surface as a structured error carrying the
 provider name, HTTP status, an optional code and message, whether it is
 retryable, any `Retry-After` hint, and the (redacted) response body.
-`pkg/httputil` owns the retry ladder and calls back into `httpClient.apiError`
+`sdk/httputil` owns the retry ladder and calls back into `httpClient.apiError`
 to build it, so the shape stays llm's while the mechanism is shared.
 
 Retryability is decided once, at the point where a classified error meets the
@@ -644,7 +551,7 @@ callers catch with `errors.Is`. Matching vendor prose is fragile by nature, so t
 something that will need additions.
 
 Timeouts are five separate bounds (connect, TLS, header, idle and total),
-enforced by `pkg/httputil`, because one `http.Client.Timeout` covers the body
+enforced by `sdk/httputil`, because one `http.Client.Timeout` covers the body
 read, which is the one thing that must be allowed to take minutes. Local flavors
 tune the individual bounds per provider: a just-in-time model load can hold the
 first response headers for minutes and a local server may sit silent between
@@ -751,7 +658,9 @@ reasoning on turns without tool calls.
 ## Invariants
 
 These are load bearing. Each exists because breaking it produced, or would
-produce, a real bug.
+produce, a real bug. They are also the SDK's compatibility contract: every
+harness on the module builds on them, so a change to any one is a breaking
+change for every consumer.
 
 **1. Retry happens only before the first body byte.** `httputil.Do` performs
 every attempt and returns only once the status is 2xx and headers are read. The
@@ -795,30 +704,16 @@ whole turn each time is unusable. No repair heuristics: an argument that
 **9. Discovery never blocks startup and never fails the run.**
 
 **10. Credentials never reach a log or an error.** Redaction happens inside
-`pkg/httputil` before the hook is called, so a hook cannot leak by forgetting.
-One matcher covers header names and query parameters: after lowercasing and
-stripping `_`/`-`, a name matching the seed list (`authorization`,
+`sdk/httputil` before the hook is called, so a hook cannot leak by forgetting.
+One matcher serves header names and query parameters: after lowercasing and
+stripping separators, a name in the seed list (`authorization`,
 `proxy-authorization`, `cookie`, `set-cookie`, `openai-organization`, `auth`)
-is masked, as is any name ending in `key`, `token`, `secret` or `signature`.
-The ending rule keeps custom and compound names covered without an exhaustive
-list, and over-masking a benign name only costs log detail. Masked surfaces:
-every credential request header (the map is walked rather than probed, so
-non-canonical casing cannot slip past), URL credentials (userinfo dropped,
-query parameters matched by the same rule) and the error body some providers
-echo the key into. The body scrubs common key shapes (`sk-…`, `AIza…`,
-`Bearer …`) ahead of literal request credential values, drawn from headers,
-query values and userinfo alike in every spelling an echoed URL can render,
-longest-first so a value that prefixes another cannot leave its tail visible.
-The pattern pass leads because a literal replacement could split a longer key
-past recognition, and literals too short or too plain to tell apart from body
-noise stay out rather than mangling ordinary text. Everything applies before
-clipping to its keep limit, so a credential straddling the cut cannot survive
-as a partial prefix. Transport errors get the same treatment: the `*url.Error`
-URL is rewritten to its redacted form before leaving the package, so what a
-caller prints agrees with the LogEvent. Construction failures are covered too:
-no parsed request exists to scrape, so the raw URL string has userinfo dropped
-and credential query values masked structurally, in both the returned error and
-the attempt's LogEvent.
+is masked, and so is any name ending in `key`, `token`, `secret` or
+`signature`, which keeps custom and compound names covered without an
+exhaustive list. The same rule masks URL userinfo and query values, the error
+body some providers echo the key into, transport errors and construction
+failures alike, and body scrubbing runs before clipping so a credential
+straddling the cut cannot survive as a partial prefix.
 
 **11. `sse.go` knows no dialect.** No JSON, no vendor names, one const for the
 `[DONE]` sentinel and a method to report it, with the policy left to the caller.
@@ -837,7 +732,7 @@ two reports that disagree about that nesting can inflate it.
 ## Testing
 
 Fixtures are **raw wire bytes**, byte-identical to what the vendor sends, under
-`pkg/llm/testdata/<provider>/`. No invented fixture dialect. Two replay servers
+`sdk/llm/testdata/<provider>/`. No invented fixture dialect. Two replay servers
 prove the SSE reader reassembles a frame split at any write boundary, and golden
 expectations are Go literals so a field rename becomes a compile error rather
 than a silent mismatch.
@@ -906,7 +801,7 @@ test's needs never leak into unrelated tests.
 
 Adding a provider that speaks chat-completions:
 
-1. Check whether detection (`pkg/llm/detect.go`) already covers the vendor by
+1. Check whether detection (`sdk/llm/detect.go`) already covers the vendor by
    name or base URL. Most chat-completions families that are auto-detected are
    handled there and need no flavor at all.
 2. If it still needs its own defaults, add a `Flavor` and an entry in

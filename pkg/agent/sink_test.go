@@ -1,8 +1,8 @@
 package agent
 
 import (
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // recordingSink captures every sink call in order, for asserting exact sequences.

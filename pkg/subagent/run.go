@@ -11,8 +11,9 @@ import (
 	osexec "os/exec"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/strutil"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // maxContinueAttempts bounds the wrap-up nudges so a child that keeps
@@ -94,7 +95,7 @@ func (m *Manager) run(ctx context.Context, j *job) (string, error) {
 		return "", ctx.Err()
 	}
 
-	last := llm.LastAssistantMessage(state.Messages)
+	last := llmtext.LastAssistantMessage(state.Messages)
 	var sum string
 	if last != nil {
 		sum = llm.JoinText(last.Content)
@@ -110,7 +111,7 @@ func (m *Manager) run(ctx context.Context, j *job) (string, error) {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		last = llm.LastAssistantMessage(state.Messages)
+		last = llmtext.LastAssistantMessage(state.Messages)
 		sum = ""
 		if last != nil {
 			sum = llm.JoinText(last.Content)

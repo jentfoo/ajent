@@ -44,7 +44,8 @@ ajent keeps its state under `~/.ajent`, created owner-only on first start.
 `AJENT_HOME` overrides that location entirely. Two wizards may greet the first
 interactive start:
 
-1. **Theme picker** (skipped in plain render mode) - picks a color palette
+1. **Theme picker** (skipped in plain render mode, and whenever `ui.theme` is
+   already set in some layer, see `config.md`) - picks a color palette
    before anything else paints.
 2. **Provider wizard** - runs only when no provider is configured yet:
    - pick a provider from a grouped menu: Local servers (llama.cpp, LM
@@ -117,8 +118,8 @@ prompt.
 
 ### Session selection
 
-Precedence: `--session` beats `--resume`, and either beats `--continue`.
-Matching rules (id, unique prefix, name) and naming are covered in
+`--resume` overrides `--continue`, and `--session` cannot combine with
+either. Matching rules (id, unique prefix, name) and naming are covered in
 `sessions.md`.
 
 | Flag | Default | Description |

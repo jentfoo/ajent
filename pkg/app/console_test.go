@@ -14,11 +14,12 @@ import (
 
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
 	"github.com/jentfoo/ajent/pkg/tui"
+	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 func TestUIConsoleMCPNilWithoutManager(t *testing.T) {
@@ -91,7 +92,7 @@ func TestUIConsoleSetModel(t *testing.T) {
 			llm.Text(llm.RoleUser, strings.Repeat("x ", 500)), // ~1000+ chars of prose
 		}
 		tk := st.Tokens
-		tk.Add(tokens.EstimateMessages(st.Messages)) // the live ledger already tracks them
+		tk.Add(sdktokens.EstimateMessages(st.Messages)) // the live ledger already tracks them
 		require.Greater(t, tk.Context().Used, 1)
 
 		set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
@@ -384,7 +385,7 @@ func TestUIConsoleSetSessionSettingAppliesCompactThreshold(t *testing.T) {
 	st := &agent.State{Model: model, Tokens: tokens.New(model)}
 	st.Messages = []llm.Message{llm.Text(llm.RoleUser, strings.Repeat("x ", 500))}
 	tk := st.Tokens
-	tk.Add(tokens.EstimateMessages(st.Messages))
+	tk.Add(sdktokens.EstimateMessages(st.Messages))
 	used := tk.Context().Used
 	require.Greater(t, used, 1)
 
@@ -558,7 +559,7 @@ func TestUIConsoleReasoningRetainDoesNotLatch(t *testing.T) {
 	priced := llm.Model{Provider: "p", ID: "big",
 		Caps: llm.Capabilities{Reasoning: true}}
 	st := &agent.State{Model: local,
-		Reasoning: llm.ReasoningFrom(config.Reasoning{}, local), Tokens: tokens.New(local)}
+		Reasoning: reasoningFor(config.Reasoning{}, local), Tokens: tokens.New(local)}
 	set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
 	require.NoError(t, err)
 	reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})

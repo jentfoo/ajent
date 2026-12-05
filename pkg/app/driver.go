@@ -13,7 +13,6 @@ import (
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/mcp"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/refs"
@@ -23,6 +22,8 @@ import (
 	"github.com/jentfoo/ajent/pkg/tools"
 	"github.com/jentfoo/ajent/pkg/tui"
 	tuisink "github.com/jentfoo/ajent/pkg/tui/sink"
+	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 const (
@@ -52,7 +53,10 @@ const shutdownDrainWait = 100 * time.Millisecond
 func Driver(term *tui.UI, set *config.Set, reg *llm.Registry, active llm.Model, sessMode ResumeMode, sessTarget string, sessResolved SessionResolution, args []string, scope ToolScope, blockAutoDenied bool, helpDocs []HelpDoc) (string, error) {
 	serve := term == nil
 	providers := llm.NewProviders(reg)
-	rc := llm.ReasoningFrom(set.Settings().Reasoning, active)
+	// the registry carries only declared thresholds, so the configured default
+	// rides the model everything downstream reads from here on
+	active = withCompactThreshold(active, set.Settings().Compaction.Threshold)
+	rc := reasoningFor(set.Settings().Reasoning, active)
 	st := &agent.State{
 		Model:     active,
 		Reasoning: rc,
@@ -84,6 +88,7 @@ func Driver(term *tui.UI, set *config.Set, reg *llm.Registry, active llm.Model, 
 	hub.bindSession(rec)
 	if rec != nil {
 		rec.lane = lane // the session's branch swaps serialize from birth
+		rec.set = set
 	}
 	ui := hub.ui // every consumer below sees the wrapper, never the raw TUI
 	if serve && rec == nil {
@@ -314,7 +319,7 @@ func Driver(term *tui.UI, set *config.Set, reg *llm.Registry, active llm.Model, 
 	if term != nil {
 		ui.SetOnEdit(func(text string) {
 			gate.edit(text)
-			st.Tokens.SetCompose(tokens.EstimateText(text, tokens.KindProse))
+			st.Tokens.SetCompose(sdktokens.EstimateText(text, sdktokens.KindProse))
 			pushContext()
 		})
 	}
@@ -775,7 +780,7 @@ func Driver(term *tui.UI, set *config.Set, reg *llm.Registry, active llm.Model, 
 	// Serve mode skips it: no terminal renders the wizard, so its skip notice
 	// reaches controllers through the hub like every other startup notice.
 	if len(reg.ProviderNames()) == 0 {
-		skipped := "provider setup skipped; add one to ~/.ajent/" + llm.ModelsFileName
+		skipped := "provider setup skipped; add one to ~/.ajent/" + config.ModelsFileName
 		if serve {
 			ui.Notify(skipped, tui.LevelInfo)
 		} else if err := command.ProviderSetup(appRoot, console); err != nil {
@@ -984,10 +989,13 @@ func (s subagentSink) TurnEnd(r agent.TurnResult) {
 	}
 }
 
+// resolveSubAgentModel is the model a child agent runs on: the configured
+// subagent model when it resolves, else the session's. Either way it carries
+// the configured compaction threshold when it declares none.
 func resolveSubAgentModel(set *config.Set, reg *llm.Registry, st *agent.State) llm.Model {
 	if m := set.Settings().Subagent.Model; m != "" {
 		if r, err := reg.Resolve(m); err == nil {
-			return r
+			return withCompactThreshold(r, set.Settings().Compaction.Threshold)
 		}
 	}
 	return st.Model

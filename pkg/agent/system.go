@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // Environment is the machine facts the system prompt states. It is a plain struct so

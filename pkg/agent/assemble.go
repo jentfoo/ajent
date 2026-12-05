@@ -1,7 +1,7 @@
 package agent
 
 import (
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // assemble returns the message list for one request, system prompt excluded. It

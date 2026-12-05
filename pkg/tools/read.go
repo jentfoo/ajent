@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // readParams is the model-facing parameter block for read.

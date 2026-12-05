@@ -63,8 +63,9 @@ projection transform would leave every one of them reporting the wrong list.
 
 ## The `Host` seam
 
-`pkg/plan` imports only `pkg/agent` and `pkg/llm`, never `session`, `tools`,
-`tui` or `command`. Everything else arrives as func fields on `Host`, supplied
+`pkg/plan` imports only `pkg/agent`, `pkg/llmtext`, `pkg/strutil` and
+`sdk/llm`, never `session`, `tools`, `tui` or `command`. Everything else
+arrives as func fields on `Host`, supplied
 by `pkg/app` (`plan.go`), the same shape `pkg/subagent` uses. A nil field
 disables that capability rather than panicking, and the whole workflow is
 unit-testable against a fake `Host` with no UI, transcript or registry in scope.

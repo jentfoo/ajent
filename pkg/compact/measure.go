@@ -3,9 +3,9 @@ package compact
 import (
 	"math"
 
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/session"
-	"github.com/jentfoo/ajent/pkg/tokens"
+	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 // tokensFor estimates the input tokens branch contributes under cd through the
@@ -17,5 +17,5 @@ func tokensFor(branch []session.Entry, cd session.CompactionData, model llm.Mode
 	if msgs == nil && len(warns) > 0 {
 		return math.MaxInt // assembly warned and produced nothing: no plan saves that
 	}
-	return base + tokens.EstimateFor(model, retain, msgs)
+	return base + sdktokens.EstimateFor(model, retain, msgs)
 }

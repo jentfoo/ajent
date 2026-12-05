@@ -16,9 +16,9 @@ import (
 	"github.com/go-analyze/bulk"
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/img"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tools"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // clipboardTimeout bounds one clipboard probe, so a hung backend degrades to a

@@ -12,10 +12,10 @@ import (
 
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
 	"github.com/jentfoo/ajent/pkg/tui"
+	"github.com/jentfoo/ajent/sdk/llm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -56,7 +56,7 @@ func newReloadConsole(t *testing.T, cfg string) *uiConsole {
 
 	set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
 	require.NoError(t, err)
-	file, _, err := llm.LoadUserFile()
+	file, _, err := config.LoadUserModelsFile()
 	require.NoError(t, err)
 	reg, _ := llm.NewRegistry(file, nil, llm.RegistryOptions{})
 	active, err := reg.Resolve("anthropic/alpha")
@@ -89,7 +89,7 @@ func TestUIConsoleReload(t *testing.T) {
 
 	t.Run("applies_config_edit", func(t *testing.T) {
 		c := newReloadConsole(t, `{"reasoning":{"level":"low"}}`)
-		c.st.Reasoning = llm.ReasoningFrom(c.set.Settings().Reasoning, c.st.Model)
+		c.st.Reasoning = reasoningFor(c.set.Settings().Reasoning, c.st.Model)
 		require.Equal(t, llm.LevelLow, c.st.Reasoning.Level)
 
 		writeUserConfig(t, `{"reasoning":{"level":"high"}}`)
@@ -165,7 +165,7 @@ func TestUIConsoleReload(t *testing.T) {
 
 	t.Run("refused_while_running", func(t *testing.T) {
 		c := newReloadConsole(t, `{"reasoning":{"level":"low"}}`)
-		c.st.Reasoning = llm.ReasoningFrom(c.set.Settings().Reasoning, c.st.Model)
+		c.st.Reasoning = reasoningFor(c.set.Settings().Reasoning, c.st.Model)
 		c.reload.running = func() bool { return true }
 
 		writeUserConfig(t, `{"reasoning":{"level":"high"}}`)
@@ -175,7 +175,7 @@ func TestUIConsoleReload(t *testing.T) {
 
 	t.Run("queues_write_behind_drain", func(t *testing.T) {
 		c := newReloadConsole(t, `{"reasoning":{"level":"low"}}`)
-		c.st.Reasoning = llm.ReasoningFrom(c.set.Settings().Reasoning, c.st.Model)
+		c.st.Reasoning = reasoningFor(c.set.Settings().Reasoning, c.st.Model)
 		c.q.offer(agent.Input{Text: "run"}, "run", 0) // a turn starts during the reads
 
 		writeUserConfig(t, `{"reasoning":{"level":"high"}}`)
@@ -189,7 +189,7 @@ func TestUIConsoleReload(t *testing.T) {
 
 	t.Run("broken_config_keeps_previous", func(t *testing.T) {
 		c := newReloadConsole(t, `{"reasoning":{"level":"low"}}`)
-		c.st.Reasoning = llm.ReasoningFrom(c.set.Settings().Reasoning, c.st.Model)
+		c.st.Reasoning = reasoningFor(c.set.Settings().Reasoning, c.st.Model)
 
 		writeUserConfig(t, `{"reasoning":`)
 		require.Error(t, c.Reload(t.Context()))
@@ -209,7 +209,7 @@ func TestUIConsoleReloadDiscovery(t *testing.T) {
 
 	c := newReloadConsole(t, `{}`)
 	writeUserModels(t, `{"providers":{"openrouter":{"baseUrl":"`+srv.URL+`"}}}`)
-	file, _, err := llm.LoadUserFile()
+	file, _, err := config.LoadUserModelsFile()
 	require.NoError(t, err)
 	fresh := time.Now().Add(-time.Second).UnixMilli() // inside every TTL
 	c.reg.Load(file, map[string]llm.CacheEntry{"openrouter": {

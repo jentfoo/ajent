@@ -9,7 +9,6 @@ import (
 
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/tools"
 	"github.com/jentfoo/ajent/pkg/tui"
@@ -184,7 +183,7 @@ func (c *uiConsole) reloadModels(s config.Settings) {
 	if c.reg == nil {
 		return
 	}
-	file, warns, err := llm.LoadUserFile()
+	file, warns, err := config.LoadUserModelsFile()
 	c.warn(warns)
 	if err != nil {
 		c.ui.Notify("models: "+err.Error(), tui.LevelWarn)
@@ -212,7 +211,10 @@ func (c *uiConsole) reloadModels(s config.Settings) {
 	}
 	pass := func() {
 		notify := func(msg string, warn bool) { c.ui.Notify(msg, levelOf(warn)) }
-		added := c.reg.RefreshModels(notify, true) // ignore cache age: an edit shows up without a restart
+		// a fire-and-forget pass that outlives the command, so it roots nowhere:
+		// RefreshModels bounds itself by DiscoverTimeout. Force ignores cache age,
+		// an edit shows up without a restart.
+		added := c.reg.RefreshModels(context.Background(), notify, true, saveUserModelsCache)
 		if c.ui == nil {
 			return
 		}
@@ -230,9 +232,9 @@ func (c *uiConsole) reloadModels(s config.Settings) {
 }
 
 // reloadSettings re-applies the merged settings live objects can take on the
-// spot. The compaction threshold rides applyCompactThreshold so it reaches both
-// the registry default and st.Model even when a stale active model keeps serving.
-// tools.enabled is deliberately absent: a reload never enables a tool.
+// spot. The compaction threshold rides applyCompactThreshold so it reaches
+// st.Model even when a stale active model keeps serving. tools.enabled is
+// deliberately absent: a reload never enables a tool.
 func (c *uiConsole) reloadSettings(s config.Settings) {
 	tools.ApplyLimits(tools.LimitsFrom(s.Tools.Limits))
 	applyImagesBlock(c.set)
@@ -248,7 +250,7 @@ func (c *uiConsole) reloadSettings(s config.Settings) {
 		v := s.Compaction.Threshold
 		c.queueState("compaction threshold", func() { c.applyCompactThreshold(v) })
 		c.queueState("reasoning", func() { // pairs the write with the indicator's read of it
-			c.st.Reasoning = llm.ReasoningFrom(s.Reasoning, c.st.Model)
+			c.st.Reasoning = reasoningFor(s.Reasoning, c.st.Model)
 			showReasoningIndicator(c.ui, c.set, c.st)
 		})
 	}

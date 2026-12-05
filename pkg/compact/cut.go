@@ -1,9 +1,9 @@
 package compact
 
 import (
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/session"
-	"github.com/jentfoo/ajent/pkg/tokens"
+	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 // branchView caches per-entry decodes and token estimates for one pass over a
@@ -84,7 +84,7 @@ func (v *branchView) tokens(i int) int {
 	if n := v.toks[i]; n > 0 {
 		return n // a decodable message always estimates above zero
 	}
-	n := tokens.EstimateMessage(v.msgs[i].Message)
+	n := sdktokens.EstimateMessage(v.msgs[i].Message)
 	v.toks[i] = n
 	return n
 }
@@ -122,7 +122,7 @@ func (v *branchView) sentTokens(i int) int {
 	}
 	for _, blk := range md.Message.Content {
 		if th, ok := blk.(llm.ThinkingBlock); ok {
-			n -= tokens.EstimateBlocks(llm.BlockList{th})
+			n -= sdktokens.EstimateBlocks(llm.BlockList{th})
 		}
 	}
 	return n

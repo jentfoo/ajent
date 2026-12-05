@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 )
 
 func TestIsTerminal(t *testing.T) {
@@ -40,7 +39,7 @@ func withModelsHome(t *testing.T) {
 	    "beta": {"models": [{"id": "b1"}]}
 	  }
 	}`
-	require.NoError(t, os.WriteFile(filepath.Join(home, llm.ModelsFileName), []byte(models), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, config.ModelsFileName), []byte(models), 0o600))
 }
 
 // flagSet mirrors run.go's flag layer: -m injects into config key model, which

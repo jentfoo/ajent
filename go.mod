@@ -2,12 +2,15 @@ module github.com/jentfoo/ajent
 
 go 1.26.5
 
+replace github.com/jentfoo/ajent/sdk => ./sdk
+
 require (
 	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/aymanbagabas/go-udiff v0.4.2
 	github.com/go-analyze/bulk v0.1.6
 	github.com/go-git/go-billy/v5 v5.9.2
 	github.com/go-git/go-git/v5 v5.19.3
+	github.com/jentfoo/ajent/sdk v0.0.0
 	github.com/mark3labs/mcp-go v1.6.0
 	github.com/rivo/uniseg v0.4.7
 	github.com/spf13/pflag v1.1.0

@@ -13,10 +13,11 @@ import (
 
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tools"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // scopeRegistry mirrors a live headless registry: the built-ins, the sub-agent trio, and one
@@ -190,7 +191,7 @@ func TestFinalAnswer(t *testing.T) {
 			llm.Text(llm.RoleUser, "again"),
 			llm.Text(llm.RoleAssistant, "second"),
 		}
-		assert.Equal(t, "second", llm.FinalAnswer(msgs))
+		assert.Equal(t, "second", llmtext.FinalAnswer(msgs))
 	})
 
 	t.Run("joins_text_blocks", func(t *testing.T) {
@@ -200,12 +201,12 @@ func TestFinalAnswer(t *testing.T) {
 			llm.TextBlock{Text: " "},
 			llm.TextBlock{Text: "two"},
 		}}}
-		assert.Equal(t, "one\ntwo", llm.FinalAnswer(msgs))
+		assert.Equal(t, "one\ntwo", llmtext.FinalAnswer(msgs))
 	})
 
 	t.Run("no_assistant_message", func(t *testing.T) {
-		assert.Empty(t, llm.FinalAnswer(nil))
-		assert.Empty(t, llm.FinalAnswer([]llm.Message{llm.Text(llm.RoleUser, "hi")}))
+		assert.Empty(t, llmtext.FinalAnswer(nil))
+		assert.Empty(t, llmtext.FinalAnswer([]llm.Message{llm.Text(llm.RoleUser, "hi")}))
 	})
 }
 

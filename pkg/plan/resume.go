@@ -4,7 +4,7 @@ import (
 	"slices"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // persisted is the workflow state written as a latest-wins session entry and read back on resume.

@@ -89,7 +89,7 @@ func LoadConfig(workspace string) (map[string]ServerConfig, []string, error) {
 	return merged, warnings, nil
 }
 
-// loadOne decodes a single mcp.json file following pkg/llm's LoadFile read path.
+// loadOne decodes a single mcp.json file: relax, shape check, unmarshal, warnings.
 func loadOne(path string) (map[string]ServerConfig, []string, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {

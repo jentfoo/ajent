@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // Type discriminates an entry so its opaque payload decodes correctly and an

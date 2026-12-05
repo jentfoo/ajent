@@ -4,7 +4,8 @@ import (
 	"maps"
 	"sync"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 // Accounting is a session's token ledger: per-response usage, running totals,
@@ -17,7 +18,7 @@ type Accounting struct {
 	mu sync.Mutex
 
 	model llm.Model
-	cal   *Calibrator // shared with child ledgers of this session
+	cal   *sdktokens.Calibrator // shared with child ledgers of this session
 
 	promptExact int     // last reported prompt size, Input + CacheRead + CacheWrite
 	outputExact int     // last reported output tokens, until a newer prompt report covers them
@@ -40,7 +41,7 @@ type Accounting struct {
 
 // New returns an empty ledger bound to m's window and reserve.
 func New(m llm.Model) *Accounting {
-	return &Accounting{model: m, cal: NewCalibrator()}
+	return &Accounting{model: m, cal: sdktokens.NewCalibrator()}
 }
 
 // SetModel rebases window/reserve onto m for a mid-session switch, dropping all

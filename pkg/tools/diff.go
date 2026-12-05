@@ -8,7 +8,7 @@ import (
 	git "github.com/go-git/go-git/v5"
 
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/sdk/llm"
 )
 
 // gitWorktreeRef selects the working tree as a diff target.

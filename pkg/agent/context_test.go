@@ -9,8 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
+	"github.com/jentfoo/ajent/sdk/llm"
+	sdktokens "github.com/jentfoo/ajent/sdk/tokens"
 )
 
 // ctxCatcher records every ContextState the loop emits, for turn accounting tests.
@@ -107,7 +108,7 @@ func TestFirstTurnContextIncludesSystemAndTools(t *testing.T) {
 	require.NoError(t, a.Prompt(t.Context(), Input{Text: "x"}))
 
 	// what the request owes beyond its messages: system prompt + tool schemas
-	fixed := tokens.EstimateFixed(llm.Request{
+	fixed := sdktokens.EstimateFixed(llm.Request{
 		System: buildSystem(testEnv, a.opts.ProjectInstructions, nil, ""),
 		Tools:  set.Schemas(),
 	})
