@@ -13,13 +13,14 @@ servers, bridges each exposed tool into `agent.Tool`, and supervises every
 configured server's lifecycle. It delivers three things the rest of ajent
 consumes as plain facts:
 
-- **Configuration** — merged from `~/.ajent/mcp.json` then
+- **Configuration**: merged from `~/.ajent/mcp.json` then
   `<workspace>/.ajent/mcp.json`.
-- **Tools** — remote tools appear in the ordinary registry, namespaced to avoid
+- **Tools**: remote tools appear in the ordinary registry, namespaced to avoid
   collisions and subject to per-server filtering, enable state and read-only
   marking.
-- **Lifecycle** — one supervisor per configured server owns connect,
+- **Lifecycle**: one supervisor per configured server owns connect,
   reconnect and reload.
+
 ## Boundary rules
 
 The dependency edge is load-bearing. The protocol layer (transports, JSON-RPC,
@@ -51,7 +52,7 @@ user's for that server in full, never field-by-field. It deliberately does not
 reuse `config.Merge`, whose deep fold would merge entries key by key against
 this spec.
 
-- The read path follows `pkg/llm/config.go`'s `LoadFile`: relax → shape check
+- The read path is this package's own loader (`loadOne`): relax → shape check
   (`config.RelaxedObject`) → unmarshal → unknown-key and duplicate-key warnings
   returned as strings for the caller to surface. A missing, empty or
   comment-only file is not an error. Any other non-object document fails like a
@@ -69,10 +70,10 @@ A `Client` is obtained by connecting to a named server, and it lists the remote
 tools, calls one with raw JSON arguments and an output writer, pings, and
 closes.
 
-- **stdio** — runs the server as a child process in its own process group, so
+- **stdio**: runs the server as a child process in its own process group, so
   `Close` can sweep grandchildren that outlive the child. The child env is built
   from the parent plus config overrides.
-- **Version probe** — before the initialize handshake ajent sends one raw
+- **Version probe**: before the initialize handshake ajent sends one raw
   `server/discover` stamped modern and pins the newest mutually supported
   revision the server advertises. mcp-go's own probe ignores
   `supportedVersions` on success, so a server that answers discovery but serves
@@ -82,13 +83,13 @@ closes.
   mismatch error. SSE skips the probe and pins the latest legacy revision
   instead: the transport is legacy-only by design, so mcp-go must not send its
   own discover probe against servers that ignore unknown methods.
-- **Connection lifetime** — the client owns its connection context (cancelled
+- **Connection lifetime**: the client owns its connection context (cancelled
   by `Close`), because mcp-go keeps it for the SSE stream's whole life and
   spawns the stdio child under it. A dial-scoped one would kill both once
   connect returned.
 - **Initialize errors are legible**: a protocol version mismatch names both our
   version and the server's rather than failing obscurely.
-- **Prefixes are owned by the surface** — client errors and warnings are bare.
+- **Prefixes are owned by the surface**: client errors and warnings are bare.
   The manager's notice sink, dial's returned error and the bridge each add
   `mcp <name>:` exactly once, so history never renders a doubled prefix.
 
@@ -97,60 +98,58 @@ closes.
 `mcp.ToolInputSchema` is lossy, keeping only a subset of keywords on round-trip.
 So `Tools()` issues raw `tools/list` through the transport and decodes each
 entry's `inputSchema` into a `json.RawMessage`, preserving the server's schema
-**byte for byte** (proof that the raw request seam works). Pagination follows
-`nextCursor`. A repeated cursor is a legible error (mirroring mcp-go's typed-list
-guard, which the raw seam bypasses) instead of re-requesting one page until the
-caller's timeout. Names are validated as composed: server key, bare tool name and
-the composed `server__tool` string all fit the tightest provider tool-name
-charset and cap. A bad server key is skipped with a warning at config load, so
-one non-conforming entry never disables the other servers. A tool without a
-usable name or whose schema is structurally invalid is
-dropped with one warning naming it rather than failing the whole list, a
-server listing one tool twice yields a single registration, and a repeated
-warning for the same defect on reconnect or `list_changed` stays in `/mcp`
-logs instead of re-entering history (a config edit resets the dedupe, since
-the owner may have fixed or re-broken the tool). Validation happens at
-discovery, the single point where untrusted schemas enter: one broken schema
-would otherwise fail serialization on every request carrying it, far from its
-cause, so the tool is rejected there and the rest of the server's surface
-stays usable. The rule is deliberately best-effort, not a JSON-Schema
-interpreter: a single bounded walk over every schema-valued keyword,
-rejecting only what providers police on the wire. That is a non-object schema
-position, an unknown type name, a property key outside the providers'
-parameter-key pattern `^[a-zA-Z0-9_.-]{1,64}$` (dots legal, unlike tool
-names), or a non-array `required`/combinator. Everything else passes through
-byte-identical: untyped or boolean-schema nodes, tuple `items`, empty arrays,
-explicit nulls, combinators, `$ref` (never resolved, and `$defs` bodies
-unchecked since nothing reads them), draft-03 boolean `required`, and unknown
-keywords. Only remote schemas travel untrusted, and shrinking a working
-tool's surface is worse than a tolerable schema.
+**byte for byte**. Pagination follows `nextCursor`. A repeated cursor is a
+legible error instead of re-requesting one page until the caller's timeout.
+
+Validation happens at discovery, the single point where untrusted schemas
+enter: one broken schema would otherwise fail serialization on every request
+carrying it, far from its cause, so the tool is rejected there and the rest of
+the server's surface stays usable. The rule is deliberately best-effort, not a
+JSON-Schema interpreter: a single bounded walk over every schema-valued keyword,
+rejecting only what providers police on the wire. Only remote schemas travel
+untrusted, and shrinking a working tool's surface is worse than a tolerable
+schema.
+
+- Names are validated as composed: server key, bare tool name and the composed
+  `server__tool` string all fit the tightest provider tool-name charset and cap.
+  A bad server key is skipped with a warning at config load, so one
+  non-conforming entry never disables the other servers.
+- A tool without a usable name or whose schema is structurally invalid is
+  dropped with one warning naming it rather than failing the whole list, and a
+  server listing one tool twice yields a single registration.
+- Rejected: a non-object schema position, an unknown type name, a property key
+  outside the providers' parameter-key pattern `^[a-zA-Z0-9_.-]{1,64}$` (dots
+  legal, unlike tool names), or a non-array `required`/combinator. Everything
+  else passes through byte-identical, `$ref` included and never resolved.
+- A repeated warning for the same defect on reconnect or `list_changed` stays
+  in `/mcp` logs instead of re-entering history. A config edit resets the
+  dedupe, since the owner may have fixed or re-broken the tool.
 
 ### Raw seams
 
 `Request(ctx, method, params)` sends any JSON-RPC request and returns the raw
 result. `Handle(method, h)` installs a handler for an incoming server→client
-method via the transport's `BidirectionalInterface`, replacing mcp-go's handlers
-after `Start` and re-implementing `ping` itself (we set no sampling/elicitation
-handlers, so nothing is lost). Handlers accumulate, so a second method never
-drops the first. Raw sends are bounded per attempt, and the
-idempotent list calls resend on transport failures: a dropped stdio line must
-not fail discovery, but an unresponsive server still surfaces as an error, never
-a hang. Each attempt draws **one** id from the raw counter and threads it into
-both the JSON-RPC id and the default `_meta.progressToken`, so a token always
-equals the id of the request that carried it and stays unique under concurrency.
-The raw seam sits below mcp-go's own request stamping, so it must carry
-the era itself: on a connection negotiated to protocol 2026-07-28 every request
-needs per-request `_meta` and mirrored `Mcp-*` headers (added by `applyEra`,
-with legacy connections staying unstamped to match the pre-1.0 wire), and `Ping`
-no-ops there since the RPC was removed. The version probe rides this seam
-too, before any negotiation, stamping LATEST explicitly since nothing is
-negotiated yet. `Client.OnNotification` dispatches notification handlers off
-mcp-go's reader goroutine.
+method, replacing mcp-go's handlers after `Start` and re-implementing `ping`
+itself (we set no sampling/elicitation handlers, so nothing is lost). Handlers
+accumulate, so a second method never drops the first.
 
-Raw request ids are seeded at `rawSeqBase` rather than from one: both the raw
-seam and mcp-go's typed calls share the transport's single response map keyed by
-request id, so counting up from the same origin would collide mid-session and
-strand a waiter until its deadline. The offset keeps the two id spaces disjoint.
+The seam sits below mcp-go's own request stamping, so it must carry the
+protocol era itself: on a connection negotiated to 2026-07-28 every request
+needs per-request `_meta` and mirrored `Mcp-*` headers, legacy connections stay
+unstamped to match the pre-1.0 wire, and `Ping` no-ops there since the RPC was
+removed. The version probe rides this seam too, before any negotiation.
+
+- Raw sends are bounded per attempt, and the idempotent list calls resend on
+  transport failures: a dropped stdio line must not fail discovery, but an
+  unresponsive server still surfaces as an error, never a hang.
+- Each attempt draws **one** id from the raw counter and threads it into both
+  the JSON-RPC id and the default `_meta.progressToken`, so a token always
+  equals the id of the request that carried it and stays unique under
+  concurrency.
+- Raw ids are seeded at `rawSeqBase` rather than from one: both the raw seam
+  and mcp-go's typed calls share the transport's response map keyed by request
+  id, so counting up from the same origin would collide mid-session and strand
+  a waiter until its deadline.
 
 ### Result mapping (`result.go`)
 
@@ -168,16 +167,16 @@ A remote tool definition and its owning client are turned into an ordinary
 The isolation seam: a remote tool becomes an ordinary `agent.Tool`, so `/tools`,
 permissions, token accounting and the sub-agent treat it like any built-in.
 
-- **Namespacing** — `Name()` namespaces the tool from the server name, and this is
+- **Namespacing**: `Name()` namespaces the tool from the server name, and this is
   what the model sees and what appears in the transcript, so stability matters.
   `Label()` shows the bare tool name when unambiguous.
-- **Mode** — serial unless read-only, which may run parallel with other reads.
-- **Timeout** — per-call cap from config, clamped to a max. A call that exceeds
+- **Mode**: serial unless read-only, which may run parallel with other reads.
+- **Timeout**: per-call cap from config, clamped to a max. A call that exceeds
   it (or fails on transport) becomes an error result so the turn continues and
   the model adapts. The failure is recorded through that diagnostic sink.
   An error result carries the same one-line `Display` a
   success does, so history never renders an errored MCP call as a blank row.
-- **Output** — remote progress maps onto the same output writer as a built-in,
+- **Output**: remote progress maps onto the same output writer as a built-in,
   so a bridged call's incremental output streams where its caller renders it, and
   the tool-layer cap keeps it from flooding the model. See `tools-design.md`.
 
@@ -193,7 +192,7 @@ The local `State` enum mirrors the registry's (Disabled / Enabled) so this
 package stays free of `pkg/tools`.
 
 - **Background preload (`Preload`) + first-message wait
-  (`LoadOnFirstMessage`)** — `pkg/app` calls `Preload()` at startup, so every
+  (`LoadOnFirstMessage`)**: `pkg/app` calls `Preload()` at startup, so every
   server spawns and discovers capabilities in the background while the user
   types. Registration happens during that connect.
   `LoadOnFirstMessage` blocks on any still-dialing preload, then returns with
@@ -203,34 +202,27 @@ package stays free of `pkg/tools`.
 - **Enable state survives re-registration and resume.** Registration honors
   restore because `Options.Restore` carries the persisted enabled set into the
   constructor, and the registry's own enable state is applied before MCP
-  connects, so eager registration never drops a restored subset. Re-registration
-  layers deliberate `/tools` toggles over current defaults while untouched names
-  follow the config default in force at each registration; a `/tools` reshape
-  refreshes `Options.Restore`, so a registration arriving later (a late connect)
-  follows the run's latest selection rather than the resume-time snapshot. A
-  captured split mixes old defaults with deliberate toggles, which the registry
-  alone cannot tell apart, so the server remembers the config that produced its
-  current registration and every capture classifies the split against that era,
-  keeping only names whose state departed from what that era implied. A reload
-  can flip the config while the older registration still stands, so a capture
-  reading the live config would misread old defaults as deliberate toggles. The
-  payoff runs both ways: an `enabled` flip in mcp.json reaches a connected
-  server instead of being pinned by pre-flip defaults, while deliberate
-  `/tools` toggles survive every refresh.
-- **`tools/list_changed`** triggers re-discovery: unregister source, register
-  fresh. It runs through `rediscan`, which
-  serializes per server and bounds each pass with its own timeout so an
-  unresponsive server surfaces an error rather than leaking a goroutine or
-  hanging. Each pass adopts dial's post-check-and-revert under the per-server
-  registration lock, making it that source's sole registration writer for the
-  window: a disconnect, server death or Close sweep landing mid-pass still
-  wins, tearing the fresh registration back out instead of leaving tools bound
-  to a closed client, and the pass's revert can never tear out a successor's
-  registration because teardown serializes behind the pass.
+  connects, so eager registration never drops a restored subset.
+  Re-registration layers deliberate `/tools` toggles over current defaults
+  while untouched names follow the config default in force at each
+  registration, and a `/tools` reshape refreshes `Options.Restore` so a later
+  registration follows the run's latest selection. A captured split mixes old
+  defaults with deliberate toggles, which the registry alone cannot tell apart,
+  so the server remembers the config that produced its current registration
+  and classifies every capture against that era. An `enabled` flip in
+  `mcp.json` therefore reaches a connected server instead of being pinned by
+  pre-flip defaults, while deliberate toggles survive every refresh.
+- **`tools/list_changed` triggers re-discovery**: unregister source, register
+  fresh. It runs through `rediscan`, which serializes per server and bounds
+  each pass with its own timeout so an unresponsive server surfaces an error
+  rather than leaking a goroutine or hanging. A pass is that source's sole
+  registration writer for its window: a disconnect, server death or `Close`
+  sweep landing mid-pass still wins, tearing the fresh registration back out
+  instead of leaving tools bound to a closed client, and teardown serializes
+  behind the pass so its revert can never tear out a successor's registration.
   A pass broken by the user's own disconnect keeps its fallout out of warning
-  history. Discovery covers tools only, and
-  resources/prompts are not exposed. Notifications arrive asynchronously from
-  the client.
+  history. Discovery covers tools only. Notifications arrive asynchronously
+  from the client.
 - **Disconnect / Reload.** `/mcp disconnect` closes and unregisters without
   removing the config. `Reload` re-reads `mcp.json`, disconnects removed servers
   and connects new ones, leaving the process running. A server a reload adds
@@ -274,28 +266,24 @@ unregistered so the model does not call into nothing and its pre-death
 enable/disable split is restored on the next successful connect. A failure
 counter tracks consecutive connect failures for the status path.
 
-A stdio child's stderr is streamed to `/mcp logs` one line per entry
-(`bufio.Reader`, no fixed cap), so a long or newline-less line is never dropped.
-Only an actual EOF or read error marks the child as exited and triggers
-reconnection. The watcher keeps the client dial installed, and a reconnect tears
-down only that exact client while it is still the installed one: grandchildren
-can hold the stderr fd past process death, so a late EOF must never close a
-successor installed by an explicit disconnect plus connect or a reload. A stdio
-server failing its **first** dial (Preload,
-`/mcp reload`
-or the initial connect against a server that is offline or not yet installed)
-enters the same capped-backoff loop a death would, so it comes up on its own.
-Network servers never do (see above). The initialize handshake is bounded too
-(`initTimeout`), so a server that accepts its transport but never answers
-surfaces as a connect error instead of holding the single-flight slot and every
-waiter behind it forever.
-
-Each reconnect loop is stamped with a per-server generation bumped at every
-spawn, by a death as well as a manual retry. A disconnect clears the down
-state underneath a loop parked in backoff, so a later failed dial from that
-stale loop would otherwise spawn a second chain alongside it. A
-loop that wakes to find itself superseded exits without dialing, so at most one
-backoff chain retries a server at any time.
+- A stdio child's stderr is streamed to `/mcp logs` one line per entry, so a
+  long or newline-less line is never dropped. Only an actual EOF or read error
+  marks the child as exited and triggers reconnection.
+- Grandchildren can hold the stderr fd past process death, so a reconnect
+  tears down only that exact client while it is still the installed one, never
+  a successor installed by an explicit disconnect plus connect or a reload.
+- A stdio server failing its **first** dial (Preload, `/mcp reload` or the
+  initial connect against a server that is offline or not yet installed)
+  enters the same capped-backoff loop a death would, so it comes up on its own.
+  Network servers never do (see above).
+- The initialize handshake is bounded (`initTimeout`), so a server that accepts
+  its transport but never answers surfaces as a connect error instead of
+  holding the single-flight slot and every waiter behind it forever.
+- Each reconnect loop is stamped with a per-server generation bumped at every
+  spawn, by a death as well as a manual retry. A disconnect clears the down
+  state underneath a loop parked in backoff, so a stale loop would otherwise
+  spawn a second chain. A loop that wakes to find itself superseded exits
+  without dialing, so at most one backoff chain retries a server at any time.
 
 ## Registry integration (`pkg/tools/registry.go`)
 
@@ -312,14 +300,10 @@ deferred state, so each bridged tool registers as one of these two.
 - Every mutator nils the schema cache.
 ## Front end wiring
 
-- `/mcp` lists servers with their state, connects/disconnects, shows recent logs
-  from a per-server bounded buffer (stdio stderr plus protocol messages), and
-  offers reload.
 - `pkg/command` declares its own small interfaces (`MCPServers`, `MCPGroup`,
-  `MCPServerStatus`) so it never imports `pkg/mcp`, and `pkg/app`'s adapters back
-  them with the manager.
+  `MCPServerStatus`) so it never imports `pkg/mcp`, and `pkg/app`'s adapters
+  back them with the manager.
 - `/tools` groups MCP tools under a per-server header carrying tool count and
   connection state.
-
-Config, client, bridge and manager lifecycle are implemented and tested
-against mcp-go.
+- The `/mcp` command surface (server table, connect/disconnect, logs, reload)
+  is described in `features/mcp.md`.

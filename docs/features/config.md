@@ -266,12 +266,15 @@ Reset overrides` removes them one at a time or all at once, so lower layers
 apply again.
 
 Some keys are copied into objects built during startup and cannot be re-applied
-to a running session: everything in the agent turn loop and sub-agent manager,
-UI render/color/keymap setup, `tools.shellCommands`, `tools.diffEcho`,
-the barrier's safe/denied lists, `control.enabled` and `disableUpdateCheck`.
-A `/reload` (which re-reads all three files plus env) names any of these that
-changed instead of applying them. It adopts everything else live: model,
-reasoning rows, compaction bounds, permission mode, theme and image blocking.
+to a running session: everything in the agent turn loop, the sub-agent
+concurrency, step and poll caps, UI render/color/keymap setup,
+`tools.shellCommands`, `tools.diffEcho`, the barrier's safe/denied lists and
+`control.enabled`. A `/reload` (which re-reads all three files plus env) names
+any of these that changed instead of applying them. `disableUpdateCheck` also
+reads once at startup, but it gates only the update probe, so an edit has
+nothing to restart into and a reload has nothing to report. A reload adopts
+everything else live: model, reasoning rows, compaction bounds, permission
+mode, theme and image blocking.
 The one further exception is `tools.enabled`, which a reload deliberately skips:
 it never enables a tool or disables a live one, toggles stay with `/tools`.
 

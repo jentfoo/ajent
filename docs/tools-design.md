@@ -35,10 +35,10 @@ call time.
 Holds the declared tools in registration order plus their enabled state, and
 satisfies `agent.ToolSet` so the loop reads tools straight off it.
 
-- `Register(t, defaultEnabled)` — built-ins, extensions and MCP servers all
-  register the same way: one toggleable `/tools` row (label + source) that always
-  shares enable state with the tool it names.
-- `Units(offered []Tool)` — collapses offered tools into toggleable `/tools`
+- `Register(t, defaultEnabled)` registers built-ins, extensions and MCP servers
+  the same way: one toggleable `/tools` row (label + source) that always shares
+  enable state with the tool it names.
+- `Units(offered []Tool)` collapses offered tools into toggleable `/tools`
   rows: a group whose every member is present becomes one row carrying all of
   them, and a partial or non-atomic change falls back to per-member rows. The
   session file persists the resulting enable set across resume.
@@ -46,17 +46,17 @@ satisfies `agent.ToolSet` so the loop reads tools straight off it.
   schema list is invalidated, and disabled tools are invisible to the model. The
   sub-agent's tool set is built from this via a narrow `ToolSource`, so a child
   never sees shell or agent_* tools (see `subagents-design.md`).
-- **Generic output bound** — every tool that does not bound its own output
+- **Generic output bound**: every tool that does not bound its own output
   (`SelfBounding`) is wrapped at registration to keep model-visible content
   bound. Read-only marking is an explicit `MarkReadOnly` at declaration or, for
   MCP tools, `annotations.readOnlyHint` and config globs. The permission barrier,
   the sub-agent filter and the headless read-only scope all read this metadata.
-- **`Close` teardown** — `Close` sits on `agent.Tool` itself rather than an
+- **`Close` teardown**: `Close` sits on `agent.Tool` itself rather than an
   optional interface, so teardown fans out without type assertions. The registry
   exposes `Close()` and `pkg/app` calls it on every run's exit paths. The owning
   decision: a tool that starts long-lived processes (background bash) owns their
   cleanup, so shutdown stays uniform no matter which tools are registered.
-- **One change observer** — `OnChanged(fn)` fires after any tool-set mutation
+- **One change observer**: `OnChanged(fn)` fires after any tool-set mutation
   (registration, toggles, read-only marks, unregister), outside the registry lock.
   The session hub is the intended listener: it republishes the /tools rows so
   control surfaces track reshapes from any mutation site (MCP connect, plan
@@ -65,14 +65,17 @@ satisfies `agent.ToolSet` so the loop reads tools straight off it.
 ### Preview seams
 
 The optional-tool seams the guard chain relies on are methods on `Registry`:
-- `DryRun(call agent.ToolCall) error` — dispatches to the tool's optional
+
+- `DryRun(call agent.ToolCall) error` dispatches to the tool's optional
   `DryRunner` implementation (`editTool.DryRun`) so a doomed call can be
-  detected
-- `Preview(call)` → `(Change, ok)` — dispatches to a tool's optional `Previewer`
+  detected. The barrier runs a doomed edit in every mode, block-all included,
+  since approval cannot make a failing call succeed.
+- `Preview(call)` → `(Change, ok)` dispatches to a tool's optional `Previewer`
   (`editTool`, `writeTool`). `Change{Path, Before, After}` describes what the
   call would write, rendered before execution.
-- `MustSerialize(calls)` — reports whether any call would prompt, so dispatch
+- `MustSerialize(calls)` reports whether any call would prompt, so dispatch
   runs the batch serially and approval dialogs open in submission order.
+
 ### Guards (`guard.go`, `asker.go`)
 
 A guard decides a call (allow, deny or ask) and an installed asker turns any
@@ -112,209 +115,135 @@ Cost: write/edit read the target file twice per call (preview, then execute).
 
 ### Permission classification
 
-The permission layer registers both: one guard from `permit.Barrier` runs static
-classification, and its asker resolves prompts into allow/deny with session
-memory. A reason typed for an "allow with note" or a denial is injected as a
-user message immediately after the tool call it governs, never as tool output,
-so the model treats it as operator intent (see `prompt-design.md`,
-provenance). The classification decisions that shape everything else:
+`permit.Barrier` supplies both halves of the gate: one guard running static
+classification and its asker turning prompts into allow/deny with session memory.
+Config's `permissions.safeCommands` may auto-allow extra tools, whole MCP server
+namespaces (`sectool` covers every `sectool__*` tool) or bash command lines as
+read-only. It can never name `write`/`edit`. Core never does.
 
-- Config's `permissions.safeCommands` declares extra tools, whole MCP server
-  namespaces (`sectool` covers every `sectool__*` tool) or bash command lines to
-  auto-allow as read-only. It can never name `write`/`edit`. Core never does.
-- `auto+write` is the one mode that runs `write`/`edit` without a prompt, and
-  only when the call's path resolves under its roots (cwd and the temp dir)
-  through the tool's own `PathPolicy`, so a symlink pointing outside lands out
-  of scope and still prompts.
-- A bash call's own `cwd` argument rebases every relative path, so it is
-  resolved and scope-checked before the command is. A `cd` segment does the
-  same mid-line, and both the old and new directory stay candidates, because a
-  control operator may skip the `cd`. That is why `cd sub && mkdir ../x` is
-  refused.
-- VCS metadata (`.git`, `.hg`, `.svn`) sits outside the roots: a hook or
-  `core.hooksPath` written there is code that executes on the next git
-  invocation.
-- A user's own staged `!` shell line rides the `WithUserInitiated` marker and
-  is exempt in every permission mode, because it is the human's shell, not the
-  model's.
-- A head is trusted by name only when it is a bare word the PATH could resolve,
-  so an executable written earlier under an allowlisted name never inherits its
-  verdict. Anything unverifiable prompts, never reaching an unattended
-  classifier, a grant or session memory in the dialog, and `safeCommands`
-  match argv only under a slash-free head for the same reason. Safe-list heads
-  compare literally (deny matching folds basenames on purpose), so listing
-  `git` never blesses a `git.sh` on PATH while the deny list still catches one.
-- Shell commands are name-trusted only when they have no exec or write form.
-  `sed`, `awk`, `rg`, `sort`, `date` and `file` are verified per invocation
-  instead, anything unverifiable prompting. GNU long options abbreviate:
-  `getopt_long` resolves any proper prefix, and whether one is ambiguous
-  depends on the installed binary's option table. A write/exec long option
-  therefore matches by prefix (`sort --outp=/x` fails like `--output`), an
-  over-match merely prompting. Option tables are closed: an unknown spelling
-  cannot be verified inert, so it prompts instead of allowing.
-- A per-invocation verdict must hold for the argv the process receives. The
-  shell joins backslash-newline continuations before tokens form, and
-  unresolved expansion (`$` or backticks outside single quotes, unquoted
-  brace patterns) can rewrite a flag or split into words after analysis, so
-  such a segment never verifies read-only.
-- An awk script is analysed under awk's own lexer rules, never shell lexing:
-  strings, regex constants and comments delimit as awk reads them, and a
-  program the analyser cannot reconstruct prompts.
-- Heredoc and subshell bodies are not this line's tokens on the allow side: an
-  interpreter payload or `( … )` prompts rather than being scanned as named
-  commands. The deny list alone resolves whatever hides the head, since a
-  configured refusal must hold in every mode while any allow-side resolution
-  could over-match into an allowance.
+Invariants the barrier holds, whichever mode or front end resolves the ask:
 
-An output redirect is not itself an unsafe op: the scanner records each
-`>`/`>>` target and the gates decide. The read-only verdict refuses every
-redirect, while `auto+write` and configured `safeCommands` run one only when
-every target resolves inside the write roots from every possible `cd` baseline,
-the same check `mkdir` path arguments get. A target carrying `$`, glob or quote
-expansion never verifies, since the shell would resolve it after the check.
-The network pseudo-devices are the exception on both sides: a `/dev/tcp` or
-`/dev/udp` target is an outbound connection, not a write placement, so no scope
-verifies one and an input redirect from one flags unsafe outright. Network is
-never read-only, by direction or by any verdict. Ordinary input redirects
-(`cat < Makefile`) neither record nor flag.
+- Only verifiably read-only calls run unprompted. A head is trusted by name only
+  when it is a bare word the PATH could resolve, so an executable written earlier
+  under an allowlisted name never inherits its verdict. Anything unverifiable
+  prompts.
+- A per-invocation verdict must hold for the argv the process receives, so a
+  segment carrying unresolved expansion (`$`, backticks, unquoted brace patterns)
+  never verifies read-only.
+- Deny matching resolves whatever hides a head and folds a path to its
+  basename, since a refusal may over-match. Allow-side matching compares heads
+  literally (listing `git` never blesses `git.sh`) and never scans a heredoc or
+  subshell body, since an allow-side resolution could over-match into an
+  allowance.
+- Redirect targets are recorded and scope-checked, never assumed safe. Network is
+  never read-only, by direction or by any verdict.
+- Write scope resolves through the tool's own `PathPolicy`, so a symlink pointing
+  outside the roots lands out of scope and still prompts. VCS metadata (`.git`,
+  `.hg`, `.svn`) sits outside the roots.
+- A staged `!` shell line rides the `WithUserInitiated` marker and is exempt in
+  every permission mode, because it is the human's shell.
+- A grant narrows to a subcommand for subcommand-verb heads and never overrides a
+  hard reject or `permissions.deniedCommands`, both checked before the asker.
 
-A line whose targets all resolve stays nameable for session memory and the
-approval dialog: `go test ./... > /tmp/t.log` grants `go test`. Grants narrow to
-a subcommand for subcommand-verb heads, so `git fetch` for session never covers
-`git push`, an older head grant or `--allow-tools` entry covers every narrowed
-key under it, and a grant never blesses a write the barrier cannot place in
-scope.
+A reason typed with an allow or a denial is injected as a user message immediately
+after the tool call it governs, never as tool output, so the model reads it as
+operator intent (see `prompt-design.md`). Per-mode decision order, the approval
+dialog and the per-command analyser rules are specified in
+`features/permissions.md`.
 
 ### Headless: the tool set is the gate
 
-A one-shot run (`-p`) has no dialog to open, so every ask is settled without
-one. A permission flag names the barrier mode (`ToolScope.barrierMode` in
-`pkg/app`). With none the barrier runs `allow-all` and the **offered tool set**
-carries the policy instead: the model is only ever handed tools it may call, so
-it never spends a step discovering a refusal. Under `--read-only` the offered
-set is exactly what the registry reports read-only, and `ask_user` is excluded
-from every headless scope because nobody can answer it.
+A one-shot run (`-p`) has no dialog to open, so every ask is settled without one.
+A permission flag names both the barrier mode (`ToolScope.barrierMode` in
+`pkg/app`) and the **offered tool set**, and the two share the policy: the model
+is only ever handed tools the scope lets it call, so it never spends a step
+discovering a refusal the scope already made. With no flag the barrier runs
+`auto+write` unless `permissions.headlessMode` says otherwise (`features/config.md`),
+offering every built-in because that mode's gate covers bash and the writers.
+Under `--read-only` the offered set is exactly what the registry reports
+read-only, and `ask_user` is excluded from every headless scope because nobody
+can answer it.
 
-The one exception is `permissions.deniedCommands`, which is still installed and
-still refuses before the allow-all short circuit. In the allow-all scopes it is
-the only refusal path: it only fires when an operator configured it, and it
-covers what a tool-name flag cannot, such as a bash command line rather than a
-tool. Such a refusal is an error result like any other, so the turn adapts and
-continues.
+`permissions.deniedCommands` is the one exception: still installed and still
+refusing before the allow-all short circuit, so it is the only refusal path an
+`--allow-all` scope keeps. Such a refusal is an error result like any other, so
+the turn adapts and continues.
 
-The scope decides the built-in names outright, ignoring `tools.enabled`, because
-the config default omits `grep`/`ls`/`find`. It does **not** re-enable a tool
-its source registered disabled.
+The scope decides the built-in names outright, ignoring `tools.enabled`, so a
+built-in disabled in config is offered again. Tools from other sources keep the
+enable state their source registered, and only an explicit `--allow-tools`
+entry lifts a disabled one.
 
 #### Auto scopes: the verdict is the gate
 
-`--allow-auto` and `--allow-autowrite` put a one-shot run into the `auto` or
-`auto+write` mode instead of allow-all (`--read-only` also runs `auto`, and its
-offered set asks nothing until `--allow-tools` re-offers a call). Nobody can
-answer a dialog there, so the asker takes the model classification as final: an
-allow runs the call (an "auto allowed" notice reaches stderr), while a deny, a
-failed or an unsure review all refuse with `permission not given`. The two auto
-modes differ in what may reach the model. `auto+write` classifies exactly what
-the dialog path classifies: the workspace consent already covers the verdict's
-blast radius, so substitution, loops and other lines static analysis cannot
-name are judged by the rule set rather than refused structurally, the classifier
-prompts judging compound constructs by the commands they actually run. Plain
-`--allow-auto` promises no writes, so its unattended gate stays structural: a
-line static analysis cannot fully name (substitution, unnameable head, any
-redirect) refuses without a model call, since a read-only allow verdict must
-never bless what the barrier cannot place. Session grants stay nameability-
-gated in every mode and an unattended allow is always this-call-only, so no
-grant ever covers an unnameable line. Core writers are never classified, so
-plain `--allow-auto` withholds them at the registry rather than offering
-guaranteed refusals. Under `--allow-autowrite` workspace-confined writes pass
-statically, and one outside the roots refuses with the same `permission not
-given`, never a missing-UI message.
+The auto scopes (`--allow-auto`, `--allow-autowrite`, `--read-only` and the no-flag
+default) settle an ask with the model classification as final: an allow
+runs the call, while a deny, a failed or an unsure review all refuse with
+`permission not given`. Plain `auto` promises no writes, so its unattended gate
+stays structural and a line static analysis cannot fully name refuses without a
+model call, since a read-only allow verdict must never bless what the barrier
+cannot place. `auto+write` classifies exactly what the dialog path classifies,
+because the workspace consent already covers the verdict's blast radius.
 
 Every scope installs the interactive barrier's decision inputs, classifier
-included, so a call is judged by one rule set and only the dialog differs.
-`permissions.safeCommands` skip a review they would otherwise need, write roots
-scope auto+write, and the registry dry-run lets a doomed edit surface its
-natural error in every mode, block-all included, since approval cannot make a
-failing call succeed. A prompter that cannot open a dialog (plain render in an
-interactive session) settles asks through this same unattended path, so
-permission behavior follows whether a dialog can open here, never which front
-end is attached.
+included, so a call is judged by one rule set and only the dialog differs. A
+prompter that cannot open a dialog (plain render in an interactive session)
+settles asks through this same unattended path, so permission behavior follows
+whether a dialog can open here, never which front end is attached.
 
-`--allow-tools` entries pre-populate the barrier's session-allow memory, the
-same keys a proactive "allow for session" answer would write: a tool name
-allows that tool (core writers included), `bash` allows any nameable shell
-call, and any other word allows bash commands with that head. Unlike earned
-grants, these hold across the mode changes that clear session memory (the
-barrier re-applies its construction grants on every switch). An entry naming a
-registered tool enables it, even one its source registered disabled (an MCP
-server switched off in `mcp.json`), and a multi-word entry naming no tool grants
-nothing and is warned about on stderr. A grant never overrides a hard reject
-(`sed -i`) or `permissions.deniedCommands`, both checked before the asker, and
-a bash call no grant covers is still settled by the model under any auto-mode
-scope.
+`--allow-tools` entries pre-populate the barrier's session-allow memory with the
+keys a proactive "allow for session" answer would write, and they hold across the
+mode changes that clear session memory. An entry naming a registered tool enables
+it, even one its source registered disabled. An unattended allow is always
+this-call-only, so no grant ever covers an unnameable line, and a grant never
+overrides a hard reject or `permissions.deniedCommands`.
 
 ## Built-in tools
 
-The sub-agent trio (`agent_start`, `agent_poll`, `agent_list`) is also
-registered under the builtin source, so `/tools` sorts it up front with the core
-tools, ahead of any MCP group. The three are presented and toggled as one row. A
-single `subagents` entry (`RegisterGroup`) appears instead of three individual
-tools.
+`read`, `write`, `edit` and `bash` are enabled by default. `find`, `grep`, `ls`
+and the four `git_*` readers are registered disabled: with `bash` available the
+model can reach `rg`/`find`/`ls` directly, and they exist for the sub-agent (which
+has no shell) and for configurations that run without `bash`. The read-only extras
+are `ModeParallel`, as is `read`. `write`, `edit` and `bash` are `ModeSerial`.
+Their engine choice and safety model are covered under *Git inspection tools*
+below.
 
-| Tool | Default | Mode |
-|--------|----------|----------|
-| `read` | enabled | parallel |
-| `write`| enabled | serial |
-| `edit` | enabled | serial |
-| `bash` | enabled | serial |
-| `find` | disabled | parallel |
-| `grep` | disabled | parallel |
-| `ls` | disabled | parallel |
-| `git_status` | disabled | parallel |
-| `git_log` | disabled | parallel |
-| `git_show` | disabled | parallel |
-| `git_diff` | disabled | parallel |
-
-`find`/`grep`/`ls` are off by default: with `bash` available the model can use
-`rg`/`find`/`ls` directly. They exist for the sub-agent (which has no shell) and
-for configurations that run without `bash`. The four `git_*` readers share that
-default and that role. Their engine choice, safety model and sub-agent repo-context
-gate are covered in *Git inspection tools* below.
+The sub-agent trio (`agent_start`, `agent_poll`, `agent_list`) is also registered
+under the builtin source, so `/tools` sorts it up front with the core tools, ahead
+of any MCP group. The three are presented and toggled as one row: a single
+`subagents` entry (`RegisterGroup`) appears instead of three individual tools.
 
 ### read (`read.go`)
 
-Line-numbered (`cat -n` style) output so `edit` and the model agree on
-positions. Output is bounded by lines, bytes (each at whole lines) and a
-per-line rune cap. Binary files are refused. Every successful read is recorded
-in the tracker.
+Line-numbered (`cat -n` style) output so `edit` and the model agree on positions.
+Output is bounded by lines, bytes (each at whole lines) and a per-line rune cap.
+Binary files are refused. Every successful read is recorded in the tracker.
 
-An image file reads as an image block plus its sizing note on a vision model.
-On a text-only model the read is refused with a note naming that, so the model
-does not spend a read it cannot be paid back for. Fitting follows *Images*
-below. The gate is a pull, not a mirror: `tools.Options.Vision` closes over the
-llm registry's active model and is consulted inside `Execute`, so a `/model`
-switch, a resume or a plan phase shows up on the very next read with no host
-push. A sub-agent on a different `subagent.model` shares the parent's gate and
-can therefore be refused where it could see images: single-sourced on purpose,
-and the harmless direction.
+An image file reads as an image block plus its sizing note on a vision model, and
+is refused with a note on a text-only model, so the model does not spend a read it
+cannot be paid back for. The gate is a pull, not a mirror: `tools.Options.Vision`
+closes over the llm registry's active model and is consulted inside `Execute`, so
+a `/model` switch, a resume or a plan phase shows up on the very next read with no
+host push. A sub-agent on a different `subagent.model` shares the parent's gate,
+single-sourced on purpose.
 
-The model always sees the full line-numbered content (`Content`). The path
-already rides on the tool header that `ToolStart` commits, so no bespoke summary
-string is produced here.
+The model always sees the full line-numbered content. The committed display
+line carries the path with the section read (`path:start-end`), so no bespoke
+summary string is produced here.
 
 ### write (`write.go`)
 
 Writes a whole file atomically (temp file + rename) and creates parent
 directories. Emits a `Change` (empty → content for new files) through
 `Previewer`, rendered before the call is vetted rather than after it applies.
-Overwriting an existing file returns a unified diff of what was displaced, the
-one part of the change the model did not itself supply. The echo mode
-(`tools.diffEcho`) gates this. A new file reports its line count alone. Writes
-are never gated on readability, so an unreadable
-existing file (a mode-000 in an otherwise writable directory) still goes
+Overwriting an existing file returns a unified diff of what was displaced, the one
+part of the change the model did not itself supply. A new file reports its line
+count alone.
+
+Writes are never gated on readability. An unreadable existing file still goes
 through, but no diff is possible: the preview marks the before side with the
-file's byte size, and the result reports that the existing content could not
-be read rather than passing the change off as additions.
+file's byte size and the result reports that the existing content could not be
+read, rather than passing the change off as additions.
 
 ### edit (`edit.go`)
 
@@ -322,504 +251,249 @@ String replacement against an in-memory buffer, written once at the end so a
 multi-edit batch is all-or-nothing. One shared apply path serves both `Execute`
 and `DryRun`, preceded by an order-independent validation pass (empty or
 duplicated old text) so nothing fails after any write. Every op's span resolves
-against the **original** buffer, never another edit's output. Edits cannot
-cascade, and overlapping spans across ops are rejected.
+against the **original** buffer, never another edit's output: edits cannot cascade
+and overlapping spans across ops are rejected.
 
 A match ladder resolves each `oldText` through four tiers: exact byte-for-byte,
 then canonical (unicode lookalikes folded to ASCII), a whole-block indent shift,
 then a fuzzy per-line match. Escalation happens only on *zero* matches, and a tier
 that finds several leaves the ambiguity for the caller to reject rather than
-guessing which was meant. Canon and indent prove their span equal to the
-`oldText` it claims before writing, so a mapping bug degrades into a no-match
-error instead of corrupting the file. Fuzzy cannot, and earns its span through
-its own guards below. An `oldText` whose canonical fold is bare whitespace is
-refused above exact, since it would match every line boundary, and the fold drops
-zero-width runes, so one carrying them still refuses. The indent tier applies
-only to a uniform whole-block shift, where both texts' non-blank lines share one
-base indent, in either direction including onto a block the file holds flush
-left. A mixed or nested tab/space conversion matches nothing and falls through
-rather than being applied wrongly. Any match above exact reports in one line
-what differed, so the next edit is written correctly. Each differing run is
-widened to whole identifier and number tokens before it is quoted, since a value
-and the file's often share an edge digit (`4096` against `65536`) and a
-byte-level cut would quote back halves of a number, so a non-exact match names
-every line that drifted. The canon tier tells a trailing-whitespace
-difference from a lookalike by trailing-trim equality rather
-than by stripping all whitespace, which folds an nbsp away and misreports it,
-and names the characters that differed.
+guessing. Canon and indent prove their span equal to the `oldText` it claims
+before writing, so a mapping bug degrades into a no-match error instead of
+corrupting the file. Fuzzy earns its span through bounded guards: a line the
+region differs on must be one `newText` rewrites and must differ only inside the
+part of that line `newText` rewrites, the region must be the clear best match, and
+no line may overlap one an earlier edit wrote.
 
-The canon tier is skipped when `oldText` and `newText` canonicalize to the same
-text, since matching would rewrite already-correct text with itself. Indent
-still runs, as a block quoted at the wrong depth remains provable. A
-byte-identical pair is refused above exact, since with no rewritten span a
-duplicated `newText` and a mis-transcribed `oldText` are the same bytes with
-opposite intent.
+Only the run between the site's and the replacement's common affixes comes from
+`newText`. Text the edit merely quoted keeps the file's own bytes, so a lookalike
+the model flattened survives outside the change. Diagnostics run only after every
+tier failed and reason in canonical space. Feedback returns a unified diff via
+`go-udiff`, bounded by `Elide`, and rides only when there is reason to check the
+result (a tier fired, one edit landed on several sites, or the apply duplicated
+text). Both writers can echo that diff into their response, gated by
+`tools.diffEcho` (see `features/config.md`).
 
-That principle also governs what a non-exact match writes. Only the run between
-the site's and the replacement's common affixes comes from `newText`. Text the
-edit merely quoted keeps the file's own bytes, so a lookalike the model
-flattened survives outside the change. A site that folds to the replacement is
-written whole, since there the fold is the edit.
-
-The fuzzy tier heals a mis-transcribed value like `queueDepth = 256` where the
-file says `1024`. It works line by line. A line the region differs on must be one
-`newText` rewrites, and must differ only inside the part of that line `newText`
-rewrites. That is what makes writing `newText` the requested edit. A line the
-edit only quotes is refused, because applying would rewrite text the model was not
-changing and nothing in the call says whether it meant to. The same holds for a
-drift outside the rewritten part of a line it is changing, and for a quoted line
-that is a pure truncation of the file's. Bytes the file holds beyond the quote
-were never acknowledged, so writing `newText` would delete them silently.
-A mis-typed value the quote disagrees with heals when the two versions are
-close. A file line that has drifted far from its quote refuses instead of
-being rewritten on guesswork, so healing depends on how near the match is,
-not merely on the quote disagreeing.
-
-Healing needs `oldText` and `newText` to hold the same number of lines, since only
-then does each line pair up and the drift stay checkable. An edit that adds or
-removes lines applies through the tiers above or not at all. Further guards apply:
-only a bounded set of lines may differ in one edit, each by one small drift with
-exact context anchoring it. The region must be the clear best match (a second close
-region is a guess outright, and one just past the limit separates a match already
-thin). No line may overlap one an earlier edit wrote, since healing there could
-revert that edit, and the punctuation ending a matched line must survive into the
-replacement, because every other guard is measured on `oldText` while the apply
-writes over the file's line. Those line numbers hang off the tracker's observation
-of the file, so a later edit remaps them past its own insertions. Any change the
-tool did not make drops them rather than leaving them pointing at unrelated lines,
-while a re-read of unchanged content keeps them since the numbers still name that
-text. A line differing only in indentation is left to the indent tier, which proves
-a uniform shift or refuses, because healing it here would reformat the file.
-
-Diagnostics run only after every tier failed and reason in canonical space, so
-with each lookalike difference already rejected they name the real cause
-(whitespace or casing, genuinely-absent content, an earlier edit in the same
-batch) rather than blaming a stray smart quote. When every aligned line shares
-its whitespace runs, whatever remains is a character only the fold could have
-erased, so it is named from the raw pair instead of falling back to a spacing
-complaint. A self-replacing op gets that note alone, since no file-side
-diagnosis could be its cause. A spacing mismatch is one comparison of the two
-lines' whitespace runs, reported once per distinct difference with the lines
-it covers. The message ends with the closest text
-verbatim for copying: chosen by whole-block agreement over per-line token
-overlap (which previously landed hints outside the intended block), rendered
-untrimmed without a line gutter since position lives in the header and it must
-be reproduced byte for byte. Below a similarity floor nothing is offered at
-all. Admitting no close match beats naming a decoy.
-
-One further signal rides on that message: when the closest text differs in one
-quotable run, it is named rather than left as two strings to be compared by eye,
-under the same token widening.
-
-Multiple matches without `replace_all` return the occurrence count and each
-match's line, and messages tell the model it **must provide text exactly** rather
-than asking it to copy. Argument decoding tolerates what models emit in place of
-the declared schema (a double-encoded object, a JSON-stringified `edits`, a
-single edit where an array is declared), since rejecting those costs a round
-trip without saying anything new. Singleton wrapping now lives in
-`strutil.DecodeArgs` for every tool: a lone value whose shape fits a declared
-array field heals into a one-element array, and leaf values are never reinterpreted.
-Decode errors surface via `DecodeArgs` in model-facing shape (field plus
-expected/actual JSON kind), never leaking Go type names.
-
-Feedback returns a unified diff via `go-udiff`, bounded by `Elide`. The added side is the model's own text
-and the removed side names what the file actually held, so it makes a non-exact
-match explain itself. It rides only when there is reason to check the result: a
-match tier fired, one edit landed on several sites, or the apply duplicated text
-where its written text (as reindented, when a tier shifted it) now occurs
-elsewhere in the file, or where a written line repeats its neighbour. An edit
-matched byte-exactly and landed where aimed returns the summary alone: the diff
-would only restate arguments the model just sent, and extra tokens become text
-for the next `oldText` to be modelled on. The echo mode (`tools.diffEcho`,
-below) can suppress or force this diff.
-
-### Diff echo (`tools.diffEcho`)
-
-Both writers can echo a unified diff of the applied change into their tool
-response. One setting selects how much, with `validate` as the compiled-in
-default:
-
-- `never` — no response carries a diff, and errors and notes are unaffected.
-- `validate` — only what needs checking rides: an edit with reason to check its
-  result (above), or a write that displaced readable content.
-- `overwrite` — write's displaced-content diff only, never an edit's.
-- `always` — every applied change echoes its diff. A new file still has no
-  before side to show.
-
-The gate covers only the response echo. Notes and error results ride in every
-mode.
+Argument decoding tolerates what models emit in place of the declared schema (a
+double-encoded object, a JSON-stringified `edits`, a single edit where an array is
+declared). Singleton wrapping lives in `strutil.DecodeArgs` for every tool: a lone
+value whose shape fits a declared array field heals into a one-element array, and
+leaf values are never reinterpreted. Decode errors surface in model-facing shape
+(field plus expected/actual JSON kind), never leaking Go type names.
 
 ### bash (`bash.go`)
 
-One non-login `bash -c` process per call (a login shell would reset PATH to the
-system default and hide user dirs like `~/.local/bin`, Homebrew or nvm). There
-is no persistent shell, so `cd` and state cannot confuse later calls. Streams
-stdout and stderr interleaved to the UI while teeing a bounded copy for the
-model. Every kept line is capped, and output past the limit (or carrying one
-overlong line) spills **the complete stream** (head + overflow) to a file under
-`os.TempDir()/ajent-<session>` and the model gets a pointer to it. The footer
-names a written file instead of read's next offset. ANSI escapes are
-stripped from captured output,
-**with the strip position carried between chunks**: `os/exec` splits at pipe
-reads, so one sequence can straddle two writes and stdout and stderr share one
-filter under the ordering lock. The child runs in its own process group, and on
-timeout or cancellation the whole group is killed so grandchildren cannot leak,
-and the model is told it was a timeout.
+One non-login `bash -c` process per call: a login shell would reset `PATH` to the
+system default and hide user directories such as `~/.local/bin`, Homebrew or nvm.
+There is no persistent shell, so `cd` and state cannot confuse later calls. The
+shell streams stdout and stderr interleaved to the UI while teeing a bounded copy
+for the model, with ANSI escapes stripped and the strip position carried between
+chunks. Output past the limit (or carrying one
+overlong line) spills **the complete stream** to a file under
+`os.TempDir()/ajent-<session>` and the model gets a pointer to it.
 
-The cancellation contract is that each run owns its process group. When the parent
-context is cancelled (a turn interrupt, or `Stager.Cancel` on a `!` line), the
-whole group is SIGKILLed, whatever partial stdout/stderr arrived rides in the
-result, and the result is an **error result** marked as interrupted with the
-shared interruption text, so the transcript reads as an interruption. A timeout
-stays a distinct non-error result. The deadline can expire in the same instant
-bash completes, so how the run died decides the wording: only a death by signal
-under an expired deadline reads as `killed after <n> timeout`, while a clean or
-coded finish that beat the kill keeps its plain status, since our SIGKILL
-cannot leave an exit code. The kill we send adds nothing beyond its own note.
-The environment forces non-interactive settings (no pagers, no terminal
-prompts, no colour).
+The child runs in its own process group, and on timeout or cancellation the whole
+group is killed so grandchildren cannot leak. Cancellation yields an **error
+result** marked as interrupted with the shared interruption text, so the
+transcript reads as an interruption. A timeout stays a distinct non-error result,
+and only a death by signal under an expired deadline reads as a timeout, since a
+finish that beat the kill keeps its plain status.
 
 #### Background runs
 
-`background: true` detaches the command from the call entirely: the tool starts
-it, returns the pid and the two log file paths (separate stdout and stderr files
-under the session's spill directory) at once, and the model reviews output with
-`tail` and stops the run with `kill` using the reported pid. The description
-tells the model to reach for it only when a call must outlive its own turn
-(a long-running server or watcher). Both files are created before the start so
-the result can name them: a start that fails removes every file it created and
-its error result names no logs. Logs exist only for runs that actually started,
-matching foreground spill's rule that nothing on disk claims to hold output.
+`background: true` detaches the command from the call: the tool starts it and
+returns the pid and two log file paths at once, and the model reviews output with
+`tail` and stops the run with `kill`. Both files are created before the start, so
+a start that fails removes every file it created and names no logs. Logs exist
+only for runs that actually started, matching the foreground rule that nothing on
+disk claims to hold output.
 
 The run keeps its own process group, and its lifetime is owned by a dedicated
-**background root context** on the tool, never the calling turn's context, so an
-interrupt or timeout cannot kill it. A stopped run, whether by natural exit,
-`kill` or shutdown, appends a stopped note naming the status to both log files so
-a later tail sees the end. Shutdown cancels the background root, so every
-background group is killed. The temp log files are deliberately left
-behind: they are small and they are the record.
+**background root context** on the tool, never the calling turn's, so an interrupt
+or timeout cannot kill it. Shutdown cancels that root, so every background group
+is killed. The log files are deliberately left behind: they are the record. Live
+runs are counted per process on the tool, per-process truth only, so a resumed
+session starts at zero and nothing replays them from the transcript. An optional
+observer (`tools.Options.Backgrounds`) receives that count on every change as a
+bare number, which keeps `pkg/tools` free of front-end dependencies. A publish
+landing past teardown is dropped.
 
-Live runs are counted per process on the tool: one up at start, one down when
-the `Wait` goroutine reaps an exit whatever the cause. The count is
-**per-process truth only**: background runs die with the process, so a resumed
-session starts at zero and nothing replays them from the transcript.
-
-An optional observer (`tools.Options.Backgrounds`) receives that count on every
-change. Zero clears. Publishing a bare number keeps `pkg/tools` free of
-front-end dependencies: the app renders one aggregated status segment (no age
-note, as nothing repaints between events). That segment outlives turns and only
-an exit event or `Close` empties it, since Esc never kills a background run. A
-publish landing past teardown is dropped, so quit cannot be repainted behind
-itself.
-
-The timeout ceiling follows the caller: model calls default to two minutes and
-cap at the maximum declared in the schema, while a user-initiated run (a staged
-`!` line, marked by `WithUserInitiated`) may name any explicit ceiling through
-the stager or none at all. The human can see and interrupt their own command,
-so it is never force-killed by the model-facing default.
+The timeout ceiling follows the caller: model calls default to two minutes and cap
+at the maximum declared in the schema, while a user-initiated run (a staged `!`
+line, marked by `WithUserInitiated`) may name any explicit ceiling or none at
+all.
 
 ### find / grep / ls (`find.go`, `grep.go`, `ls.go`)
 
-Off-by-default extras for no-shell agents.
+Off-by-default extras for no-shell agents. All three stay inside their root and
+never follow a symlink out of it.
 
-- `find`: glob matching with `**` support, and a bare pattern (`*.go`) matches at
-  any depth. It lists files via the shared `GitTrackedFiles` helper (see
-  *Repository file listing* below), falling back to a bounded Go walk when git is
-  unavailable or yields nothing. A search never leaves its root: the listing is
-  scoped to `Path`, lists regular files only (symlinks are never followed, like
-  rg's default traversal), and results are sorted newest first.
-- `grep`: searches file contents for a pattern in three modes (`files`, `content`
-  (line numbers plus optional context lines) and `count`). Enumeration stops at the
-  default match cap with a named note, never silently, and surfaces stderr from an
-  underlying tool as an error. The rg path and the Go fallback share one output
-  contract (filenames always attributed, root-relative paths, rg's exact line
-  shape `path:line:text` with `path-line-text` context and `--` block breaks
-  only when context lines were requested, every matching line marked a match
-  even when an earlier match's context reached it first, cap notes counting
-  matches rather than output lines), so results read identically whichever
-  engine ran.
-- Both spill their complete result when the bound cuts it.
-- `ls`: one directory's entries (or the files a wildcard pattern matches via
-  `filepath.Glob`), sorted alphabetically with `/` suffix on directories. A path
-  that exists on disk wins over glob expansion even when it carries glob
-  metacharacters (`weird[1]`), so real names cannot silently list a sibling's
-  contents, and an existing file errors exactly as a plain filename does. Only
-  a missing path expands as a pattern, and a glob with no matches is an error so
-  it is never mistaken for an empty listing.
+- `find`: glob matching with `**` support, listing files via the shared
+  `GitTrackedFiles` helper (see *Repository file listing* below) and falling back
+  to a bounded Go walk when git is unavailable or yields nothing.
+- `grep`: searches file contents in `files`, `content` and `count` modes. The rg
+  path and the Go fallback share one output contract, so results read identically
+  whichever engine ran. Enumeration stops at the match cap with a named note,
+  never silently.
+- `ls`: one directory's entries, or the files a wildcard pattern matches. A path
+  that exists on disk wins over glob expansion, and a glob with no matches is an
+  error so it is never mistaken for an empty listing.
 
 ### Git inspection tools (`git.go`, `status.go`, `log.go`, `show.go`, `diff.go`)
 
-The four git readers inspect repository content, and a repository is attacker-shaped
-input. The parent already has `bash`, so it can run `git` freely through the
-permission barrier. These tools exist (like find/grep/ls) for read-only sub-agents
-that have **no shell** and, more importantly, **no permission guard**. A child's
-tool set is structural: it gets exactly the named read-only tools and nothing can
-widen it. So a git tool offered to a child must be *verifiably* read-only against an
-untrusted repository, not merely intended to be.
+`git_status`, `git_log`, `git_show` and `git_diff` inspect repository content, and
+a repository is attacker-shaped input. The parent already has `bash`, so it can
+run `git` freely through the permission barrier. These tools exist, like
+find/grep/ls, for read-only sub-agents that have **no shell** and, more
+importantly, **no permission guard**. A child's tool set is structural: it gets
+exactly the named read-only tools and nothing can widen it. So a git tool offered
+to a child must be *verifiably* read-only against an untrusted repository, not
+merely intended to be.
 
-The four operations:
+#### Engine: go-git only
 
-| Tool | Operation |
-|------|-----------|
-| `git_status` | branch/HEAD, staged/unstaged changes as short paths + counts |
-| `git_log` | recent commits: hash, author date, subject and an optional path filter |
-| `git_show` | one commit (or ref): full metadata plus the patch it introduces |
-| `git_diff` | diff between two refs, of a single commit, or against the working tree (`to: "worktree"`) |
+A work tree is attacker-shaped: `.gitattributes`, `.git/config`,
+`core.hooksPath` and pager or alias configuration all come from whoever owns the
+checkout, and several read-only-looking plumbing paths turn that into execution
+(textconv/clean/smudge filters, hooks, pagers and config includes). The permission
+barrier would normally catch this, but a **sub-agent has no barrier**: its tool
+set *is* the gate, so executing system `git` there turns an attacker's repository
+into arbitrary code execution with no approval step.
 
-#### Why exec of system git is not enough
+**Decision: go-git is the engine.** It parses objects, trees, refs and diffs
+in-process with no subprocess, so a malicious work tree cannot run code. The cost
+(a dependency and slower history walking) is acceptable because these are opt-in,
+off-by-default tools used by no-shell children on focused investigations. The
+module pins go-git v5.
 
-The obvious implementation shells out to the `git` on PATH, exactly as
-`walk.go` does for `ls-files` and `rev-parse`. That works there because those two
-porcelain commands do not execute repository-controlled code. These tools are
-different. A work tree is attacker-shaped: `.gitattributes`, `.git/config`,
-`core.hooksPath` and pager/alias configuration all come from whoever owns the
-checkout, and several read-only-looking plumbing paths turn that into execution:
+A runtime fallback from go-git to system `git` is rejected: a flag letting an
+operator flip a child's tool onto system `git` would reintroduce the execution
+surface this design removes and split behaviour between two code paths. The tools
+are go-git only. Where the two differ in output shape or correctness, a tool
+degrades to a clear error rather than silently emitting something git-shaped but
+wrong.
 
-- **textconv / clean / smudge filters**: a `*.pdf diff=...` or `filter=` entry
-  in `.gitattributes` names an arbitrary command git runs when materialising blob
-  content for `show`, `diff` and `log -p`. This is the classic RCE surface: clone
-  a malicious repo, run any read-only history inspection, and code executes.
-- **hooks**: `core.hooksPath` plus hook scripts can fire on porcelain that looks
-  read-only (e.g. index-touching paths). Not all ops hit them, but the blast radius
-  is wider than a single command.
-- **pagers / aliases / config includes**: `git -c core.pager=...` style defaults
-  can pull in environment or subprocesses.
+Tree enumeration reads entries by name only and never reaches the filesystem.
+go-git's own walkers fetch a blob per path, hard-error blob-filtered clones and
+report a failed subtree fetch as end-of-iteration, silently truncating the
+listing, so the readers walk trees themselves and every subtree failure surfaces,
+all-or-error. Content reads stay strict, so a blob a rendering needs but cannot
+read is an error, never a phantom add or deletion.
 
-The permission barrier would normally catch this (a git invocation goes through
-the shell analyser, and VCS metadata is excluded from roots), but a **sub-agent
-has no barrier**: its tool set *is* the gate, so executing system `git` there
-turns an attacker's repository into arbitrary code execution with no approval
-step.
+Unified hunks are rendered by the same go-udiff engine the `edit` preview uses, so
+both surfaces produce one diff dialect. go-git supplies the object model and
+`git.go` shapes git-style per-file blocks around the shared hunks. Rename pairing
+follows content alone the way git's does, since go-git's detector never pairs sides
+whose file modes differ.
 
-The two viable engines:
-
-1. **System `git` exec.** Matches existing convention (`walk.go`, `bash`),
-   battle-tested output, fast on huge histories, zero new dependency. But it runs
-filters/hooks and is only safe when the repo is trusted (i.e. inside the main loop
-where the barrier vets each call).
-2. **go-git (pure Go), module `github.com/go-git/go-git/v5`.** Parses objects,
-   trees, refs and diffs in-process with no subprocess: it never reads a
-filter/hook into an executable form, so a malicious work tree cannot run code.
-Trade-offs: slower on large histories (notably patches over deep logs), a sizable
-dependency, and its diff output needs formatting to match what the model expects
-from git. (v6 existed only as alphas at implementation time, so the tools pin the
-latest stable v5.)
-
-**Decision: go-git is the engine for these tools.** The deciding factor is not
-convenience but the sub-agent safety invariant that structural read-only must hold
-against an untrusted repository. System `git` cannot provide that guarantee, while
-go-git can.
-The cost (a dependency and slower history walking) is acceptable because these are
-opt-in, off-by-default tools used by no-shell children on focused investigations.
-
-Where the two differ in output shape or correctness, a tool degrades to a clear
-error rather than silently emitting something git-shaped but wrong. go-git's diff
-has known edge cases. A `git_diff` that cannot faithfully represent a rename,
-binary delta or octopus merge says so and offers what it can (e.g. "N files
-changed, binary deltas omitted") instead of emitting a misleading unified diff.
-
-Enumerating tracked paths, git_status's tracked set and the worktree diff's
-seed walk alike, reads tree entries by name only. go-git's walkers fetch a
-blob per path, which hard-errors blob-filtered clones and adds an object read
-per path on every call, and they report a failed subtree fetch as
-end-of-iteration, silently truncating the listing. The readers walk trees
-themselves so every subtree failure surfaces, all-or-error, since the output
-shape has no seam for partial results. Walked names are compared as strings
-and never reach the filesystem, so entries go-git refuses to materialise
-still list the way git lists them. Content reads stay strict, so a blob a
-rendering needs but cannot read is an error, never a phantom add or deletion.
-
-Submodule pointer changes render in git's `--submodule` forms: the default
-`short` renders a pointer move as a "Subproject commit" hunk, byte-identical
-to git's own output and bounded like any other block. A `submodule` argument
-on git_diff and git_show selects the `log` form, the child's commit subjects
-between the pointers, or the `diff` form, the child's own patch with paths
-prefixed by the submodule's. Both read the child through its checkout and
-fall back to git's uninitialized wording when no checkout holds the objects.
-The forms relate the two pointers with a bounded two-sided walk. Both waves
-keep descending past the point where the histories meet, marking that ancestry
-for both sides, so it never surfaces as one side's exclusive commits. Each
-commit counts once toward the bound, and a capped walk claims no relation
-while saying its listing stopped.
-
-Rename detection cannot carry gitlinks because the change sides skip their
-entries, so the tree entries themselves carry the mode.
-Unified hunks are rendered by the same go-udiff engine the `edit` tool's change
-preview uses (`unidiff.go`), not go-git's encoder, so both surfaces produce one
-diff dialect. go-git supplies the object model (trees, changes and rename
-detection). `git.go` shapes git-style per-file blocks around the shared hunks.
-
-go-git's rename detector never pairs sides whose file modes differ, so a rename
-with a chmod would split into separate delete and add blocks. Rename pairing in
-the git readers follows content alone the way git's does, so one block carries
-both the rename pair and any mode change.
-
-**Why not both, switchable.** A runtime fallback from go-git to system `git`
-sounds pragmatic ("go-git in a sub-agent, git otherwise") but is rejected: a
-config flag letting an operator flip a child's tool onto system `git`
-would reintroduce the execution surface this design removes and split behaviour
-between two code paths for no user-visible gain. The tools are go-git only.
-Operators who want full
-git power already have `bash` in the parent.
-
-#### Pathspecs and bounded output
-
-A `file` argument is normalized once at parameter parse: whitespace, leading
-`./`, trailing separators and duplicate segments collapse before any matcher
-runs, so the common model spellings of "limit to this directory" cannot filter
-everything out. The same cleaned spec drives git_log's follow walk, where a
-directory path matches every change beneath it, one file's birth or deletion
-there never ends the walk, and only an exact file follows renames. Rename
-detection for a scoped diff runs on the in-scope changes alone, so similarity
-reads stay proportional to what will be rendered.
+#### Bounded output
 
 git_show and git_diff stream per-file blocks through the shared bound machinery
 instead of building the whole patch in memory: once the result bound is reached
 rendering stops and remaining in-scope paths are counted into the footer. Notes
 that explain the view (merge basis, untracked and skipped counts) are the only
-lines past the bound, riding with the truncation footer, since a summary must
-survive the cut it describes. One side's content is capped at a blob ceiling,
-with text past it withheld behind an explicit note rather than hunks over a
-truncated view.
+lines past the bound, since a summary must survive the cut it describes. One
+side's content is capped at a blob ceiling, with text past it withheld behind an
+explicit note rather than hunks over a truncated view.
 
-#### Package shape and conventions
+A `file` argument is normalized once at parameter parse, so the common model
+spellings of "limit to this directory" cannot filter everything out.
 
-The four follow the find/grep/ls conventions exactly:
+`git_log` bounds its own walk: 30 commits by default, up to 1000 with an
+explicit `limit`, reporting when history continues past the cut. A directory
+scope matches every change beneath it, one file's birth or deletion there
+never ends the walk, and only an exact file follows renames (`git log
+--follow` style).
 
-- a params struct with `json`/`desc` tags, decoded via `decode`
-  (`strutil.DecodeArgs`)
-- `Name()` returning a `Tool*` constant, while `Label` returns the bare tool name
-  (the argument already rides on the committed header)
-- `Mode() agent.ModeParallel`. These are pure reads and may run alongside siblings
-- implement `selfBounding()` so the registry's generic bound does not double-wrap,
-  then bound results themselves: git_show/git_diff stream per-file blocks through
-  a spill file, while git_status and git_log trim via `truncateOutput` like
-  find/grep/ls
+#### Plan scopes
 
-Files under `pkg/tools/`, mirroring the existing built-ins:
-
-```
-git.go        # shared: repo open, object lookup, output shaping, engine errors
-status.go     # git_status
-log.go        # git_log
-show.go       # git_show
-diff.go       # git_diff
-```
-
-New bound in `pkg/tools/limits.go`: one output limit covers all four
-readers (like find/grep/ls) and also caps the `git_log` default walk, while an
-explicit `limit` walks up to a far larger commit count before stopping with an
-explicit note.
-
-The plan workflow enables find/grep/ls explicitly for its planning and review
-scopes. The git tools join that same explicit enable so a planner/reviewer can
-inspect history without shell. See `plan-design.md`, which needs no new seam since
-it names read-only built-ins by name already.
+The plan workflow enables find/grep/ls and the four git readers explicitly for its
+planning and review scopes, so a planner or reviewer can inspect history without
+shell. See `plan-design.md`, which needs no new seam since it names read-only
+built-ins by name already.
 
 #### Repo resolution
 
-Each call takes an optional `path` (default session cwd, resolved through the shared
-`PathPolicy`). The repo root is found from that path, so every object read is scoped
-to **that** repository. A `git_show <sha>` never resolves against some other
-checkout reachable via `.git` alternates or submodules unless the caller's path
-lands inside it. This mirrors how `repoFiles` keeps `ls-files` scoped with a `.`
-pathspec and drops `../` entries.
+Each call takes an optional `path` (default session cwd, resolved through the
+shared `PathPolicy`). The repo root is found from that path, so every object read
+is scoped to **that** repository. A `git_show <sha>` never resolves against some
+other checkout reachable via `.git` alternates or submodules unless the caller's
+path lands inside it.
 
-#### Registration, defaults and headless scope
+#### Read-only metadata
 
-In `builtins.go`, registered **disabled** like find/grep/ls under source `builtin`:
-
-```go
-reg.Register(&gitStatusTool{policy: policy}, false)
-reg.Register(&gitLogTool{policy: policy}, false)
-reg.Register(&gitShowTool{policy: policy}, false)
-reg.Register(&gitDiffTool{policy: policy}, false)
-```
-
-The names join `ReadOnlyBuiltins` in `builtins.go`, which marks the whole list
-read-only right after registration, one explicit grant beside ask_user's:
-
-```go
-reg.MarkReadOnly([]string{ToolAskUser})
-reg.MarkReadOnly(ReadOnlyBuiltins)
-```
-
-That metadata is then the single source of truth downstream: the headless
-(`--read-only`) scope offers exactly what `Registry.ReadOnly` reports, the
-permission barrier (`pkg/permit/classify.go`) allows on it under its core-writer
-veto, and the sub-agent filter includes a tool only when the parent marks it. No
-consumer keeps its own name list or special-cases these names.
+The four are registered disabled under source `builtin`, and their names join
+`ReadOnlyBuiltins`, which is marked read-only right after registration beside
+`ask_user`. That metadata is then the single source of truth downstream: the
+headless `--read-only` scope offers exactly what `Registry.ReadOnly` reports, the
+permission barrier allows on it under its core-writer veto, and the sub-agent
+filter includes a tool only when the parent marks it. No consumer keeps its own
+name list or special-cases these names.
 
 Because the mark rides registration rather than enable state, these
-disabled-by-default readers keep it: they still reach a child or a read-only
-scope even though the default headless scope leaves them off unless configured
-via `tools.enabled` or listed in `--allow-tools`.
+disabled-by-default readers keep it: they reach a child and every headless
+scope that offers built-ins regardless of enable state, while the interactive
+default set stays `read`/`write`/`edit`/`bash` until `tools.enabled` or
+`/tools` adds them.
 
 The sub-agent repo-context gate (a child gets git tools only when its own cwd is
 inside a work tree) lives with the rest of that filter in
-`pkg/subagent/toolset.go`, described in `subagents-design.md`. The parent's enable state
-stays ignored, and the `agent_*` bar stays applied last.
+`pkg/subagent/toolset.go`, described in `subagents-design.md`.
 
 #### Work-tree diffs
 
-`git_diff {to: "worktree"}` covers uncommitted changes (a user refinement). Base
-defaults to HEAD and `from` names any commit-ish, so one call answers both "what
-changed since I last committed" and "what changed since release-X". Work-tree mode
-diffs **everything since the base**, committed and uncommitted together, as `git diff
-<ref>` does. Candidate paths are the union of the base tree, HEAD's tree and the
-status entries: status alone is HEAD-relative and would miss files committed since
-the base but clean against HEAD. Untracked files are named in a trailing note,
-never diffed, matching git. Submodule pointer changes render in the forms above,
-while a pointer identical to the base stays silent. The work-tree side of a
-gitlink is the commit its checkout holds, read from the nested repository
-rather than `.gitmodules`, so declared and undeclared submodules report alike
-(go-git's status only handles declared ones). When nothing is checked out the
-staged index pointer stands in, which reports a staged-only addition that
-git's own `diff HEAD` nets away to empty. A gitlink dropped from the index
-reads as a deletion even with the checkout still on disk, matching git.
-Contents inside a checked-out gitlink never count as untracked files, since
-they belong to the nested repository, and dirty contents stay quiet: the
-engine compares commits, not the child's work tree, so git's `m`/`-dirty`
-content state is not visible. `git_status` shares these checkout rules, so an
-undeclared checkout reports its pointer or nothing instead of a deletion plus
-a spurious `?? sub/` row. `worktree` is only valid as `to` (it is the newer
-state), so `from: "worktree"` is a usage error.
+`git_diff {to: "worktree"}` covers uncommitted changes: base defaults to HEAD and
+`from` names any commit-ish, so one call answers both "what changed since I last
+committed" and "what changed since release-X". Work-tree mode diffs **everything
+since the base**, committed and uncommitted together, as `git diff <ref>` does.
+Candidate paths are the union of the base tree, HEAD's tree and the status
+entries, since status alone is HEAD-relative. Untracked files are named in a
+trailing note, never diffed, and contents inside a checked-out gitlink never count
+as untracked, since they belong to the nested repository. `worktree` is only valid
+as `to`, so `from: "worktree"` is a usage error.
+
+#### Gitlinks and submodules
+
+Pointer changes render in git's `--submodule` forms: `short` (the default
+hunks), `log` (child commit subjects between the pointers) and `diff` (the
+child's own patch). The forms relate the two pointers with a bounded
+two-sided walk, and a capped walk claims no relation: it reports that its
+listing stopped instead of asserting ancestry it did not reach. The work-tree
+side of a gitlink is the commit its checkout holds, read through the nested
+repository rather than `.gitmodules`, so declared and undeclared submodules
+report alike. Nothing checked out leaves the staged index pointer standing,
+dirty checkout contents stay quiet (the engine compares commits, not files),
+and `git_status` shares these checkout rules, so an undeclared checkout
+reports its pointer or nothing instead of a deletion plus a spurious
+untracked row.
 
 #### Prompt surface
 
 Descriptions must state what each tool reads, because a child learns them from the
-schema channel alone (no "Available tools" list in its system block). Each should:
-
-- say it operates on the repository at `path` and is **read-only**
-- bound its scope ("the repo containing path", never an arbitrary ref outside it)
-- tell the model when output was truncated or a delta could not be rendered
-  faithfully, so a partial answer is never mistaken for complete.
-
-Provenance rules in `prompt-design.md` apply: injected git content carries no
-special marker (it is ordinary tool output), but a summary that folds several calls
-must name what it came from. There is no new prompt block, just tools like any other.
+schema channel alone (no "Available tools" list in its system block): that it
+operates on the repository at `path`, that it is **read-only**, and when output
+was truncated or a delta could not be rendered faithfully, so a partial answer is
+never mistaken for complete. Provenance rules in `prompt-design.md` apply. There
+is no new prompt block, just tools like any other.
 
 ### ask_user (`ask.go`)
 
 Also off by default. `ask_user(question, options?)` puts a decision back to the
-user and waits: a closed choice when `options` are given, free text otherwise.
-It takes an injected `Options.Ask`.
-`pkg/app` supplies an adapter over `(*tui.UI).Ask`, which already queues behind
-permission dialogs, reports Esc as declined, and reports `ErrNoUI` in plain
-mode.
+user and waits: a closed choice when `options` are given, free text otherwise. It
+takes an injected `Options.Ask`, which `pkg/app` supplies over `(*tui.UI).Ask`, so
+the tool never imports `pkg/tui`.
 
-No option list is closed: the TUI offers a free-text row and returns the typed
-reply with a **negative index**, reported as a non-choice rather than as a
-selection. The distinction matters. A reply dressed as an option would have the
-model act on a decision the user never made.
+No option list is closed: a typed reply returns a **negative index**, reported as
+a non-choice rather than a selection, since a reply dressed as an option would
+have the model act on a decision the user never made.
 
 `ModeSerial`: a question owns the terminal until answered. Every outcome is a
-**normal** result, never an error: a declined question, a missing terminal and
-an asker failure all come back as text telling the model to decide for itself
-and state its assumption, so a headless run never blocks and never fails a turn.
-It touches nothing on disk, so it is marked read-only and needs no approval. Its
-description tells the model to ask only when the decision is genuinely the
-user's, and never to ask permission to act. That is the barrier's job.
+**normal** result, never an error: a declined question, a missing terminal and an
+asker failure all come back as text telling the model to decide for itself and
+state its assumption, so a headless run never blocks and never fails a turn. It
+touches nothing on disk, so it is marked read-only and needs no approval. Its
+description tells the model to ask only when the decision is genuinely the user's,
+and never to ask permission to act. That is the barrier's job.
 
 ### Plan control tools (`pkg/plan`, source `plan`)
 
@@ -861,23 +535,21 @@ containment check by default. Extensions layer their own limits via guards.
 
 ### Special files (`fileutil.go`)
 
-No tool opens a path that stats as a named pipe, device or socket. The open
-can block forever (an unopened FIFO waits for a writer) and such a file
-carries no diffable content anyway. One shared predicate and refusal serve
-every ajent open site, and the billy filesystems handed to go-git wrap the
-same refusal (`git.go` `guardedFS`), so go-git's own opens of `HEAD`, `config`,
-the index, refs, object files and `.gitmodules` cannot hang inside repo
-opening either. The one go-git read left unguarded is the work-tree hashing
-walk, which skips non-regular nodes before opening. Each surface keeps its
-existing behavior for a special path: read, edit and write refuse (a write
-must not unlink a node it cannot inspect), measure reports `KindSpecial` so
-`@ref` annotates the path instead of planning a read that can only fail, git
-work-tree diffs render the side as deleted, and the tracker treats it as
-changed rather than deduping against it. The same rule guards AGENTS.md
-loading in `pkg/agent` (its own mask, since agent cannot import tools). A
-special AGENTS.md fails the load naming its path while instructions already
-read stay in the result. Directory listings need no guard, since a fifo
-fails the directory open immediately.
+No tool opens a path that stats as a named pipe, device or socket: the open can
+block forever (an unopened FIFO waits for a writer) and such a file carries no
+diffable content anyway. One shared predicate and refusal serve every ajent open
+site, and the billy filesystems handed to go-git wrap the same refusal
+(`guardedFS`), so go-git's own opens of `HEAD`, `config`, the index, refs, object
+files and `.gitmodules` cannot hang inside repo opening either. The one go-git
+read left unguarded is the work-tree hashing walk, which skips non-regular nodes
+before opening. The same rule guards AGENTS.md loading in `pkg/agent` with its own
+mask, since agent cannot import tools.
+
+Each surface keeps its own behaviour for a special path: the file tools refuse (a
+write must not unlink a node it cannot inspect), measure reports `KindSpecial` so
+`@ref` annotates the path, git work-tree diffs render the side as deleted, and the
+tracker treats it as changed. Directory listings need no guard, since a fifo fails
+the directory open immediately.
 
 ### Read tracking (`track.go`)
 
@@ -910,27 +582,24 @@ elided. The host calls `Reset` from every rebuild path, which makes the next
 
 ### Output limits (`limits.go`, `spill.go`)
 
-Each tool has a line/byte budget: bash and other tools 200 lines/64 kB, read
-1000 lines/128 kB, and the find/grep/ls readers share 100 lines/16 kB with the
-four `git_*` readers (exposed as `GitResultLimit()`). Whichever bound is reached
-first truncates.
+Each tool has a line/byte budget, and whichever bound is reached first truncates.
+The find/grep/ls readers share one budget with the four `git_*` readers (exposed
+as `GitResultLimit()`). Limits are `tools.limits` keys (`features/config.md`).
 
 Recovery is one shared path with a single exception:
 
 - **Spill** (bash, grep, find, ls, the `git_*` readers and the generic registry
-  bound). Truncation is head-only at whole-line boundaries: keep the leading
-  lines that fit within the budget, writing the complete remainder to a fresh
-  file under `os.TempDir()/ajent-<session>`.
-
-  Every spill is its own exclusive fresh file in that session dir, so concurrent
-  or sequential spills never share a path and each footer pointer names exactly
-  one call's output. A footer only makes that claim when the spill file was
-  created and every byte reached it: on failure (permissions, disk full) the
-  note says the output could not be written rather than pointing at a missing
-  or partial file.
-- **Native paging** (read). The source file is the recovery: the footer names
-  the next offset and nothing is written to disk. A range wider than the limit
-  is refused rather than truncated.
+  bound). Truncation is head-only at whole-line boundaries: keep the leading lines
+  that fit within the budget, writing the complete remainder to a fresh file under
+  `os.TempDir()/ajent-<session>`. Every spill is its own exclusive fresh file in
+  that session dir, so concurrent or sequential spills never share a path and each
+  footer pointer names exactly one call's output. A footer only makes that claim
+  when the spill file was created and every byte reached it: on failure the note
+  says the output could not be written rather than pointing at a missing or
+  partial file.
+- **Native paging** (read). The source file is the recovery: the footer names the
+  next offset and nothing is written to disk. A range wider than the limit is
+  refused rather than truncated.
 
 `Elide`, rune-capped head and tail with a marker, survives for compaction's
 structural reduction and edit feedback only.

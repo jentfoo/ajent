@@ -39,9 +39,9 @@ recoverable into the editor until they are delivered (`tui.md`).
 ### Slash command lines
 
 Commands run immediately, even mid-turn. Handlers that need quiet refuse on
-their own: `/compact` and `/init` ask you to stop the turn first while
-everything else applies at once. A handler fault degrades to an error notice,
-so a broken command never ends the session.
+their own: `/compact`, `/init`, `/reload` and `/help` with a question ask you
+to stop the turn first, while everything else applies at once. A handler fault
+degrades to an error notice, so a broken command never ends the session.
 
 MCP servers connect in the background while you type. Opening `/tools` or
 `/mcp`, or sending your first prompt, waits for that to finish so tool schemas

@@ -39,16 +39,15 @@ last in the filter so no configuration can reach past it.
 ### Manager lifecycle (`manager.go`)
 
 The manager is configured by func fields supplied by `pkg/app`, mirroring
-`permit.Barrier`: how to build a provider and resolve the child model/reasoning,
-the parent ledger (for per-job `Child()` spend), the read-only tool source, env,
-project instructions (a func resolved per job, so `/reload` reaches jobs started
-after it), and a context root (`Options.Root`) that seeds job contexts,
-UI callbacks for activity rows, keyed notices and the
-status segment, a delivery hook that steers into a running parent turn, and the
-concurrency cap plus poll timeout. Its surface is lifecycle operations:
-construct, start (returning an id immediately), poll by id (`false` while still
-running), list, stop one or all, re-offer pending completion steers, expose the
-three tools, and close.
+`permit.Barrier`: provider and child model/reasoning construction, the parent
+ledger, the read-only tool source, project instructions (a func resolved per
+job, so `/reload` reaches jobs started after it), a context root
+(`Options.Root`) that seeds job contexts, UI callbacks for activity rows,
+keyed notices and the status segment, a delivery hook that steers into a
+running parent turn, and the concurrency cap plus poll timeout. Its surface is
+lifecycle operations: construct, start (returning an id immediately), poll by
+id (`false` while still running), list, stop one or all, re-offer pending
+completion steers, expose the three tools, and close.
 
 Concurrency model:
 
@@ -60,23 +59,22 @@ Concurrency model:
   and slots are granted to waiters in job-number order, so a fan-out activates
   sub-1, sub-2, ... however the parallel start goroutines raced. Granting holds
   back behind any **unclaimed reservation of the current batch** with a lower
-  number: claiming races registration (sub-2's start can land after sub-3's),
-  so without this sub-1 and sub-3 could start while sub-2 stayed queued. Jobs
-  registered before the batch are never held, since no future claim can precede
-  their number, and a short expiry window lapses the hold when a claim never
-  lands (an interrupted turn or refused args), so a dead reservation cannot
-  stall activation. A job's cancel always fires when it reaches a terminal
-  state, so the root holds no finished-job registrations.
+  number, because claiming races registration. Jobs registered before the batch
+  are never held, and a short expiry window lapses the hold when a claim never
+  lands, so a dead reservation cannot stall activation. A job's cancel always
+  fires when it reaches a terminal state, so the root holds no finished-job
+  registrations.
 - The waitgroup add happens **under the registry lock before** the spawn
-  goroutine launches, so shutdown's wait never races a pending add. Each
-  goroutine finishes with its done signal and cleanup in one place.
+  goroutine launches, so shutdown's wait never races a pending add.
 - One lock guards the job registry plus delivery state (completed ids awaiting a
-  delivery message, and ids an already-queued steer names), while each job keeps its
-  own status snapshot under its own per-job lock so polls do not contend with it.
-- **A start after shutdown aborts in place.** Once the manager root is cancelled,
-  `start` registers the job terminal without spawning: no goroutine outlives the
-  manager and no waitgroup add can land during `Wait`. The manager root being the
-  only source of truth keeps this race check to one read (`m.ctx.Err()`).
+  delivery message, and ids an already-queued steer names), while each job keeps
+  its own status snapshot under its own per-job lock so polls do not contend
+  with it.
+- **A start after shutdown aborts in place.** Once the manager root is
+  cancelled, `start` registers the job terminal without spawning: no goroutine
+  outlives the manager and no waitgroup add can land during `Wait`. The manager
+  root being the only source of truth keeps this race check to one read
+  (`m.ctx.Err()`).
 
 **Shutdown.** `Close` cancels the manager root first, so any late-starting or
 still-registered job dies with the manager regardless of where `StopAll`'s
@@ -90,19 +88,17 @@ the job keeps running.
 
 ### One job (`job.go`)
 
-A job carries a status from a small enum: queued, running, done, error, aborted.
-The public snapshot callers read pairs that with an id (`sub-N`), a shortened
-task label, start/activation/end times, the summary paragraph and any terminal
-error. `started` stamps submission (the moment it queues) and `activated` when it
-first takes a concurrency slot, so **queue wait and active runtime stay separate**:
-`Job.Elapsed()` shows queue time for a job that never activated (still queued, or
-aborted before it ran) and active runtime otherwise, frozen at end. This is why
-the elapsed column means what its status says.
+A job carries a status from a small enum: queued, running, done, error,
+aborted. The public snapshot pairs that with an id (`sub-N`), a shortened task
+label, start/activation/end times, the summary paragraph and any terminal
+error. `started` stamps submission and `activated` when it first takes a
+concurrency slot, so **queue wait and active runtime stay separate**:
+`Job.Elapsed()` shows queue time for a job that never activated (still queued,
+or aborted before it ran) and active runtime otherwise, frozen at end.
 
-Ids are `sub-N` from a manager counter, handed out
-**in the order the model asked for the agents**. `agent_start` is
-`ModeParallel`, so the dispatch goroutines would otherwise race for the counter
-and the task submitted last routinely became `sub-1`. `Manager.Reserve` claims
+Ids are `sub-N` from a manager counter, handed out **in the order the model
+asked for the agents**. `agent_start` is `ModeParallel`, so the dispatch
+goroutines would otherwise race for the counter. `Manager.Reserve` claims
 numbers before dispatch instead: the turn loop calls it from
 `agent.Options.OnToolBatch` with one step's calls in message order, and each
 `Execute` takes its reserved number. A host-driven start with no reservation
@@ -111,49 +107,46 @@ turn's numbers are skipped. Because the id is also the activity row's rank and
 `List` sorts numerically, rows, `agent_list` and `/agents` all read in
 submission order rather than call-race order.
 
-The internal `job` carries the per-job context/cancel/done channel, the child
-ledger (`*tokens.Accounting`, created at Start so it is visible to poll
-payloads), and a poller count. A finished job's snapshot keeps its terminal
-state, and jobs are never deleted from the map within a session (they show up in
-`/agents` until shutdown).
+The job owns its per-job context/cancel/done channel, its child ledger
+(`*tokens.Accounting`, created at Start so it is visible to poll payloads) and
+its poller count. A finished job's snapshot keeps its terminal state, and jobs
+are never deleted from the map within a session (they show up in `/agents`
+until shutdown).
 
 ### Child construction and the summary contract (`run.go`)
 
 Each job builds a fresh agent:
 
 - **State:** `agent.State{Model, Reasoning, Tokens}`. Model is `subagent.model`
-  resolved through the registry when set (at spawn, so `/settings` applies to the
-  next job), else inherited from the session, and reasoning is likewise inherited
-  verbatim, because a user who dialled it down meant it. Tokens is a fresh child
-  ledger (`Accounting.Child()`).
-- **Tools**: `&toolSet{tools: childTools(src, inRepo)}` over the wiring-time
-  source. The options add `SystemSnippets: []string{childContract(inRepo)}`, and
-  the session has no recorder and no resume.
+  resolved through the registry when set (at spawn, so `/settings` applies to
+  the next job), else inherited from the session, and reasoning is likewise
+  inherited verbatim, because a user who dialled it down meant it. Tokens is a
+  fresh child ledger (`Accounting.Child()`).
+- **Tools**: the structural filter below over the wiring-time source, with the
+  child contract added through `agent.Options.SystemSnippets`. The session has
+  no recorder and no resume.
+
 The prompt is `agent.Input{Text: taskPrompt(task, instructions)}`. After it
 returns, the summary is read off the **last assistant message** in
 `State.Messages`, joining only its non-empty `llm.TextBlock` content. Thinking
 is excluded.
 
-**Empty-summary retry and truncation.** A reasoning model whose final message is
-thinking-only returns no text. When the summary is blank, or the last assistant
-message was cut short (`Stop == StopMaxTokens`, including a turn ended by the
-step limit, which still carries unanswered tool calls), re-`Prompt` with a nudge
-(one attempt, with truncation getting its own variant asking for what was found so far),
-then recover what *does* exist: sizable trailing reasoning, up to a cap,
-becomes the summary, prefaced so the parent knows it is not prose. A message
-still cut off after the nudge fails with `errTruncated` and a blank one with
-`errNoSummary`, instead of
-reporting done with partial work.
+**Empty-summary retry and truncation.** A reasoning model whose final message
+is thinking-only returns no text. When the summary is blank, or the last
+assistant message was cut short (`Stop == StopMaxTokens`, including a turn
+ended by the step limit), re-`Prompt` with a nudge (one attempt), then recover
+what *does* exist: sizable trailing reasoning, up to a cap, becomes the
+summary, prefaced so the parent knows it is not prose. A message still cut off
+after the nudge fails with `errTruncated` and a blank one with `errNoSummary`,
+instead of reporting done with partial work.
 
-**Step cap.** Children are bounded by `Options.MaxSteps`
-(`subagent.maxSteps`, default 200): an unlimited runaway investigation burns
-tokens until the provider stops it. Hitting the cap ends the turn with tool
-calls unanswered, which reads as truncation above and earns one wrap-up turn to
-summarise.
+**Step cap.** Children are bounded by `Options.MaxSteps`: an unlimited runaway
+investigation burns tokens until the provider stops it. Hitting the cap ends
+the turn with tool calls unanswered, which reads as truncation above and earns
+one wrap-up turn to summarise.
 
 **Abort.** An aborted context yields `StatusAborted`, never a partial summary
-mistaken for a completed investigation, and never a completion notification. A
-job the user stopped is not reported as done.
+mistaken for a completed investigation, and never a completion notification.
 
 ### The structural filter (`toolset.go`)
 
@@ -165,7 +158,9 @@ A child's tool set is a fixed, structural subset of `Registry.All()`:
 
 - Include when `src.ReadOnly(name)` reports the mark, the registry's read-only
   metadata (see `tools-design.md`: built-ins marked at construction, MCP hints
-  and config globs for remote tools). The mark rides registration rather than
+  and config globs for remote tools). A short bar list is checked before the
+  mark (`ask_user` and the plan control `dev_*` tools), so a read-only mark
+  alone never admits them. The mark rides registration rather than
   enable state, so a tool disabled in the parent still reaches a child, which
   has no shell and needs find/grep/ls. The four `git_*` readers join only when
   the child's own cwd is inside a git work tree (`inRepo`, computed once per
@@ -180,71 +175,64 @@ child read-only: there is no user at its end to approve anything else.
 ### One activity row per job (`sink.go`)
 
 `childSink` embeds `agent.NopSink` and overrides only the events that feed a
-row, publishing through `Options.Activity(key, text)`. Nothing it emits reaches
-committed history:
+row, publishing through `Options.Activity(key, text)`. Nothing it emits
+reaches committed history:
 
-- `Start` publishes `<id>  <label>` immediately (see below), so a job is visible
-  above the prompt while it is still queued on the semaphore, before its turn
-  emits. A multi-word provided label is kept whole, and built-in tools whose labels are
-  bare words show the bare verb. Its done hook restores the prior line (the
-  thinking/idle row) once the last in-flight call ends.
-- `Thinking(delta)` and `Text(delta)` both accumulate streaming per-token deltas
-  into the current in-progress line, publishing only its head. Most sub-agent
-  activity is reasoning, so chain-of-thought is surfaced rather than collapsed.
-  The row scrolls past completed lines per newline instead of appending prose onto
-  leftover text, and switching streams (thinking → text) starts fresh on the new
-  content so empty streaming never flashes. Deltas coalesce to a bounded rate so
-  a response does not repaint per token.
-- The row belongs to the **job**, not to a turn. A child that ends
-  a turn without summary text is nudged, and every terminal path clears or restores the
-  row, so `TurnEnd` only resets the streamed line back rather than dropping the job
-  out of the list, and an early finisher is counted (not captured) so it never wipes a
-  sibling still running.
+- `Start` publishes `<id>  <label>` immediately, so a job is visible above the
+  prompt while it is still queued on the semaphore, before its turn emits. A
+  multi-word provided label is kept whole. Its done hook restores the prior
+  line (the thinking/idle row) once the last in-flight call ends.
+- `Thinking(delta)` and `Text(delta)` both accumulate streaming per-token
+  deltas into the current in-progress line, publishing only its head, coalesced
+  to a bounded rate. Most sub-agent activity is reasoning, so chain-of-thought
+  is surfaced rather than collapsed. Switching streams (thinking → text) starts
+  fresh on the new content, so empty streaming never flashes.
+- The row belongs to the **job**, not to a turn: `TurnEnd` only resets the
+  streamed line rather than dropping the job out of the list, and every
+  terminal path clears or restores the row. An early finisher is counted (not
+  captured) so it never wipes a sibling still running.
 
 Rows are single lines published through `tui.SetActivityRanked`, each with the
 job number as its rank, and overflow always hides the newest rather than an
-arbitrary one. Elision, the row cap and the dim
-`Theme.Activity` look belong to the paint layer (`tui-design.md`).
+arbitrary one. Elision, the row cap and the look belong to the paint layer
+(`tui-design.md`).
 
 The completion steer carries both `Input.Injected` and `Input.Echo`: it
 surfaces live where it lands and is replay-marked for resume and rewind, but
-never becomes recallable prompt history. Only messages the user actually typed
-do. See `agent-loop-design.md` for both flags.
+never becomes recallable prompt history. See `agent-loop-design.md` for both
+flags.
 
 ### The three tools (`tools.go`)
 
 All three are `agent.ModeParallel`. Their `Label(call)` methods read the call's
-arguments so the committed tool header names the target. `agent_start` shows its
-task (first line, elided) and `agent_poll` shows the normalized id, falling back
-to a bare verb when args do not parse. This distinguishes parallel starts/polls
-in the transcript instead of repeating `sub-agent: start` N times. Their
+arguments so the committed tool header names the target: `agent_start` shows
+its task (first line, elided) and `agent_poll` shows the normalized id. Their
 descriptions state the contract up front, because a model that learns it by
 trial burns a round trip each: no session context (pass file paths and key
 facts, not content), read-only (`read`, `grep`, `find`, `ls` plus read-only MCP
-tools, with anything needing write/edit/shell done directly), and the final message
-is the entire return value.
+tools, with anything needing write/edit/shell done directly), and the final
+message is the entire return value.
 
 - **`agent_start(task, instructions?)`** returns a job id immediately and tells
   the model to poll for it, and several may run in one batch. `agent_poll(id)`
-  returns the summary (or an error / `aborted`) when done, and on timeout reports
-  still-running, or *queued* with its wait time if a job is still behind the
-  concurrency cap. Every poll result is tagged with `Details{"id","status"}` so a
-  host-driven poller can distinguish still-running from terminal without matching
-  the payload prose, and that detail is invisible to the model.
+  returns the summary (or an error / `aborted`) when done, and on timeout
+  reports still-running, or *queued* with its wait time if a job is still
+  behind the concurrency cap. Every poll result is tagged with
+  `Details{"id","status"}` so a host-driven poller can distinguish
+  still-running from terminal without matching the payload prose, and that
+  detail is invisible to the model.
 
 All three set `ToolResult.Display` to the same text as `Content`, so history
-shows the payload through the shared output-head rule (`tui-design.md`) instead
-of a bare tool header.
+shows the payload through the shared output-head rule (`tui-design.md`)
+instead of a bare tool header.
 
-One exception: `agent_poll` is `ModeParallel`, so a batch of polls commits every
-poll header at dispatch and each payload only as its own job finishes. The
-results then land in completion order, detached from the headers naming them.
-`Manager.poll` reports whether a call shared its window with another
-(`enterPoll`/`leavePoll` mark the whole overlapping group, and the mark clears
-once the group empties), and a display header leads a batched payload. Only the
-display copy is tagged because the model asked for that id and reads `Content`.
-The header costs one of the output head's lines, so a batched summary shows
-fewer lines before collapsing.
+One exception: `agent_poll` is `ModeParallel`, so a batch of polls commits
+every poll header at dispatch and each payload only as its own job finishes,
+and the results then land in completion order, detached from the headers
+naming them. `Manager.poll` reports whether a call shared its window with
+another, and a display header leads a batched payload. Only the display copy
+is tagged, since the model reads `Content`. The header costs one of the output
+head's lines.
 
 ## Concurrency and notification
 
@@ -356,13 +344,12 @@ reads to show what delegation cost.
 
 ### Configuration (`pkg/config`)
 
-The `subagent` block lives in `config-design.md`: `model` (empty inherits the
-session model), `maxConcurrent` and `maxPollWait` (compiled-in defaults from
-`pkg/config`, the latter a Go duration string sizing how long one `agent_poll`
-blocks before reporting still-running), all bound for free through env
-reflection. Here the first two size the manager's semaphore and poll timeout.
-`/settings` edits `model` and `maxConcurrent`, while `maxPollWait` is
-startup-time like `agent.maxSteps` because the manager is built once.
+The `subagent` block (`model`, `maxConcurrent`, `maxPollWait`, `maxSteps`) is
+specified in `config-design.md`, with defaults, env bindings and live-vs-restart
+behavior in `features/config.md`. Here `maxConcurrent` sizes the
+manager's semaphore and `maxPollWait` its poll timeout, both fixed at
+construction because the manager is built once. `model` is read per job at
+spawn, so `/settings` applies to the next job.
 
 ## Front-end wiring (`pkg/app` / `console.go`)
 
@@ -409,18 +396,9 @@ read/grep/find/ls plus MCP, with the four git readers named exactly when
 
 ## Testing
 
-The suite runs table-driven against `llm.ScriptedProvider`, so no network and no
-`time.Sleep`. The distinctive harnesses:
-
-- An **atomic counter** proves the semaphore never lets more than
-  `MaxConcurrent` jobs run at once (eight starts against a cap of four, all
-  completing). `agent_start` calls in one message number sub-1/sub-2/sub-3 in
-  submission order.
-
-The load-bearing contracts are asserted directly rather than left to prose: the
-structural tool filter (a child resolves no `bash`/`write`/`edit`, still gets
-disabled-in-parent `find`/`grep`/`ls`, and never sees `agent_start` even when
-reported read-only), the poll timeout payload, delivery confirmation with
-re-offer on interrupt, and child spend. The empty-summary and truncation
-recovery chains (nudge → thinking fallback → `errNoSummary`/`errTruncated`) are
-pinned end to end.
+The suite runs table-driven against `llm.ScriptedProvider`, so no network and
+no `time.Sleep`. The load-bearing contracts are asserted directly rather than
+left to prose: bounded concurrency (an atomic counter against the cap) and
+submission-order ids, the structural tool filter, the poll timeout payload,
+delivery confirmation with re-offer on interrupt, child spend, and the
+empty-summary and truncation recovery chains.

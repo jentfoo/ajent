@@ -27,16 +27,17 @@ created and pinned through the same `SubDir` path as every other ajent-owned dir
 
 Configuration resolves lowest to highest precedence:
 
-1. **default** — compiled in (`config.Defaults()`), kept as a JSON literal so it
+1. **default**: compiled in (`config.Defaults()`), kept as a JSON literal so it
    reports `(default)` like any other source.
-2. **user** — the user's `~/.ajent/config.json`.
-3. **project** — `<workspace>/.ajent/config.json`, committed at the team's discretion.
-4. **env** — bound from `AJENT_*` variables, one per scalar key (a dotted path
+2. **user**: the user's `~/.ajent/config.json`.
+3. **project**: `<workspace>/.ajent/config.json`, committed at the team's discretion.
+4. **env**: bound from `AJENT_*` variables, one per scalar key (a dotted path
    `p.q.r` binds to `AJENT_P_Q_R`). An unparseable number or boolean warns and
    keeps the lower layer rather than failing startup.
-5. **flag** — set by the caller at startup over an empty base. Only `model`
-   and `ui.render` ride it, and the one-shot flags deliberately do not (see below).
-6. **session** — per-key session overrides that survive resume, recorded from
+5. **flag**: set by the caller at startup over an empty base. Only `model`,
+   `ui.render` and `agent.systemPrompt` ride it, and the one-shot flags
+   deliberately do not (see below).
+6. **session**: per-key session overrides that survive resume, recorded from
    `/settings` and runtime mode cycles, empty at a fresh start.
 
 Merge is per-key: objects fold deeply, arrays and scalars replace wholesale. A
@@ -121,180 +122,28 @@ override reaches the live object, so `/reload` reports an edit instead of applyi
 Most such keys take no `/settings` row. A key deliberately absent from the
 defaults layer makes `Explain` report `(default)` for it. `subagent.maxConcurrent`
 and `maxSteps` keep theirs because an override still persists to a later run.
-Each key's section below
-gives its reason, and pkg/app's `startupKeys` snapshot is the full list.
+pkg/app's `startupKeys` snapshot is the full list.
 
 Retain defaults per model rather than per layer: the global layers pin no
 value, so an unset policy survives layering and resolves against the model's
 caps. An explicit choice in any layer still wins through normal precedence.
 
-### Model
+Per-key semantics, defaults, env bindings and live-vs-restart behavior for every
+block (`model`, `permissions`, `tools`, `subagent`, `agent`, `ui`, `images`,
+`control`) are specified in `features/config.md`. Three of their rules are
+architectural:
 
-`model` is the model a fresh start defaults to, resolved through normal layer
-precedence and handed to the registry before discovery runs. A `/model` change
-writes the selection to the **user** layer in addition to the session override,
-so the next start keeps the most recent choice, and there is no separate last-used
-key. The `/settings` Model row routes through the same picker but defers its
-persistence to the save-to-layer prompt, so a "this session only" answer leaves
-the config files untouched like every other settings row. Because the write
-lands in the user layer when chosen, a `model` pinned in project config or
-an `-m` flag still outranks it, and a resumed session replays its own
-`model_change` entries instead. A failed save is a warning, never a lost switch.
-
-### Permissions
-
-The permission block has a compiled-in default mode. The mode name is one of
-the barrier's modes (see
-`permit`). It seeds a
-session's live barrier at startup from the resolved config default, and a
-`Shift+Tab` or `Shift+←/→` cycle, or `/settings`, applies to that live barrier.
-The configured mode is authoritative on every start: a session resumes with its
-own transcript but starts from the configured (or default) permission mode.
-`/settings`'s Permissions row edits the persistent default instead, offering
-save to user/project layer like any other enum row.
-
-`safeCommands` lists exact MCP/extension tool names or bash command lines that
-auto-allow as read-only in allow-read/auto. A single shell entry matches at a
-token boundary, so `git` covers every git invocation and `git status` its
-subcommands, while a compound line (`cd … && make lint | tail`) requires
-**every** component to be either a listed entry or verifiably read-only.
-Wrapping in `cd`/pipe never defeats the match. It can never name a core writer
-(`write`, `edit`) or un-reject an in-place sed, so no config entry overrides a
-known mutation. `auto+write` is the only mode that runs a core writer without a
-prompt, and it does so on its own path-scope check rather than this list.
-
-`deniedCommands` is its hard inverse: exact tool names, whole MCP server
-namespaces, or bash command lines refused **without prompting** in every mode,
-including allow-all. It may name core writers too, since denying one is a
-legitimate safety gate. A denied check runs first in the barrier verdict (after
-user-initiation), and only an agent call hits it: a human's own staged `!` line
-owns its shell and always runs.
-
-Both entries match through the barrier's quote-aware analyser, whose allow/deny
-asymmetry, redirect handling and head-resolution rules are specified in
-`tools-design.md`. A payload living outside the line (`cat x | sh`) stays
-beyond any static matcher there too, covered by the approval dialog rather
-than scanning.
-
-### Permissions and tools in a one-shot run
-
-`-p` does not write any permission or tool key into the flag layer. Its
-permission flags choose how a headless run settles a call, and `--allow-tools`
-seeds the barrier's session-allow memory as well (see `tools-design.md` "Headless
-auto scopes"), so there is no key for them to set and `Explain` keeps reporting
-the file's own values. A headless run therefore:
-
-- runs at auto+write unless a permission flag or `permissions.headlessMode`
-  says otherwise. Precedence is flag > `headlessMode` > the auto+write default.
-  `headlessMode` is a separate key from the interactive `permissions.mode`
-  because unattended and dialog-backed sessions gate so differently.
-- `--allow-auto` / `--allow-autowrite` run the barrier in that mode instead and
-  settle prompts with final model classifications (see `tools-design.md`
-  "Headless auto scopes"). The interactive `permissions.mode` key is never
-  read. `safeCommands` and `deniedCommands` apply as configured, exactly as
-  interactive.
-
-The flag surface itself lives in `flags.go`, and per the README contract every scope
-flag also has its entry there. See `tools-design.md` "Headless: the tool set is
-the gate" for the rule.
-
-### Tools
-
-`tools.enabled` replaces the default enabled set (`read`, `write`, `edit`,
-`bash`) and `tools.limits` bounds each tool's output.
-
-`tools.diffEcho` names when the write/edit results echo a unified diff of the
-change: `never`, `validate` (the compiled-in default), `overwrite` or `always`
-(see `tools-design.md`). pkg/tools parses the name, and an unknown value warns and
-keeps the default.
-
-`tools.shellCommands` names extra shell commands the bash tool description
-may advertise. The list starts from a built-in set, adds these extras, then
-drops any entry that is not a bare executable name on PATH, refused by
-`permissions.deniedCommands`, or already covered by an enabled tool (a rule
-naming a subcommand also drops its bare parent). The probe runs once at
-startup and warns when an entry is missing from PATH. Like every slice key it
-has no `AJENT_*` binding.
-
-### Subagent
-
-The `subagent` block ships compiled-in `maxConcurrent`, `maxSteps` and
-`maxPollWait` defaults, and `model` is deliberately left out of the block: an
-empty value inherits the session model. Env bindings are `AJENT_SUBAGENT_MODEL`,
-`AJENT_SUBAGENT_MAXCONCURRENT`, `AJENT_SUBAGENT_MAXSTEPS`,
-`AJENT_SUBAGENT_MAXPOLLWAIT`. The first three are startup-only.
-`maxPollWait` is a Go duration string (`"20m"`,
-`"90s"`). An unparseable or negative value warns at startup and falls back to
-the compiled-in default, which twins pkg/subagent's own.
-
-### Agent
-
-The agent block holds `maxSteps`, an **optional** cap on one turn's tool-calling
-iterations, and `turnRetries`, how often a failed model call is re-requested
-within a step (a permanent failure never retries, and `0` keeps the default rather
-than disabling). Both are deliberately absent from the defaults layer. Env
-bindings are `AJENT_AGENT_MAXSTEPS` and
-`AJENT_AGENT_TURNRETRIES`. They are startup-only: pkg/app copies them into `agent.Options`
-once at process start.
-
-The block also holds `systemPrompt`: when set it replaces ajent's default prose
-guidance (the opening sentence and guideline bullets) in the system prompt. It is
-startup-only like its siblings, copied into `agent.Options.SystemPrompt`, with
-env binding `AJENT_AGENT_SYSTEM_PROMPT` and the command-line flag
-`--system` outranking both via the flag layer.
-
-### UI
-
-The four keys below are all read once before `tui.New`: no override could reach
-the live renderer after that.
-
-`ui.render` is a `tui.Mode` name defaulting to `"auto"`.
-
-`ui.color` is a `tui.ColorProfile` name defaulting to `"auto"`, absent from
-`/settings`: the theme is built before
-`tui.New` returns. `auto` detects from `TERM` and `COLORTERM`. Any other value
-names the depth outright, which is the escape hatch for a terminal we classify
-badly in either direction. `AJENT_UI_COLOR=none` is the per-invocation form. An
-unknown name warns and falls back to detection rather than exiting, since a bad
-colour name is not worth a failed startup (`ui.render` still exits, because
-there is no safe paint mode to guess). `NO_COLOR` is still honoured beneath it
-but deliberately undocumented. See tui-design.md, "Semantic styling".
-
-`ui.theme` is a `tui.Palette` name defaulting to `"dark"`, with env binding
-`AJENT_UI_THEME`. The default is what makes the first-run picker
-possible: `command.ThemeSetup` opens only while `Source("ui.theme")` still
-reports `default`, so a value in any layer (env, project or a previous
-answer saved to user) suppresses it. Picking (or dismissing) writes the name to
-the **user** layer and records a session override, so a project pin still
-outranks it. Unlike `ui.render` the palette *can* change at runtime:
-`/settings → Theme` recolors the live UI, and a resumed session applies its
-override before the transcript replays (see tui-design.md, "Semantic styling").
-A first run with nothing configured then continues into the setup wizard (see
-providers-design.md, "First-run setup").
-
-`ui.keymap` names the keys that submit a prompt (`submit`) and those that insert
-a newline (`newline`). The lists are overrides over hard-coded defaults
-(`enter` submits, `ctrl+j` and `alt+enter` insert a newline), so an unlisted key
-keeps its default. The editor resolves each line-ending key against the map,
-which shapes the prompt field and a question's free-text answer while confirm
-and option-select surfaces keep physical `enter`. An unknown name, one key bound to
-both actions or an override that leaves nothing to submit warns and falls back
-to the defaults at startup (see tui-design.md, "Keys").
-
-### Images
-
-`images.block`, off by default, is the one image delivery key. It applies to the
-tool layer at startup, and resume re-applies it after the transcript's overrides
-are seeded so a session saved blocked comes back blocked.
-
-### Control
-
-`control.enabled`, off by default, is the deliberate act of turning on a local
-control surface for an interactive run: it exposes the running session on a
-same-user unix socket for controllers. `--serve` always implies it, since a serve
-run with no socket has no prompt source at all. It is read once at process start: the
-socket is a runtime artifact, so a key that could flip mid-run would leave a controller
-attached to nothing.
+- One-shot permission flags and `--allow-tools` never write the flag layer. They
+  settle calls and seed the barrier's session-allow memory, so `Explain` keeps
+  reporting the file's own values (see `features/permissions.md` and
+  `tools-design.md`, "Auto scopes").
+- `permissions.safeCommands` and `deniedCommands` are barrier inputs, matched
+  through the barrier's quote-aware analyser (`features/permissions.md` has the
+  per-command rules). The denied check runs first in the barrier's verdict after
+  user-initiation, and only an agent call hits it: a human's own staged `!` line
+  owns its shell.
+- The configured permission mode is authoritative on every start. A session
+  resumes with its own transcript but starts from the resolved mode.
 
 ## The writer
 
@@ -328,7 +177,7 @@ unlocked, as it does wherever locking is unavailable. Degradation is silent,
 since locking may not turn saves into errors or a hang ("a failed save stays
 a warning"). The project layer deliberately stays outside the lock, where a
 lockfile would be permanent untracked clutter in the user's repo. The
-best-effort caches (`llm.SaveCache`, update check) stay outside it too,
+best-effort caches (the discovery cache, update check) stay outside it too,
 because they read outside the writer so a write-side lock closes nothing.
 Session files are covered in session-design.md.
 
@@ -339,7 +188,7 @@ it (see providers-design.md).
 
 ## Build version
 
-`pkg/config` owns the exported `Version` var, a build-time value resolved by
+`pkg/version` owns the exported `Version` var, a build-time value resolved by
 precedence: ldflags injection → `debug.ReadBuildInfo` module version (when not
 `(devel)`) → `dev`. It is deliberately **not** part of the layered config schema
 or `config.json`, so it never appears in settings or overrides.
@@ -351,19 +200,15 @@ directory to the layered config files. The remote-version check reads and writes
 a small cache file there: the fetched version plus the time it was checked and
 the time a notice was last shown.
 
-Two TTLs bound it: the fetched version is reused for a while before the tags
-endpoint is hit again, and an update notice is shown at most once per interval.
-The check only reports for real builds, never `dev`, which is always behind by
-design, and compares clean `vX.Y.Z` tags strictly. A failed fetch keeps the
-stale cached tag. When it already holds a newer release the notice is still
-reported, so going offline past the TTL never hides a known update. Only a
-failed check with no cached version to fall back on reports an error. Both
-writes are best-effort, so a broken cache directory cannot break startup.
+Two TTLs bound it: how long a fetched version is reused before the tags endpoint
+is hit again, and the minimum interval between update notices. The check only
+reports for real builds, never `dev`. A failed fetch keeps the stale cached tag,
+and only a failed check with no cached version reports an error. Both writes are
+best-effort, so a broken cache directory cannot break startup.
 
-The notice can be switched off entirely with `disableUpdateCheck` (a top-level
-Settings bool, env `AJENT_DISABLEUPDATECHECK`). It is read once at startup in
-pkg/app: a session override could never reach the already-running check, and an edit has
-nothing to restart into since it gates only the probe itself.
+`disableUpdateCheck` (a top-level Settings bool, env `AJENT_DISABLEUPDATECHECK`)
+is read once at startup in pkg/app: it gates only the probe, so an edit has
+nothing to restart into.
 
 ## The rule
 

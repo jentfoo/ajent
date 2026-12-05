@@ -41,10 +41,9 @@ still being composed, rendered diffs, usage and context-state reports, notices,
 and the final `TurnEnd` outcome.
 
 The reasoning block gates on the session's `reasoning.hide`: when true, the
-loop drops thinking deltas before they reach any sink. Shown is the default (a
-zero-value config shows), so hiding must be explicit, and a stale `show` key is an
-unrecognized setting and is ignored. This gating is display-only, and it never
-changes what a retry keeps for retention or what gets assembled into
+loop drops thinking deltas before they reach any sink. Shown is the default, so
+hiding must be explicit (`features/config.md`). This gating is display-only, and
+it never changes what a retry keeps for retention or what gets assembled into
 the next request.
 
 `pkg/tui/sink` maps these almost 1:1 onto `tui.UI`. `NopSink` discards
@@ -54,18 +53,10 @@ only the events that feed its activity row.
 ### The one-shot drain
 
 `-p` proves the seam: `oneshot_sink.go` is a second front end over the same
-loop, chosen instead of `tuisink` before `tui.New` is ever called.
-The drain keeps the two streams separable: prose goes to stdout (holding
-whitespace back until content follows so a blank block before a tool call never
-reaches the terminal) and tool progress plus notices go to stderr. JSON output
-buffers a block and writes one object per line. Both drains hold a mutex around
-their writer, because `ToolStart`, `ToolOutput`, `Diff` and the done closure can
-also fire from parallel tool goroutines.
-
-`textSink` also shows what a partial front end gets from `ToolProgress`: the
-loop has already resolved each call's target argument by name, so the drain can
-name a tool whose own `Label` is just its name, without re-parsing arguments the
-tool owns.
+loop, chosen instead of `tuisink` before `tui.New` is ever called. Prose goes
+to stdout, tool progress plus notices to stderr, and JSON output writes one
+object per line. Both drains hold a mutex around their writer, because sink
+callbacks can also fire from parallel tool goroutines.
 
 Two constraints a non-TUI drain has to respect:
 
@@ -80,19 +71,14 @@ to decide it has finished.
 ### Tool-call progress
 
 `ToolProgress` reports a call the model is still *composing*, before it can run.
-Without it a large `write` is silent for as long as its content streams. The
-loop's only tool-visible event was `ToolStart`, which fires after the arguments
-are complete. `forward` folds `EventToolCall{Start,Delta,End}` into a
-`toolProgress` tracker and reports the argument bytes and lines accumulated so
-far, which the TUI renders as an activity row.
+Without it a large `write` is silent for as long as its content streams, since
+`ToolStart` fires only once the arguments are complete. Constraints that keep it
+honest:
 
-Constraints that keep it honest:
-
-- Arguments stream as **partial JSON**, so a newline inside an argument is the
-  two-character `\n` escape, not a byte. Counting tracks escapes mid-escape so
-  `\\n` (a literal backslash then n) is never miscounted as a line break.
-- Events always carry an id, resolved by identity rather than position, so
-  progress can be matched to the right call even when ids arrive out of order.
+- Arguments stream as **partial JSON**, so a newline inside an argument is an
+  escape, not a byte, and line counting tracks escapes mid-escape.
+- Events resolve to their call by id when carried and by block index otherwise,
+  never by arrival order, so concurrent calls cannot swap progress rows.
 - The target is looked up **by argument name** (`path`, `file_path`, …), never by
   position: a marshalled Go map sorts its keys.
 - Progress must not repaint per token, so rendering stays deterministic under test,
@@ -152,10 +138,10 @@ it). Steer/FollowUp entries that cannot start a turn are no exception.
 
 `assemble(state, transforms)` returns the message list for one request as a pure
 function of `State`: each transform in the ordered chain rewrites the list and
-hands it to the next. It never mutates `State`. The chain
-is an extension seam nothing registers today. Compaction records a `Reduce` plan
-replayed on rebuild, and the plan workflow switches branches rather than
-projecting, so what the model sees is always what the transcript holds.
+hands it to the next. It never mutates `State`. The chain is an extension seam that
+no built-in feature registers on: compaction records a `Reduce` plan replayed on
+rebuild, and the plan workflow switches branches rather than projecting, so what
+the model sees is always what the transcript holds.
 
 ### System prompt stays cache-stable
 
@@ -341,9 +327,7 @@ Dispatch rules:
   tools too, and their dialogs must open in submission order. Racing them across
   goroutines would scramble prompt order against the calls' message
   order.
-- **Bounded parallelism.** A semaphore channel and a `sync.WaitGroup` cap
-  in-flight calls at the host's CPU count. An `errgroup` was considered but
-  `golang.org/x/sync` is not in the module, and no new dependencies were wanted.
+- **Bounded parallelism.** In-flight calls are capped at the host's CPU count.
 - **Headers commit before launch.** Every tool-call header the parallel batch
   will show paints on the loop goroutine in message order before any call
   launches, so scrollback reads submission order however the launches race for
@@ -378,35 +362,27 @@ Dispatch rules:
   **result**, so a tool that was never reached, whether denied by a guard or
   given bad arguments, cannot silence the model. And the loop only honors
   `EndTurn` on a non-error result, so a *rejected* control call always leaves the model
-  free to correct itself in the same turn. An earlier attempt keyed this off a
-  marker interface checked before `Execute` ran, and a rejected call silently
-  ended the turn.
+  free to correct itself in the same turn.
 
 ### Host-run tool calls
 
 Not every tool call comes from the model. An `@` reference and `/init`'s project
 survey both run a real tool and place the result in context as though the model
-had called it. `InjectPair(ctx, tool, sink, call, label)` is that one path: it
-executes the call through `NewOutput(sink, callID)` so output streams and
-renders exactly as an agent-run tool does, turns a Go error into an error
-`ToolResult` rather than losing it, and returns the assistant call and user
-result messages for `Input.Before` or `Input.After` alongside the raw result
-(whose `Details` the caller may read). Having one implementation is what keeps
-truncation markers, read tracking and display order identical across all three
-callers.
+had called it. `InjectPair(ctx, tool, sink, call, label)` is that one path: output
+streams and renders exactly as an agent-run tool does, a Go error becomes an
+error `ToolResult`, and the assistant call plus user result messages are
+returned for `Input.Before` or `Input.After` alongside the raw result. One
+implementation is what keeps truncation markers, read tracking and display order
+identical across all callers.
 
 The **call id is the caller's** and must be unique for the life of the session:
 the pair is appended to `State` and persisted, and once `tool_use` ids repeat
-Anthropic rejects every later request, permanently. A caller that can run twice
-in one session numbers its runs through `RunSequencer`, the shared minter and
-parser for these prefixed ids (`Next` mints a run, `CallID` renders it,
-`Seed(msgs)` recovers the counter from history), constructed with each producer's
-package-local prefix so the transcript format (`ref-N`, `init-N`) stays untouched.
-`/init` and `@` expansion each hold one and re-seed it above the ids already
-present whenever the context is rebuilt (resume, rewind, fork). Seeding raises
-to exactly the highest recorded run and only ever upward (the +1 stays with
-`Next`), so a seed racing an expansion can never drag freshly minted ids back
-into reuse.
+Anthropic rejects every later request, permanently. A caller that can run twice in
+one session numbers its runs through `RunSequencer`, built on a per-producer
+package-local prefix so the persisted format (`ref-N`, `init-N`) stays untouched.
+Producers re-seed it from history whenever the context is rebuilt (resume,
+rewind, fork). Seeding only ever raises the counter, so a seed racing an
+expansion can never drag freshly minted ids back into reuse.
 
 A staged `!` line is **not** an `InjectPair` caller: it stages a user-authored
 text message (the command and its output, see `prompt-design.md`) via
@@ -428,14 +404,12 @@ Two kinds of mid-turn input:
   `Settled`, not here (see Fixed-overhead accounting).
 - The `Options.NormalizeInput` seam runs once per input on the append path, so a
   steered, follow-up or host-supplied input gets the same handling a freshly
-  submitted prompt gets (the pump's `refs.Expander` pass). The loop applies it
-  at the dequeue points (`runTurn` before `TurnStart`, `drainSteer` before
-  `appendSteer`, and the pop loop's framing-only delivery), so every route into
-  a turn is covered by construction: anything not dequeued from the steer/follow
-  queues must arrive through `OnBoundary`, which `drainSteer` covers. Inputs the
-  host already expanded, or authored outright (plan kickoffs, `plan-design.md`),
-  set `Input.Prepared` and skip the hook, so an expanded prompt is never re-read
-  and authored text is never rewritten.
+  submitted prompt gets (the pump's `refs.Expander` pass). It runs at the dequeue
+  points, so every route into a turn is covered by construction: anything not
+  dequeued from the steer/follow queues must arrive through `OnBoundary`, which
+  `drainSteer` covers. Inputs the host already expanded, or authored outright
+  (plan kickoffs, `plan-design.md`), set `Input.Prepared` and skip the hook, so an
+  expanded prompt is never re-read and authored text is never rewritten.
 - An `Input.Injected` flag marks system-provided context (sub-agent completion
   steers, permission-barrier notes) rather than a typed prompt. It rides onto
   the appended `MessageInfo` and into the transcript so prompt recall (Ctrl+R /
@@ -444,29 +418,24 @@ Two kinds of mid-turn input:
   so it survives resume and rewind repaints without each producer remembering
   to opt in. The live side is the reverse: an injected input is silent at
   delivery unless its producer sets `Input.Echo`, keeping the one-echo rule
-  between hosts that echo at submit and steers that land mid-turn.
+  between hosts that echo at submit and steers that land mid-turn. Tool-result
+  folds render through their own path.
 - An `Input.Origin` string names a non-typed **submitter** (the control socket's
   `"controller"`) without any of `Injected`'s behavior changes: the input still
   groups, echoes and recalls like the user line it emulates. The string is recorded
   on the message and its transcript entry purely as provenance, and the model never
   sees it (`control-design.md`).
 - **`Input.Before` and `Input.After`** frame one input. Before is context that
-  predates the message, such as staged `!` output or `/init`'s survey. It is a
-  `[]MessageInfo` appended ahead of it, so each entry carries its own marks
-  (`appendSteer` stamps `Injected` and preserves `Replayed`). After is context
-  the message *asked for*: a `func(ctx) []llm.Message` resolved once the user
-  message has landed, appended behind it. The asymmetry is deliberate.
-  `session.RewindTarget` rewinds a user prompt to its parent, so anything ahead
-  of the prompt survives a rewind onto it and anything behind it does not. An
-  `@` reference must therefore be dropped and re-read when its message is
-  re-sent, never left stale in context.
-- Every `Input.Before` and `Input.After` message is appended with the
-  **injected** flag set: by definition they carry system-staged context (`@` reads, `/init`'s
-survey, staged shell results), never a typed prompt, so recall excludes all of
-it.
-- An injected steer with visible text is echoed to the sink (`UserPrompt`) when
-  it lands. It has no submission echo, unlike typed prompts. Tool-result folds
-  render through their own path.
+  predates the message, such as staged `!` output or `/init`'s survey: a
+  `[]MessageInfo` appended ahead of it, each entry keeping its own marks
+  (`Injected` stamped, `Replayed` preserved). After is context the message *asked
+  for*: a `func(ctx) []llm.Message` resolved once the user message has landed,
+  appended behind it. The asymmetry is deliberate. `session.RewindTarget` rewinds
+  a user prompt to its parent, so anything ahead of the prompt survives a rewind
+  onto it and anything behind it does not. An `@` reference must therefore be
+  dropped and re-read when its message is re-sent, never left stale in context.
+  Both are appended with the **injected** flag set: by definition they carry
+  system-staged context, never a typed prompt, so recall excludes all of it.
 - **`Options.Compact`** is polled at every step boundary as well as on turn end,
   so one large tool result cannot push the rest of the turn past the compaction
   point. See `compaction-design.md` "Triggers".
@@ -486,22 +455,17 @@ it.
   queued and is delivered by the next turn. The interactive driver's typing hold
   supplies it. nil disables.
 
-  The same editor draft that feeds AwaitInput also delays raising approval
-  dialogs: a barrier holds its dialog until the user pauses their message,
-  clears, or submits (the prompter's `Hold`, driven by the driver's
-  `typingGate`), so an approve/deny prompt never steals focus from a draft
-  mid-keystroke. An open Ctrl+R history search holds the same way: its
-  keystrokes never reach the editor, so the TUI exposes the overlay's open
-  state and last activity (`UI.Searching`) and the gate anchors its countdown
-  there, outranking the draft whose own anchor goes stale while the overlay
-  owns the keys. The hold takes the turn's context, so an interrupt still
-  cancels the wait and denies the call without opening a dialog.
-
-  The delay gates only the human prompt, never AI decisions: the auto modes
-  classify the call concurrently with the hold, and an allow verdict ends the
-  hold at once so the tool runs without waiting out the draft. Only a call that
-  genuinely needs a person (no classifier, or a deny/unsure verdict) waits for
-  typing to settle before its dialog opens.
+  The same editor draft also delays raising approval dialogs: a barrier holds its
+  dialog until the user pauses their message, clears, or submits, so an
+  approve/deny prompt never steals focus from a draft mid-keystroke. An open
+  Ctrl+R search holds the same way: its keystrokes never reach the editor, so the
+  TUI exposes the overlay's open state and last activity (`UI.Searching`) and the
+  gate anchors its countdown there, outranking the draft whose own anchor has gone
+  stale while the overlay owns the keys. The delay gates only the human prompt, never
+  AI decisions: the auto modes classify concurrently with the hold, and an allow
+  verdict ends the hold at once. The hold takes the turn's context, so an
+  interrupt still cancels the wait and denies the call (`features/tui.md`,
+  `features/permissions.md`).
 - **`Options.OnToolBatch`**, when set, runs on the loop goroutine before any call
   runs, with one step's calls in message order and
   the turn's context (cancelled on abort). The parallel path races the calls
@@ -550,7 +514,7 @@ and the leftovers of an errored turn (which returns without draining) fold
 behind the next prompt. An observer that queues work (such as another `Prompt`)
 keeps the same outer `Prompt` alive because `runTurns` re-reads the queues
 before returning. An observer that always queues loops forever, exactly like a
-self-queueing follow-up does today.
+self-queueing follow-up.
 
 ## Concurrency rules
 
@@ -577,15 +541,8 @@ lives in `subagents-design.md`.
 ## Testing
 
 The suite runs against `llm.ScriptedProvider` (see `providers-design.md`), so no
-network and no `time.Sleep`. The distinctive harnesses:
-
-- A **recording sink** asserts the exact event call sequence, including that
-  `EndThinking` precedes the first `Text`, and doubles as the abort-path
-  observer.
-- A **blocking stub tool** pins a turn in flight so steering/follow-up can be
-  asserted to land at the next boundary rather than cancelling it.
-
-The invariants they protect are the loop's load-bearing ones: results append in
-call order, and on any abort every `ToolCallBlock` gets a matching
-`ToolResultBlock` with `TurnResult.Stop == StopAborted`. Purity (`assemble`) and
-cache stability across days (`buildSystem`) are asserted directly.
+network and no `time.Sleep`. It asserts the loop's load-bearing invariants
+directly: results append in call order, on any abort every `ToolCallBlock` gets a
+matching `ToolResultBlock` with `TurnResult.Stop == StopAborted`, the exact sink
+event sequence (`EndThinking` precedes the first `Text`), purity (`assemble`)
+and cache stability across days (`buildSystem`).

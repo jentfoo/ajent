@@ -233,14 +233,11 @@ the wire (see `session-design.md`). Only appends after a connection's snapshot a
 events, and an append is idempotent by entry id, so an entry that arrives both as a live
 event and through backfill renders once.
 
-A submit paints an ephemeral pending row before any reply, which the committed entry
-replaces on success and a drop, recall or failed submit resolves inline. Only prompts
-paint one, since slash and shell lines commit no message entry and surface through their
-effects. Rows therefore resolve by stable ids rather than text: every queue event names
-the rows it touched (a secret's text redacts away, never its id), a submit may carry the
-submitting surface's correlation for the committed entry to record, so each pending row
-follows its prompt wherever it goes (delivered, dropped, or back in a draft). The payload
-shapes and cause strings are `control-api.md`'s contract.
+A submit paints an ephemeral pending row that the committed entry replaces on success
+and a drop, recall or failed submit resolves inline. Only prompts paint one, since slash
+and shell lines commit no message entry. Rows resolve by stable ids rather than text: a
+secret's text redacts away, never its id. Payload shapes and cause strings are
+`control-api.md`'s contract.
 
 ## Attach mode
 
@@ -252,30 +249,23 @@ the attached terminal can do, a script can do too. Decisions worth keeping:
   settings are local, so flags that configure a local run are refused at parse time rather
   than silently ignored.
 - **Parity is structural.** One applier projects every control payload onto a terminal:
-  stream events ride tui/sink's mapping (one tool-result fallback) and chrome families
-  forward through one narrow surface interface, so the host renders its own mutations with
-  exactly what an attached terminal applies to the wire: a new keyed row renders on both
-  surfaces with three touches (a view-model field, an event payload, one applier case).
-  Local-only surfaces are declared by staying off that interface: editor drafts, prompt
-  recall from history, and the pre-fill a rewind computes from the branch it already read.
-  A dialog answered here commits no selection summary of its own: every effect announces
-  itself through the event stream, so an echoed choice would print beside its notice.
-  Recall reads the same
+  stream events ride tui/sink's mapping and chrome families forward through one narrow
+  surface interface, so the host renders its own mutations with exactly what an attached
+  terminal applies to the wire. Local-only surfaces are declared by staying off that
+  interface: editor drafts, prompt recall from history, and the pre-fill a rewind computes
+  from the branch it already read. A dialog answered here commits no selection summary of
+  its own: every effect announces itself through the event stream. Recall reads the same
   local stores the host keyboard recalls from (`command-design.md`), keyed by hello's
   workspace: Ctrl+R walks the workspace-wide store, arrows scope to this session's
   transcript. The one editor gesture that reaches across is Alt+Up: queue recall runs
-  over the wire and the popped text fills this terminal's editor instead of the host's,
-  so editing a queued prompt on either surface replaces it exactly once. The served run
-  owns every other write, and an attached terminal only reads.
+  over the wire and the popped text fills this terminal's editor, so editing a queued
+  prompt on either surface replaces it exactly once. The served run owns every other
+  write, and an attached terminal only reads.
 - **Recall syncs through the files.** One writer and one retire rule keep both gestures
   honest with no recall traffic on the socket. The served run records every submitted
-  line into the workspace recall store whichever surface typed it, so a controller's
-  prompt recalls exactly like a keyboard line and the host's Ctrl+R offers it at once
-  rather than waiting out the transcript scan's cache. Arrows cache their list per
-  navigation episode, so a prompt painting on a terminal (its own echo or the other
-  surface's entry) retires that cache and the next ↑ reloads. A browse in progress
-  keeps its list until the episode ends, so a recalled prompt never jumps under the
-  user's thumbs.
+  line into the workspace recall store whichever surface typed it. A prompt painting on
+  either terminal retires the arrows' cached list, and a browse in progress keeps its list
+  until the episode ends, so a recalled prompt never jumps under the user's thumbs.
 - **The seat degrades honestly.** Attach claims the seat, or attaches as a named read-only
   viewer when another controller holds it, with every change it can see naming itself so no
   terminal flips into control against its last seat message. Only a holder opens

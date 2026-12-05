@@ -78,14 +78,14 @@ user sees. An empty head starts a new root.
 
 | From | Trigger | To | Action |
 |---|---|---|---|
-| — | `/plan` | Planning | save model + tool set, register `dev_*`, fork in place onto the planner |
+| Idle | `/plan` | Planning | save model + tool set, register `dev_*`, fork in place onto the planner |
 | Planning | `dev_implement(plan)` | AwaitingPlan | record the plan tip, put the plan in the editor, **start no turn** |
 | AwaitingPlan | the user submits | Implementing | the submitted text is the plan of record. New root, implementor scope |
 | Implementing | the turn ends, `dev_review` or not | Reviewing | fork the review tip (else the plan tip), planner scope, git state |
 | Implementing | the turn errored or hit a token/step limit | Implementing | retry, pause in place |
 | Reviewing | `dev_revise(instructions)` | Implementing | record the review tip, new root seeded with plan + instructions |
 | Reviewing | `dev_complete()` | Done | restore scope |
-| Reviewing | stopped with no verdict | — | ask the user: revise / accept / keep reviewing |
+| Reviewing | stopped with no verdict | Reviewing, paused | ask the user: revise / accept / keep reviewing |
 | any | `Esc`, `/plan-stop`, revision cap | Done | restore scope and report |
 
 The user gate at **AwaitingPlan** is the point of the workflow: `dev_implement`
@@ -171,13 +171,10 @@ explicit, user-initiated and restored on every exit path, so it calls
 
 Phase transitions surface phase, model and round to the user (divider, keyed
 notice, `plan` status segment), but they never redraw or replay the screen.
-The kickoff message itself is
-**not** echoed live: the user just read the plan in the editor, and the review
-kickoff's `git status` reads better in the reviewer's own output. Kickoffs are
-injected messages carrying the replay mark, so each one replays as its own
-block above the turn it fed rather than as a typed prompt (replay and
-provenance rules: `prompt-design.md`). That is a deliberate
-asymmetry.
+The kickoff message itself is **not** echoed live: kickoffs are injected
+messages carrying the replay mark, so each one replays as its own block above
+the turn it fed rather than as a typed prompt (replay and provenance rules:
+`prompt-design.md`).
 
 Prompts the user types while a workflow turn runs still steer that turn. User
 steering can therefore enter the implementor's otherwise-pristine context, by

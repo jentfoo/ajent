@@ -71,23 +71,19 @@ can read files written by newer ones.
 ### IDs
 
 IDs are 12 Crockford characters packing 60 bits: 32-bit unix seconds plus a
-28-bit random tail. They sort lexically by creation time to the second (so
-`Store.List` can order sessions newest first). Two decisions sit behind that
-split:
+28-bit random tail. They sort lexically by creation time to the second, so
+`Store.List` can order sessions newest first. Two rules sit behind that split:
 
 - **Second granularity is exact within a process.** The clock only moves
-  forward: on an advancing second it is adopted fresh (re-seeding entropy so
-  tails spread across real time), otherwise the current second is held and the
-  tail incremented, so IDs stay strictly increasing even when the wall clock
-  ticks backward.
+  forward: on an advancing second it is adopted fresh, otherwise the current
+  second is held and the tail incremented, so IDs stay strictly increasing even
+  when the wall clock ticks backward.
 - **Cross-process same-second ties resolve by random tail.** Two processes
   minting in one second order by tail: a deterministic total order every racer
   agrees on (what the name-race settlement needs), not a chronological one.
-  Uniqueness leans on that tail, priced at ~2^-28 per coincident pair.
+  Uniqueness leans on that tail.
 
-Sub-second ordering across processes is the deliberate loss. If it ever
-matters, the fallback shape is ~15 chars (48-bit ms + 27-bit tail) at nearly
-the same entropy margin, no writer change.
+Sub-second ordering across processes is the deliberate loss.
 
 ## The writer
 
@@ -244,78 +240,41 @@ sees nothing and starts fresh (see "Resume modes").
 
 ## Editor history
 
-The sessions directory also holds each workspace's message record:
-`<slug>-<hash>/editor-history.lines`. It is JSONL (one submitted editor
-*message* per row, oldest first), the durable record of *messages typed*,
-distinct from the transcripts that record *turns*. Each message is
-`json.Marshal`ed onto a single physical line, so a multi-line turn (a paste or
-wrapped prompt) round-trips whole: embedded newlines are escaped and never
-fragment one submission into several recall entries. `/cmd` lines never write a
-transcript entry, and neither do `!!` runs (excluded from context), though both still
-land as recall rows for ↑/↓ + Ctrl+R. An included `!` run lands as one
-**injected** user-message entry when flushed, never a typed-prompt entry.
-Prompts appear in both.
+The store also owns each workspace's message record,
+`<slug>-<hash>/editor-history.lines`: JSONL, one submitted editor *message* per
+row, oldest first, each on a single physical line so a multi-line paste
+round-trips as one recall entry. It records *messages typed*, distinct from the
+transcripts that record *turns*. `/cmd` and `!!` lines land only here, an
+included `!` run lands in the transcript as one **injected** user-message entry,
+and prompts land in both.
 
-The store is append-only at submit time. Whether a submission counts as
-secret-bearing is decided **once, on the form that reaches the transcript**: the
-driver tests the classified prompt line (`line.Rest`) before appending, and
-`EditorHistory.Append` re-tests every raw line after stripping its editor
-escape, so an escaped `" secret:…"` cannot reach the durable file in either
-layer. Append then trims trailing CRs, drops blank and secret-bearing
-messages (the pasted-secret invariant), and makes one atomic `O_APPEND` write of
-the JSON row. A single short write never interleaves bytes, so concurrent agents
-on one workspace cannot corrupt it. Different workspaces are different files.
-Every append is durable before recall, so a line lives only on disk, and an
-append that fails to persist is held back in a queue capped at the same line
-budget as recall, and retried by the next compaction. A retry that fails keeps
-the queue, so the lines stay recallable this session rather than being dropped
-by the failed rewrite.
+The store is append-only at submit time, from every surface that submits a line.
+The pasted-secret invariant is decided **once, on the form that reaches the
+transcript**: the driver tests the classified prompt line before appending, and
+`EditorHistory.Append` re-tests every raw line after stripping its editor escape,
+then drops blank and secret-bearing messages. Each append is one atomic
+`O_APPEND` write, so concurrent agents on one workspace cannot corrupt it. A
+failed persist is held in a bounded queue and retried by the next compaction.
+Only slash commands ride `AppendHidden`, durable yet never recalled, and a text
+is excluded from recall only when **every** occurrence was hidden.
 
-Most rows are bare JSON strings (visible). Argv bootstrap prompts (`ajent
-"prompt"`), the `-p` one-shot and controller-submitted lines (a prompt sent over
-the control socket) record like typed lines: visible in ↑/↓ and
-Ctrl+R, their turns carrying no `Input.Injected` mark so transcript-derived
-recall includes them too. Only slash commands ride `AppendHidden`, durable yet
-never recalled. A text is excluded from recall only when **every** occurrence
-was hidden, so a slash command reusing an earlier typed prompt's text never
-hides the user's own input.
+Recall reads the file plus this process's unflushed appends, dedups to each
+text's most recent occurrence and caps at a bounded line count, newest kept.
+Raw growth well past the cap kicks a background compaction: an atomic rewrite
+(`config.WriteFileAtomic`) that takes **no lock**, so last writer wins. Losing at
+most a few messages in the read-rename window is accepted over flocking the
+every-message append path. Invalid rows decode literally, so the file stays
+human-edit friendly.
 
-Recall (`EditorHistory.Recent`) reads the file plus this process's unflushed
-(failed) appends, dedups to each text's most recent occurrence, and caps at a
-bounded line count, newest kept. When
-the raw file grows well past the cap it kicks a background compaction,
-self-healing after a crash off the recall path. Compaction
-(`EditorHistory.Compact`) rewrites via `config.WriteFileAtomic`: read-current,
-merge local appends, dedup + cap, replace. It takes **no lock**, so last writer
-wins. Losing at most a few messages in the read→rename window is accepted over
-flocking the every-message append path. Rows that are not valid JSON
-(hand-edited or plain-text leftovers) decode literally, so the file stays
-human-edit friendly. Compaction also runs once on exit and writes nothing when
-there are no rows at all, so an idle workspace never gains a phantom empty file,
-while a file whose every row was dropped is emptied instead of left holding
-excluded values.
-
-`RecallIndex` unifies recall onto one source: every typed message first, then
-any recorded prompt not already present (backfilling older transcripts). It
-reuses the `Prompt` type, and a typed-only line carries no timestamp. The
-pasted-secret invariant spans both sources: editor history drops secret-bearing
-input at append time and both prompt indexes drop it at read time, so one
-surface cannot resurface what the other hides.
-Normalization re-applies the stripped-form test to every stored row, so rows an
-older build wrote raw heal out of recall on first read and out of the file at
-the next compaction.
-
-Ctrl+R history search reads each transcript's entries in raw append order,
-deduplicated to each distinct text's most recent occurrence across a bounded
-number of files rather than the whole workspace. `PromptIndex` caches that list
-on a short TTL behind a mutex so it never rescans every transcript per
-keystroke. It is best effort: a scan failure yields an empty slice rather than
-an error.
-
-Plain ↑/↓ recall is scoped tighter: `TranscriptIndex` serves only the open
-session's own prompts (all branches of its tree, cached on size+mtime so live
-appends show up without rescans). A fresh session with no prompts of its own
-falls back to the Ctrl+R scope until it has some.
+`RecallIndex` unifies recall onto one source: every typed message first, then any
+recorded prompt not already present. The pasted-secret invariant spans both
+sources: editor history drops secret-bearing input at append time and both prompt
+indexes drop it at read time, so one surface cannot resurface what the other
+hides. Ctrl+R searches transcripts in raw append order across a bounded number of
+files (`PromptIndex`, short TTL cache, best effort). Plain ↑/↓ recall serves only
+the open session's own prompts (`TranscriptIndex`, all branches of its tree), and
+a fresh session falls back to the Ctrl+R scope until it has some. The keys live in
+`features/tui.md`, the user-facing scope in `features/sessions.md`.
 
 ## Reading and rebuilding
 
@@ -381,13 +340,11 @@ carrying them), so replay can collapse each call to its result.
 Abandoned forks stay reachable, and the rewind picker exposes them through one
 tree view:
 
-- **TreeRows** walks the whole transcript as a tree for the rewind picker,
-  indenting by depth with box-drawing guides (every guide cell fixed width, so
-  sibling branches align at one level) and shading to separate the live chain
-  from abandoned forks. Newest work sits near the bottom where the picker opens.
-  Each row carries a kind for the reserved tag column (`tui-design.md`) plus the
-  clipboard payload `ctrl+x` copies (see `clipboard-copy-feature.md`), rendered
-  from the entry's structured blocks rather than its display label.
+- **TreeRows** walks the whole transcript as a tree for the rewind picker, newest
+  work near the bottom where it opens, the live chain shaded apart from abandoned
+  forks. Each row carries a kind for the reserved tag column (`tui-design.md`)
+  plus the clipboard payload `ctrl+x` copies (`features/tui.md`), rendered from
+  the entry's structured blocks rather than its display label.
 **Multiple roots.** A tree normally has one root, the `session` entry. Appending
 after `SetHead("")` stamps an empty `ParentID` and starts a second, which
 `Branch` stops at: state rebuilt from that head contains only that root's own
@@ -412,10 +369,9 @@ one guarded state swap (`WithState`). The swap is refused while a turn owns the
 loop, and a refusal is detected before the writer head moves or any switch
 callback fires, so a refused switch leaves the run on the branch it already had.
 
-For a **large session** (at least `rewindDeferThreshold` tree rows), navigating
-the picker does not repaint committed history: alt mode keeps the retained lines
-on screen while only the live block moves. The restored context still replays
-once, when a message is chosen (`tui-design.md`, "Rewind and resume").
+For a **large session**, navigating the picker does not repaint committed history
+until a message is chosen, when the restored context replays once
+(`tui-design.md`, "Rewind and resume").
 
 Rewinding to the parent is why an `@` reference's injected read is appended
 *behind* its message rather than ahead of it (`agent-loop-design.md`,
@@ -436,18 +392,15 @@ transcript by name or id (`--resume <id|name>`), or create-or-resume by name
 |---|---|
 | *(no flag)* | always a brand-new transcript. The previous one is untouched and stays resumable by id or picker |
 | `--continue` | auto-resumes the most recent session this build can open, no prompt, and starts fresh if none exists. A newer-format session is skipped with a loud notice naming it, never silently traded for an older conversation. The "just get back to work" path |
-| `--resume` | lists saved sessions (newest first) in a picker showing the first user prompt, started time, model and message count, then resumes the chosen root's leaf. Newer-format rows render disabled as "newer session format". Cancelling or an empty list falls back to fresh |
+| `--resume` | lists saved sessions (newest first) in a picker showing the first user prompt, last-used time, model and message count, then resumes the chosen root's leaf. Newer-format rows render disabled as "newer session format". Cancelling or an empty list falls back to fresh |
 | `--resume <id\|name>` | reopens that exact saved transcript directly. Fails fast with a clear error if nothing matches, and with the version hint when the match is blocked behind a newer format |
 | `--session <name>` | resumes the session with that name, or creates one carrying it when the name is new. The repeatable path: the same command starts the work and returns to it. A held name on a newer-format transcript refuses instead of re-minting it, which would make a future upgrade's `--resume` ambiguous |
 
-`--resume` overrides `--continue`. It is parsed out of `argv` before the
-standard flag parser so its optional trailing id is not greedily consumed as a
-positional argument. `--session` is an ordinary flag by contrast: combining it
-with either `--resume` or `--continue` is a usage error, since it already means
-create-or-resume. A requested id or name resolves *before* the TUI opens, so a
-bad one fails with a clear message instead of silently starting fresh. For
-`--session` that check also rejects a name reaching a session by *id*, which
-would resume one the user never named.
+`--resume` overrides `--continue`, and combining `--session` with either is a
+usage error. A requested id or name resolves *before* the TUI opens, so a bad one
+fails with a clear message instead of silently starting fresh. For `--session`
+that check also rejects a name reaching a session by *id*, which would resume one
+the user never named. Flag parsing follows `features/cli.md`.
 
 Every resume path reopens the file with `session.Open` (head recovery as above),
 rebuilds state and replays history. `(*sessRec).restoreState` is the UI-free
@@ -455,56 +408,39 @@ half of that (rebuilt state and setting overrides, no replay), so a headless run
 resumes the same way without a front end. A failed transcript read during that
 rebuild surfaces as a resume warning in every front end instead of resuming
 silently empty. Later turns still fork from the writer's intact head.
-A rebuilt model is pushed back out too (`syncModelUI`): the registry's active
-entry (which preselects in `/model`) and the status line must name the model
-the session runs, not the config default. Without that, `/model` on the
-resumed model hits `SetModel`'s unchanged-key no-op while the bar keeps
-labelling another model.
+The rebuilt model is pushed back out to the registry and the status line, so
+both name the model the session runs rather than the config default.
 
 A one-shot run (`-p`) records its turn like any other, which is what makes
 `ajent -p "…"` and a follow-up `ajent -p "…" --continue` share one transcript.
-Startup routing weighs each prompt source in precedence order before it may
-refuse: the `-p` flag first, then positional arguments (`ajent "why did this
-fail"`), then piped stdin. A terminal pair still opens the TUI with any
-positional arguments seeded in as its first prompt. Without one, an explicit
-prompt runs headless like the flag and stdin beside it is never drained.
-Explicit but blank input (`-p "   "`, an all-blank pipe) refuses there as usage
-instead of spending a turn on whitespace. `--continue` and `--resume <id>` both
-compose with `-p`, but a bare `--resume` does not, because its picker needs a
-terminal, and the combination is a usage error rather than a hang. The same
-holds for a piped invocation without `-p`: the pipe becomes the prompt and the
-run goes headless, where no picker can open. A bare
-`--resume` there refuses with a usage error (exit code 1) instead of silently
-opening a fresh transcript beside the one it meant to resume. An empty workspace
-still starts one, matching the picker's own empty-list rule, since there is
-nothing to choose among. On exit the matching resume command (`--resume` plus the
-session's name, or its id when unnamed) is printed, so a conversation is never
-more than one command away.
+`--continue` and `--resume <id>` compose with `-p`, but a bare `--resume` does not:
+its picker needs a terminal, so headless it refuses with a usage error rather than
+silently opening a fresh transcript beside the one it meant to resume. Prompt
+source precedence and the remaining flag combinations follow `features/cli.md`. On exit the
+matching resume command (`--resume` plus the session's name, or its id when
+unnamed) is printed, so a conversation is never more than one command away.
 
 An **empty session** (abandoned before its first prompt) is deleted on exit: it
 has nothing to resume and would only be a dead picker row. A **named** session
 is exempt, since `--session` resumes by name. Deleting it would make the same
 command start over instead of returning to the work, and the picker labels it
-rather than showing an empty row. Siblings are left untouched.
+rather than showing an empty row. A session a live process serves is exempt as
+well, so a concurrent agent never loses its transcript. Siblings are left
+untouched.
 
 ## Deleting sessions
 
-Two flags retire a saved session, both terminal actions: they run before the TUI
-opens and exit, like `--version` and `--update`.
-
-| Invocation | Behaviour |
-|---|---|
-| `--delete <id\|name>` | removes that one transcript, resolved through the same `Find` as `--resume`. No prompt: the user named one session. A newer-format transcript resolves too (the only way to free its name from here), and a path inside the session directory also resolves so a `Damaged` transcript stays removable even though it never lists |
-| `--delete-old [days]` | lists every unnamed session unused for 28 days (or the given window), asks to confirm, then removes them, excluding newer-format sessions, while damaged transcripts never list and so are never swept |
+Two terminal actions retire a saved session before the TUI opens and exit, like
+`--version` and `--update` (`features/cli.md`, `features/sessions.md`). `--delete <id|name>` removes
+one transcript through the same `Find` as `--resume`, so a newer-format transcript
+resolves and a `Damaged` one resolves by path inside the session directory though
+it never lists. `--delete-old [days]` sweeps unnamed sessions unused for 28 days
+(or the given window) in `List`'s order. Only the sweep confirms: it prints the
+list first and reads a `y/N` answer, and an unreadable answer declines rather than
+deleting blind.
 
 A name is the signal that a session is worth keeping, so `--delete-old` never
-sweeps one. Unnamed sessions are the tail
-nothing resumes by hand, which is exactly what the sweep is for.
-
-Only the sweep confirms. `--delete` names one session explicitly and stays
-scriptable, and `--delete-old` can remove many at once, so it prints the list first
-and reads a `y/N` answer. An unreadable answer (no terminal, closed stdin)
-declines rather than deleting blind.
+sweeps one.
 
 ## Invariants
 
@@ -528,6 +464,10 @@ in the file.
 
 **6. Persistence failures never end the conversation.**
 
+**7. Every rebuild applies the newest compaction plan.** Context is assembled
+through one function for state rebuild, replay and measurement, so a recorded
+reduction replays identically no matter which path runs.
+
 ## Conventions
 
 Package-specific rules beyond the house style in `AGENTS.md`:
@@ -546,36 +486,25 @@ They were written by an earlier build and are never regenerated.
 That is the whole point. Every other test in this package writes a transcript to
 a `t.TempDir()` and reads it back in the same run, so renaming a persisted JSON
 field moves both sides together and the suite stays green while every session
-already on disk stops loading. Renaming `Stub.callId` and `Reduce.stripThinking`
-passes the entire rest of the repository's tests and fails only
-`TestFixtureSchema`.
+already on disk stops loading.
 
-So:
-**a change to any `json:` tag under `pkg/session` is a migration, not a rename.**
-If the corpus fails, the question is what happens to users' saved sessions, not
-how to update the fixture. Regenerating it to make a test pass throws away the
-only thing that was guarding the format.
+So: **a change to any `json:` tag under `pkg/session` is a migration, not a
+rename.** If the corpus fails, the question is what happens to users' saved
+sessions, not how to update the fixture. Regenerating it to make a test pass
+throws away the only thing that was guarding the format.
 
-Assertions on assembled context use a `digest` helper, one line per message
-summarising role, block kinds and a text prefix, compared against an inline
-`[]string`. Whole shape, so a silently added or dropped message fails, but the
-expectation lives in the test where a reviewer can judge it. Deliberately not
-golden files: a rendered blob makes `-update` a rubber stamp, because nobody can
-tell a safe regeneration from a regression.
-
-`pkg/compact` reads the same corpus across the directory boundary (both loaders
-are test-only, so the fixtures cannot be shared through an exported helper). Its
-`plan_replays_to_the_measured_size` case is the one that matters: `Before` and
-`After` are measured through the same `ContextMessages` the next request is
-built from, so a plan recorded differently from how it was measured fails.
+Assembled-context assertions compare a per-message `digest` (role, block kinds,
+text prefix) against an inline `[]string`, so the whole shape is checked while
+the expectation stays reviewable in the test. Deliberately not golden files: a
+rendered blob makes `-update` a rubber stamp. `pkg/compact` reads the same corpus
+across the directory boundary, and its replay case proves a plan recorded
+differently from how it was measured fails.
 
 ## Extending
 
 - **New entry type**: add a `Type` constant, its payload struct in `entry.go`,
-  and handle it where the transcript is consumed (state rebuild, replay,
-  resume).
+  handle it where the transcript is consumed (state rebuild, replay, resume) and
+  wire its read path into `openSession`. Reflect the schema in the entry-type
+  table above.
 - **Persist more of a session**: add a method on `Recorder` that appends an
   entry, keeping writes best-effort so recording failure cannot break a turn.
-
-Each new surface also needs its read path wired into `openSession`, and the
-schema change reflected in this doc's entry-type table.

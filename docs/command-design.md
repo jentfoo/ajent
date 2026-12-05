@@ -125,8 +125,8 @@ read paths.
 extension host can back it with its own protocol. It exposes notices and a
 markdown printer (`/help` renders through it), blocking interaction methods
 (pick from items, select from options, confirm yes/no, free-text input), a
-clipboard writer (the one write path behind `/copy`, see
-`clipboard-copy-feature.md`), read handles onto the model registry, agent
+clipboard writer (the one write path behind `/copy`, see `features/tui.md`),
+read handles onto the model registry, agent
 state, tool registry, command registry and resolved config, settings writers
 that save to a layer or record a session override, mutators that apply and
 persist model, reasoning and tool-set changes, a full re-read of the
@@ -174,26 +174,7 @@ so `/tools` selection opens free despite existing history.
 
 ### Built-ins
 
-| Command | Behaviour |
-|---|---|
-| `/help [question]` | bare: markdown list of commands and keybindings through `Console.Print`. With a question: one docs answer through the same seam, printing nothing itself |
-| `/usage` | render the session's token ledger as markdown (turns, input/output, per-model breakdown, with sub-agent spend called out when nonzero) |
-| `/copy` | copy the last agent response to the clipboard, including text plus tool call/result JSON verbatim. No agent messages yet is a notice |
-| `/model [name]` | resolve by name, or open the picker. `SetModel` announces the change as a notice and records a model-change entry, then the key is saved to the user config so a fresh start keeps it. A no-op when the key is unchanged (so nothing is rewritten), and its picker runs silent so only that one line lands (see `tui-design.md`) |
-| `/reasoning [level]` | report, or set/clear the level for capable models. A model with fewer than two options reports its situation inline and never opens a picker |
-| `/tools` | multi-select tool picker, grouped by source |
-| `/compact [instructions]` | shrink context toward the compaction threshold now, with the argument as the summariser's focus. Refused while a turn streams (`session-design.md`) |
-| `/mcp [connect\|disconnect\|logs\|reload] [name]` | bare prints the server table (state, transport, tool count, latency), verbs connect, disconnect, show logs and re-read `mcp.json` live (`mcp-design.md`) |
-| `/session [name]` | report the session's name, or set it. An invalid or conflicting name is a notice (see `session-design.md`) |
-| `/settings [section]` | two-level menu of rows showing value + source layer, each edited in place with save-to-layer (see `config-design.md`). Rows come in three kinds: enum from a fixed set, model picker, and integer with min/max validation for sub-agent settings. A currently impossible choice (Reasoning on a single-option model) renders grayed out with the reason, as does Reset overrides when nothing is overridden |
-| `/reload` | re-read `config.json`, `models.json`, `mcp.json` and `AGENTS.md` and re-apply them to the live session, refused while a turn runs. Newly discovered tools arrive disabled and startup-only keys are reported rather than applied (see `config-design.md`) |
-| `/agents [list\|stop <id>\|all]` | list every running/finished investigation, or cancel one by id (the bare number works) / all. Unknown verbs warn. Esc never cancels jobs, so this is the only stop path |
-| `/update` | reinstall ajent from the latest release in the background: resolves `@latest`, reinstalls when it differs, and reports updated-from/to, up-to-date or an error as a notice |
-| `/plan [goal]` | start the two-model plan → implement → review workflow: pick a planner, the active model implements (see `plan-design.md`) |
-| `/plan-stop` | end the workflow and restore the model and tool set `/plan` found |
-| `/plan-status` | report the phase, round and both models |
-| `/init` | survey the project and write `AGENTS.md` (see below) |
-| `/exit` | quit |
+The built-in commands and their behaviour are listed in `features/commands.md`.
 
 Registration goes through one helper in `pkg/app` that always calls
 `RegisterBuiltins` first and then any feature commands. Feature registration
@@ -207,70 +188,42 @@ choice under its own title rather than reimplementing the list.
 
 ### `/init`: the project survey
 
-`/init` is the one command whose work outlives its handler. `initController`
-(`init.go`) starts the survey on its own goroutine and returns immediately, so a
-run that takes minutes never stalls the pump. It is refused while a turn streams
-and while another survey is in flight. `Esc`/`Ctrl+C` cancels one, stopping the
-children **it** spawned by id via `Options.Started`, never `StopAll`, because
-the user may have started a turn during the survey whose own investigations must
-survive (a returning `Poll` does not end a job). A duration ceiling bounds the
-whole run so a wedged child cannot hold the single survey slot until restart. A
-spent ceiling reports `ErrSurveyTimedOut`, which the controller treats like an
-abort: stop the survey's remaining children by id, then tell the user.
+`/init` is the one command whose work outlives its handler: the survey runs on its
+own goroutine and returns immediately, so a run that takes minutes never stalls the
+pump. It is refused while a turn streams and while another survey is in flight.
+`Esc`/`Ctrl+C` stops only the children **it** spawned (by id via `Options.Started`,
+never `StopAll`), because a turn started during the survey may have investigations
+that must survive.
 
-**Slicing.** The agent count scales with the tree size, and top-level
-directories are bin-packed largest-first into the least loaded buckets, so a
-repository whose code all lives under `pkg/` still divides its work instead of
-handing one agent everything. A directory larger than one slice's share is
-replaced by its own children first. Files already read by stage 1 and the build
-agent are dropped, and loose files left at a level collapse into one named unit.
+`pkg/projinit` does the work and spends no model tokens: it runs the real `read`,
+`agent_start` and `agent_poll` tools through `Registry.Lookup` and collects their
+genuine call + result pairs (the same `agent.InjectPair` mechanism `@` references
+use), with sub-agent tools checked against the enabled set before anything spawns.
+It returns an `agent.Input` whose `Before` is the survey and whose `Text` is the
+distillation instruction (`prompt-design.md` owns the wording). The controller hands
+it to the pump as a pre-assembled input, which skips `@` expansion and uses its rest
+field as a short echo label. Everything after is the ordinary prompt path. The model
+writes `AGENTS.md` with the `write` tool, so the permission barrier gates it exactly
+as it gates any other write, with no `tools.WithUserInitiated`. A survey that cannot
+run reports *why* as distinct errors, never one "unavailable".
 
-`pkg/projinit` does the work and spends no model tokens: it runs the real
-`read`, `agent_start` and `agent_poll` tools through `Registry.Lookup`,
-collecting their genuine call + result pairs (the same `agent.InjectPair`
-mechanism `@` references use). One deliberate exception tempers that Lookup:
-sub-agent tools are checked against the enabled set before anything spawns.
-Unlike a staged shell line, `/init` implicitly spends provider tokens on child
-turns, so a user who disabled the "subagents" group gets those children reported
-as disabled rather than spawned anyway. What comes back is an `agent.Input`
-whose `Before` is that survey and whose `Text` is the distillation instruction
-(`prompt-design.md` owns the wording). The controller hands it to the pump as a
-pre-assembled input, which skips `@` expansion and uses its rest field as a
-short echo label, and everything after is the ordinary prompt path: steer queue,
-plan hooks, ledger seeding, turn start. The model then writes `AGENTS.md` with
-the `write` tool, so the permission barrier gates it exactly as it gates any
-other write, with no `tools.WithUserInitiated`, which would bypass the gate. A
-survey that cannot run reports *why*: a missing `read`, missing or disabled
-`agent_*`, spawns that were refused, and an existing `AGENTS.md` that could not
-be read are distinct errors, never one "unavailable".
-
-**Call ids carry a run number.** The uniqueness contract for host-run tool
-calls and what a repeated id costs are specified in `agent-loop-design.md`.
 Re-running `/init` is the advertised regenerate path, so a fresh controller per
-process seeds its runner above any survey ids replayed from the transcript,
-mirroring how `@` references are seeded.
-
-Instructions are read once at startup, so a freshly written file applies on the
-next start. `initWatch` is armed by the pump (arming it from the survey
-goroutine could be consumed by a turn already running) and reports once the
-file's stamp actually moves, which also covers coarse-mtime filesystems. It
-stays armed across turns that wrote nothing, so a survey queued behind a
-running turn still reports, and stays quiet when the write was denied.
+process seeds its runner above any survey ids replayed from the transcript
+(`agent-loop-design.md`). Instructions are read once at startup, so a freshly written
+file applies on the next start. `initWatch` is armed by the pump, never the survey
+goroutine, so it cannot be consumed by a turn already running. It reports once the
+file's stamp actually moves, stays armed across turns that wrote nothing and stays
+quiet when the write was denied.
 
 ### `/update`: self-update
 
-The handler spawns one goroutine and returns immediately so a slow network
-fetch never blocks the pump, and `Notify` is safe from any goroutine, so the
-result lands as a notice when it finishes. A repeat while one runs just starts
-another install of the same latest version. Shared logic lives in
-`pkg/version` next to the build version it compares against: resolve latest,
-install only when it differs, report failure as an error notice.
-
-The `--update` flag is the opposite surface: it runs the same update in the
-**foreground** at startup and exits after printing the result, never opening a
-TUI or starting a session. Both surfaces report through `UpdateResult.Notice`,
-and neither writes to the transcript nor reaches the model, because an update
-is a build concern, not conversation content.
+The handler spawns one goroutine and returns immediately so a slow network fetch
+never blocks the pump, and the result lands as a notice when it finishes. Shared
+logic lives in `pkg/version` next to the build version it compares against. The
+`--update` flag is the opposite surface: the same update in the **foreground** at
+startup, exiting after printing the result without opening a TUI or starting a
+session. Neither surface writes to the transcript nor reaches the model, because an
+update is a build concern, not conversation content.
 
 ### `/tools` and the enabled set
 
@@ -294,7 +247,7 @@ plan scope is explicit, user-initiated, and restored on every exit path.
 Widening the set changes the tool block and therefore busts the prompt cache
 (worth a one-line notice). `/tools` groups rows by `Registry.Source` (builtin,
 an MCP server name, an extension name) with a dim header row between groups.
-Picker key handling is specified in `tui-design.md`.
+Picker key handling is specified in `features/tui.md`.
 
 ## Shell mode (`!`)
 
@@ -399,110 +352,57 @@ Flush consumes them, so this holds even while a flush is blocked on one.
 ## Completion
 
 Two presentations, one mechanism. `CompleteStyle` picks between them per cursor
-position, so a source decides how each of its contexts reads:
-
-| Context | Presentation |
-|---|---|
-| `/` at a line start, and a command's arguments | **menu** — opens as you type, `↑`/`↓` pick, `Tab`/`Enter` accept |
-| `@` anywhere, and a `!` / `!!` line | **Tab-driven** — nothing until `Tab`, which fills the common prefix |
-
-The split is the size of the vocabulary. A command set is small, closed and
-worth advertising, so its menu is how you learn what exists. The filesystem is
-neither, and a directory that pops a list on every keystroke was what made the
-arrows unusable for editing.
+position: `/` at a line start and a command's arguments get a **menu** that opens as
+you type, while `@` anywhere and a `!` / `!!` line are **Tab-driven**, filling the
+common prefix and nothing else. The split is the size of the vocabulary: a command
+set is small, closed and worth advertising, the filesystem is neither. Key handling
+for an open menu is specified in `tui-design.md`, and the completion keys for both
+presentations in `features/tui.md`.
 
 The completion model pairs a replacement text with an optional label, detail and
 score. The `Completer` interface answers one query: given the buffer and cursor,
 it returns where accepted text should start replacing from plus the candidate
-items. It must not call back into the UI.
+items. It must not call back into the UI. A menu is re-queried on every keystroke
+under the UI lock, so `Menu` is a promise that the source answers promptly and never
+re-enters the UI. A source that cannot must use `Async`, which routes the query off
+the key loop and drops the result when a newer Tab superseded it or the buffer moved
+on while it ran. Menu contexts are synchronous by contract.
 
-A path or shell query may take time (a slow directory listing, a subprocess), so
-`CompleteStyle.Async` routes it off the key loop and applies the result when it
-lands. A result is dropped when a newer Tab superseded it or the buffer moved on
-while it ran, so a slow listing can never rewrite text the user has since
-edited. Menu contexts are synchronous by contract.
-
-### Menu rules
-
-A menu is re-queried on every keystroke under the UI lock, so `Menu` is a
-promise that the source answers promptly and never re-enters the UI. A source
-that cannot must use `Async` instead. Key handling for an open menu (cycling,
-accept versus submit-as-typed so an open menu never swallows a send,
-dismissing) is specified in `tui-design.md`.
-
-### Tab rules
-
-The tab-driven overlay holds no selection and consumes no keys beyond `Tab`.
-`Tab` fills in the candidates' longest common prefix and stops there, never
-guessing past an ambiguity (bash's behaviour), so a lone candidate completes in
-full. A `Tab` that cannot advance lists the remaining candidates as passive dim
-rows instead of inserting anything, and everything else reaches the editor
-untouched.
-
-### `command.Completer`
-
-The aggregating completer sources commands from the registry and paths from
-`refs.Index`. `/` at line start offers command names, and past the first space it
-delegates to the matched command's `Complete`. `@` anywhere offers workspace
-paths. The `@` token's
-start scans back over escaped breaks (a `\` before a space or tab), so a
-completed name still classifies as a path instead of splitting at its own
-space.
-
-One `classify` call decides which of those the cursor is in, and both `Complete`
-and `Style` dispatch on its result, so how a context presents can never disagree
-with the query that then runs. It returns a `completeCtx` carrying the grapheme
-cells, the clamped cursor and where the context begins, which every branch
-slices rather than rescanning the buffer.
+`command.Completer` aggregates commands from the registry and paths from
+`refs.Index`: `/` at line start offers command names, past the first space it
+delegates to the matched command's `Complete`, and `@` anywhere offers workspace
+paths. The `@` token start scans back over escaped breaks, matching `Parse`, so a
+completed escaped name still classifies as one path. One `classify` call decides
+which context the cursor is in, and both `Complete` and `Style` dispatch on its
+result, so how a context presents can never disagree with the query that then runs.
+A leading `!` routes the whole line to shell completion, so an `@` inside it stays
+the literal text bash will receive. Shell command names complete against a
+non-interactive `bash -c 'compgen -abck'` looked up once with a timeout, and shell
+paths complete through the same `refs.Index` the `@` refs use, so one read-per-step
+listing serves both surfaces. Quoting, escapes and variable expansion are not
+handled: the token under the cursor completes as-is.
 
 `NewPathCompleter` is the narrow sibling: an `@`-token-only source for free-text
 surfaces that take no commands or shell line, such as the approval dialog's
 allow/deny reason. It answers through the same `atComplete` core on the same
-`refs.Index` as the prompt completer, and a parity test pins the two equal on
-every `@` shape (workspace-relative, `../`, `~/` and absolute), so a free-text
-surface can never answer differently than the prompt would.
-
-### Shell completion
-
-A leading `!` routes the whole line to shell completion, so an `@` inside it stays
-the literal text bash will receive rather than a workspace ref.
-
-- **Command names.** The first word of the line, and of each piped or grouped
-  segment, completes against what a non-interactive `bash -c 'compgen -abck'`
-  reports (builtins, keywords and PATH), looked up once with a timeout. A
-  multi-line `!` block stages as one run, so every line of it gets the same
-  treatment: a newline starts a command like any separator. An empty token offers
-  nothing rather than every command on the system, and an unavailable bash yields
-  no command names.
-- **Paths.** Everything else, plus any first word containing `/`, completes through
-  the same index used for `@` refs, so one read-per-step listing serves both
-  surfaces. Quoting, escapes and variable expansion are not handled: the token
-  under the cursor completes as-is.
+`refs.Index` as the prompt completer, and a parity test pins the two equal on every
+`@` shape, so a free-text surface can never answer differently than the prompt would.
 
 ## `@` file references
 
 ### Parse (`refs/parse.go`)
 
 `Parse(text)` returns `Ref{Path, Start, End, Note}`. `Note` carries any existing
-size/line measurement absorbed into the token.
-
-`@` matches only at a word boundary (start of line, or after whitespace, `(`,
-`[`, a backtick or a quote) so `email@example.com` is prose. The path token
-stops at whitespace or trailing punctuation, though a final `.` and `:` stay
-inside the token because dotted names and `x:y` need them. A closing `]`
-stays in the token when it closes an earlier `[` there, keeping bracketed
-names like `weird[1]` whole, and ends the path otherwise so prose brackets
-(`[see @f.go]`) still terminate. Whether they ended a sentence is decided at
-expand time. A `\` escapes the next byte, keeping it inside the token, and
-`Ref.Path` carries the unescaped path the token names. `escapePath` writes
-every escape Parse removes (token terminators plus the backslash itself), so an
-offered name round-trips through Parse whole. Every rebuilt `@path` goes
-through `escapePath`, which is what keeps an annotated escaped reference
-re-parsing whole. The annotation shape is matched strictly: a trailing `(...)` is
-absorbed only when it contains a digit or a known kind word (`binary`,
-`image`, `special`, `dir`, `lines`) and is made of the allowed tokens
-(digits, `b`/`kb`/`mb`, the kind words), so ordinary parenthetical prose after
-a path is never eaten.
+size/line measurement absorbed into the token. `@` matches only at a word boundary
+(start of line, or after whitespace, `(`, `[`, a backtick or a quote), so
+`email@example.com` is prose. The path token stops at whitespace or trailing
+punctuation, but keeps a final `.` and `:`, a closing `]` that closes an earlier
+`[`, and any byte a `\` escapes, so dotted, `x:y` and bracketed names stay whole
+and `Ref.Path` carries the unescaped path. A trailing `(...)` is absorbed as an
+annotation only when it strictly matches the size/kind shape, so ordinary
+parenthetical prose after a path is never eaten. `escapePath` writes every escape
+Parse removes, so an offered name round-trips through Parse whole, and every
+rebuilt `@path` goes through it.
 
 ### Expand (`refs/expand.go`)
 
@@ -538,7 +438,7 @@ per-component resolution would change results for patterns that already match.
 The executed plan runs in document order, so injected reads appear in the same
 order as the prose that named them.
 
-Because planning no longer reads, the tracker cannot dedupe within one expansion
+Because planning does not read, the tracker cannot dedupe within one expansion
 (nothing has been observed yet), so **the plan dedupes by resolved path itself**
 and `Run` re-checks `Unchanged` per injection before executing it. Every output
 a mention can produce guards on that same dedupe (read, listing, annotation,
@@ -585,25 +485,16 @@ rather than appending a second one.
 ### Index (`refs/index.go`)
 
 `Index` never walks the workspace tree: every `@` query lists only the single
-directory under the cursor, so completion is one cheap `ReadDir` however large
-or slow the filesystem. A bare `@` (or a partial name like `@ma`) offers the
-root's immediate children. Drilling through a trailing `/` (`@src/`, `@pkg/r…`)
-descends one level at a time, never a recursive walk, which is what made `@`
-block input after typing in a large repo. The dependency/VCS skip list still
-applies per directory. A `~` or `~/…` query completes within the user's home
-directory instead, offered back with the leading `~` kept in each candidate so
-accepting a home path inserts one that expands. A `./` query keeps its prefix,
-and an absolute `/…` path completes anywhere on the filesystem. All three keep
-their leading form so accepting inserts a usable path.
-Ranking is (a) already in the conversation (`Tracker.Records()`), (b) recent
-mtime, (c) fuzzy score (reusing `tui.MatchScore` rather than a second
-implementation). Directories complete with a trailing `/` and keep completing.
-A name a bare token could not survive (a space, trailing punctuation) is
-offered backslash-escaped (`my\ notes.txt`) so accepting inserts a form Parse
-re-expands, with the listing label staying bare so it still shows the real
-file. The query is read unescaped, so an accepted name keeps completing at the
-next level, and the shell surface inserts raw names instead: quoting is
-bash's own business.
+directory under the cursor, descending one level at a time, so completion is one
+cheap `ReadDir` however large or slow the filesystem. The dependency/VCS skip list
+still applies per directory. A `~`/`~/…`, `./` or absolute query completes within
+its own root and keeps its leading form in each candidate, so accepting inserts a
+path that expands. Ranking is (a) already in the conversation (`Tracker.Records()`),
+(b) recent mtime, (c) fuzzy score (reusing `tui.MatchScore` rather than a second
+implementation). Directories complete with a trailing `/` and keep completing. A
+name a bare token could not survive is offered backslash-escaped, with the listing
+label staying bare, so accepting inserts a form Parse re-expands. The shell surface
+inserts raw names instead, since quoting is bash's own business.
 
 ### Measure
 

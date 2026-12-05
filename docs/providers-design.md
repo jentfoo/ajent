@@ -99,16 +99,13 @@ sent:
   placeholder instead of failing the request. Consecutive placeholders collapse
   to one, and every role downgrades the same way, so a transcript-resumed
   assistant image never reaches a builder that would reject it.
-- **Inline thinking recovery** for reasoning chat-completions models: when a
-  turn desyncs mid stream the reasoning tail can arrive on the content channel
-  still carrying its close tag. `Prepare` splits such text back into thinking
-  and text blocks, with a close tag that has no opening tag opening the region
-  at the previous boundary. Servers that render history through the model chat
-  template parse those markers themselves, and one stray tag makes them re-emit
-  the message for every later assistant turn, multiplying the real prompt far
-  past what the estimator counted. Recovered blocks then flow through the normal
-  retention, degradation and replay handling, so each model keeps or drops the
-  reasoning as it needs. The transcript stays verbatim.
+- **Inline thinking recovery** for reasoning chat-completions models: a turn
+  that desyncs mid stream can deliver the reasoning tail on the content channel
+  still carrying its close tag, and `Prepare` splits it back into thinking and
+  text blocks. One stray tag makes template-rendering servers re-emit the
+  message on every later assistant turn, far past what the estimator counted.
+  Recovered blocks flow through the normal retention, degradation and replay
+  handling. The transcript stays verbatim.
 - **Cross-model degradation** keyed on each message's `Origin` (provider +
   dialect + model, stamped at append and rebuild, never written to the
   transcript). A message whose origin differs from the target is untrusted:
@@ -150,14 +147,10 @@ all driven by their capability gates.
 Tool definitions gate the same way: `ToolSchema.Deferred` and `.Grammar` and a
 result's `AddedToolNames` are builder inputs, never agent-loop state, and every
 dialect ignores them without its capability flag. The producer surface is the
-tool's own `Schema()` (registry and sub-agent toolsets pass `Deferred`/`Grammar`
-through) and `ToolResult.AddedToolNames`, which the loop copies onto the
-transcript block, and no built-in tool declares either today. Kimi mode adds a
-chat-completions serialization: tools a result loaded leave the top level list,
-a bare system message re-offers their schemas at each load point on its own
-`tools` field rather than the request's top-level key (which stays the immediate,
-never-loaded set), and an empty list stays present when everything was loaded,
-because some endpoints require the key once tool calls exist in history.
+tool's own `Schema()` and `ToolResult.AddedToolNames`, which the loop copies
+onto the transcript block. Kimi mode re-offers loaded tool schemas at each load
+point on its own `tools` field, keeping the request's top-level list the
+immediate, never-loaded set.
 
 `Prepare` never writes through its input: clean stages return the caller's list
 untouched and only a real edit materializes copies, with the origin stamp cloning
@@ -253,8 +246,8 @@ denominator, auto-compaction never fires, and Anthropic gets `max_tokens: 0`.
 
 A declared `input` list feeds resolution rather than describing it. Discovery
 reports vision only as modalities (llama.cpp, LM Studio), so naming `image`
-must set the image capability or those models could never receive one; compat
-stays the escape hatch for a declaration an endpoint contradicts.
+must set the image capability or those models could never receive one, and
+compat stays the escape hatch for a declaration an endpoint contradicts.
 
 `api` and `baseUrl` are settable per model as well as per provider, so one
 gateway serving two dialects is one provider entry. Dialect and endpoint are
@@ -272,7 +265,7 @@ families must not add per-check casing. Whether a model reasons at all comes
 from the flavor baseline, an explicit per-model entry, or openrouter's discovery
 response. Hosted
 openai-completions flavors default it on because their model lists cannot say
-otherwise and nearly every model they serve today reasons. A per-model entry can
+otherwise and reasoning is the norm across those catalogs. A per-model entry can
 turn it back off for one that does not. Detection runs only for
 chat-completions, and anthropic and responses providers are not detected.
 
@@ -348,11 +341,11 @@ the tool result, which is the convention there.
 **Retention** is what the user configures, applied at request build time only.
 The transcript always holds everything.
 
-- `none` — strip entirely.
-- `lastTurn` — keep the most recent assistant message.
-- `wholeTurn` — keep the current tool calling turn, strip completed turns. The
+- `none`: strip entirely.
+- `lastTurn`: keep the most recent assistant message.
+- `wholeTurn`: keep the current tool calling turn, strip completed turns. The
   default unless the flavor declares otherwise.
-- `all` — never strip for policy reasons.
+- `all`: never strip for policy reasons.
 
 The default resolves per model: an unset policy takes
 `Capabilities.RetainDefault` when the flavor declares one, else `wholeTurn`.
@@ -743,9 +736,7 @@ reasoning on turns without tool calls.
 ### llama.cpp
 
 - Stream usage is asked for like every completions endpoint, with no `/props`
-  probing: builds before upstream b6508 ignore the key and report usage on the
-  final chunk anyway, and b6508 (which made reporting conditional) honours it.
-  A build that rejects the key takes the shared runtime downgrade.
+  probing. A build that rejects the key takes the shared runtime downgrade.
 - `/tokenize` is exact, local and cheap, so it is the one tokenizer used freely.
 
 ### lm-studio
@@ -855,29 +846,21 @@ than a silent mismatch.
 handed to an injected `sleep`, and timeout paths fire through injected timers
 ordered against the read with no polling.
 
-**Cross-dialect parity** is pinned separately, in `contract_test.go`. The
-per-dialect suites above each prove one adapter reads its own vendor correctly,
-but none of them prove the three agree. The contract matrix does:
+**Cross-dialect parity** is pinned separately, in `contract_test.go`.
 `testdata/contract/` holds each dialect's encoding of the *same* logical
 exchange, and every scenario asserts the normalised outcome (accumulated text,
 thinking, tool name and decoded arguments, stop reason, input, output and
 reasoning tokens) is identical across anthropic, responses and chat-completions.
 
 Two things are deliberately **not** compared, because they differ by design and
-comparing them would encode a false contract:
+comparing them would encode a false contract: **event ordering** (anthropic
+reports usage up front, chat-completions last, so the matrix compares the
+distinct set of event kinds) and **tool call ids** (derived per dialect on
+purpose, while a result still answering its call is asserted on the built body
+of all three builders).
 
-- **Event ordering.** Anthropic reports usage up front, chat-completions reports
-  it last. That is a real difference in when a number arrives, not in the
-  vocabulary, so the matrix compares the distinct set of event kinds and not the
-  sequence.
-- **Tool call ids.** `normalizeCallID` derives them per dialect on purpose. What
-  must hold is that a result still answers its call, which
-  `TestContractRequestParity` asserts on the built body of all three builders
-  using a deliberately awkward `call|item` id that every dialect has to rewrite.
-
-The contract fixtures are separate from the per-dialect ones on purpose: those
-are shared by many call sites with their own assertions, so editing them to make
-payloads line up would leak one test's needs into unrelated tests.
+The contract fixtures are separate from the per-dialect ones on purpose, so one
+test's needs never leak into unrelated tests.
 
 ## Traps
 

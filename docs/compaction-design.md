@@ -44,17 +44,16 @@ recorded on the `compaction` entry and replayed on every context rebuild.
 `pkg/session` owns the schema and the replay (it already owns assembly) while
 `pkg/compact` computes the plan. No import cycle: `compact -> session -> agent`.
 
-The reduction plan records, per tool result to replace or elide by call id, a
-**stub**: either `Text` swaps the content outright for a marker or `Limit`
-elides it to that many bytes, with exactly one of the two set. The plan as a
-whole carries those stubs, the message entry ids dropped outright, whether
-thinking is stripped from the kept region, and the message count for the notice.
-New entries record none of the first three, and replay still honours them for
-older transcripts. Schema details live in
-`session-design.md`.
-
-A stub's limit rather than an inlined replacement string keeps the JSONL small:
-assembly re-elides from the original bytes with `tools.Elide`.
+The reduction plan is a per-entry record of what a rebuild applies: for each
+tool result to replace or elide by call id, a **stub** that either swaps the
+content for a marker or elides it to a byte limit (exactly one of the two), plus
+the message entry ids dropped outright, whether thinking is stripped from the
+kept region, and the message count for the notice. New entries record none of
+the first three, and replay still honours them for older transcripts. An elide
+is recorded as a byte limit rather than an inlined replacement string, so the
+JSONL stays small and assembly re-elides from the original bytes with
+`tools.Elide`. The payload structs (`CompactionData`, `Reduce`, `Stub`) live in
+`pkg/session`.
 
 Only the **newest** compaction is applied. `pkg/compact` therefore recomputes
 every stage over the whole branch on each run, so the newest plan is always
@@ -62,8 +61,8 @@ cumulative: each run seeds its result from the prior plan and recomputes over
 the region actually in context. A summary-only prior is first resolved to an
 explicit `FirstKeptEntryID`, because carrying it into a newer entry would re-cut
 at the new entry's own position and drop everything between the two.
-Reduction-replay is a session invariant, covered in "Compaction reductions
-replay" in `session-design.md`.
+Replaying those older plans is a session invariant, exercised through the one
+assembly function below.
 
 ### The recorded plan is inert
 
@@ -105,38 +104,32 @@ Two things it fixes by construction:
 
 ## The reduction pass (free)
 
-`spanStubs` runs over the region still in context and returns replacements for
-the summariser to read. Detection is wide and emission is narrow: rules look at
-the whole region, including the verbatim band, but a replacement is only emitted
-for a result *before* the band. Narrowing detection instead would blind the best
-rules, since a read superseded by a later read inside the band would look like
-the newest copy of that file. Narrowing emission is what keeps the band exact.
+The pass runs over the region still in context and returns replacements for the
+summariser to read. Detection is wide and emission is narrow: rules look at the
+whole region, including the verbatim band, but a replacement is only emitted
+for a result *before* the band. Narrowing detection would blind the best rules,
+since a read superseded by a later read inside the band would look like the
+newest copy of that file. Narrowing emission is what keeps the band exact.
 
 - **Failed results** become a one-line stub naming the tool and keeping the
-  first line of the result. The model already reacted to the failure, so the bytes
-  are dead weight, and a barrier denial reason survives in that line. There is
-  no age qualifier: the band already protects recent work.
+  first line of the result, so a barrier denial reason survives there. No age
+  qualifier: the band already protects recent work.
 - **Superseded reads** keep the newest *successful* one and mark the rest when
-  the same canonical path has more than one successful read. Supersession is a
-  claim about file state, so only a successful result makes it true: a failed or
-  denied access counts as absent (its own result already carries the failure
-  marker). Detected from the transcript, not the read tracker. Paths are
-  canonicalised so keys match the file tools.
+  the same canonical path has more than one successful read. Only a successful
+  result proves file state, so a failed or denied access counts as absent.
+  Detected from the transcript, not the read tracker.
 - **Superseded edits**, position-aware: only an edit whose call precedes a
-  *later successful* wholesale `write` to that path is marked. Each write
-  records its branch index, so an edit that lands after the rewrite (building on
-  it) is kept. A failed or denied write proves nothing about file state and
-  supersedes nothing. Ordering matters, not just the presence of a write.
-- **Repeated output** keeps the first copy and marks the rest. The key includes
-  the producing call's name and canonical path as well as its text, so two
+  *later successful* wholesale `write` to that path is marked. An edit that
+  lands after the rewrite is kept. Ordering matters, not just the presence of a
+  write.
+- **Repeated output** keeps the first copy and marks the rest, keyed by the
+  producing call's name and canonical path as well as its text, so two
   distinct results that happen to share bytes are not collapsed.
 
-The markers are worded to explain themselves, naming what the elided result was.
-The summariser then needs no instruction about what it is looking at.
-
-Thinking is not stubbed. It is simply left out of the transcript, which costs a
-few percent of the input and removes a whole class of confusion about whose
-reasoning is being read.
+The markers are worded to explain themselves, naming what the elided result
+was, so the summariser needs no instruction about what it is looking at.
+Thinking is not stubbed: it is simply left out of the transcript, which removes
+any confusion about whose reasoning is being read.
 
 ## The cut and the summary
 
@@ -188,53 +181,45 @@ trigger decides is whether compaction runs at all.
 ### Summarisation
 
 One call on the **active session model**. The request carries the dedicated
-summariser system prompt, then one user message: the serialised span (each
-result clipped), an optional prior summary when merging, the six-section format
-spec, and an optional focus line. That focus is either the user's
-`/compact <instructions>` or, on an automatic run, a caller-supplied default
-through `compactor.focus`. That is how a plan phase keeps its summary on
-implementation work or review findings. An explicit `/compact <instructions>`
-always wins. The exact wording lives in `prompt-design.md`. `MaxTokens` is
-bounded so a merged checkpoint is never amputated and never exceeds what it
-replaces (the prior summary plus the new span). A blank response is a failure,
-not a legitimate no-op, and so is a truncated one: the drain rejects a
-max_tokens stop reason before any text escapes, so an incomplete checkpoint can
-never be recorded or replayed.
+summariser system prompt, then one user message: the serialised span, an
+optional prior summary when merging, the six-section format spec, and an
+optional focus line. The focus is the user's `/compact <instructions>`, else a
+caller-supplied default on an automatic run. An explicit `/compact
+<instructions>` always wins. The exact wording lives in `prompt-design.md`.
 
-A reply missing any of the six section headers gets one bounded retry. Still
-missing them, it records anyway with a warning riding `Result.Warnings`, the
-same surface as replay warnings. A defective checkpoint is never worth failing
-the fold for, but its silence would let it persist through every later turn.
-
-Serialising flattens history to text, with one labelled line per message and
-tool calls named by their argument and results inlined. This is what makes "do
-NOT continue the conversation" hold and sidesteps tool-pairing validation on the
-summarisation request entirely.
-
-Everything flattened this way is untrusted text inside a trusted frame: file
-reads and shell output can quote any tag, including the ones closing the blocks.
-Every render therefore escapes the three close-tag literals
-(`session.EscapeTagLiterals`, idempotent) in `<conversation>`,
-`<previous-summary>` and replay's `<summary>`, while summaries are stored raw:
-record-time canonicalisation undoes any escapes a model copied out of an earlier
-render, so merging never double-escapes and pre-existing summaries need no
-migration. See "Framing integrity" in `prompt-design.md`.
-
-A single merged call covers the span from the prior cut to the band. When even
-the tightest clip leaves the prompt over the model window, the oldest entries
-are dropped from the prompt and folded in first by a chained call, so no message
-is cut from context without reaching the summary. A span that cannot be covered
-even that way fails the run. One call degrades better on the small local models
-`ajent` supports than any split-turn scheme would, and the `<summary>`
-user-message re-injection is what keeps a cut that lands mid-turn valid.
+- **Serialising flattens history to text**, one labelled line per message.
+  This is what makes "do NOT continue the conversation" hold and sidesteps
+  tool-pairing validation on the summarisation request entirely.
+- **Everything flattened is untrusted text inside a trusted frame.** Every
+  render escapes the three close-tag literals in `<conversation>`,
+  `<previous-summary>` and replay's `<summary>`, while summaries are stored
+  raw: record-time canonicalisation undoes any escapes a model copied out of an
+  earlier render, so merging never double-escapes and pre-existing summaries
+  need no migration. See "Framing integrity" in `prompt-design.md`.
+- **`MaxTokens` is bounded** so a merged checkpoint is never amputated and,
+  past a small floor, never exceeds what it replaces (the prior summary plus
+  the new span). A blank
+  response is a failure, not a legitimate no-op, and so is a truncated one: the
+  drain rejects a `max_tokens` stop reason before any text escapes, so an
+  incomplete checkpoint can never be recorded or replayed.
+- **A reply missing any of the six section headers** gets one bounded retry.
+  Still missing them, it records anyway with a warning riding
+  `Result.Warnings`, the same surface as replay warnings.
+- **A single merged call covers the span from the prior cut to the band.** One
+  call degrades better on the small local models ajent supports than any
+  split-turn scheme would. When even the tightest clip leaves the prompt over
+  the model window, the oldest entries are dropped from the prompt and folded
+  in first by a chained call, so no message is cut from context without
+  reaching the summary. A span that cannot be covered even that way fails the
+  run.
 
 The summariser's own usage folds into the session ledger so `/usage` counts it.
 
 Nothing else is needed to make compaction phase-aware. It already plans against
 the live head's branch, and under the plan workflow that branch *is* the phase
 (see `plan-design.md`), so the cut point cannot wander outside it. There is no
-minimum cut, no segment-aware entries, and no summary that has to masquerade as
-a phase seed.
+minimum cut, no segment-aware entries, and no summary that has to masquerade
+as a phase seed.
 
 ## Triggers
 

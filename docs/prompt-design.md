@@ -151,13 +151,13 @@ not this block.
 
 ### Parts, in order
 
-```
-1. Opening sentence         — how the agent works, domain- and tool-neutral.
-2. Guidelines               — two static bullets, no tool-derived content.
-3. Environment facts        — working directory, platform and day-granular date.
-4. Project instructions     — `~/.ajent/AGENTS.md`, then `<cwd>/AGENTS.md`, when each exists.
-5. Extension snippets       — caller-supplied, blank-line separated, and sub-agents inject their contract here.
-```
+1. **Opening sentence**: how the agent works, domain- and tool-neutral.
+2. **Guidelines**: two static bullets, no tool-derived content.
+3. **Environment facts**: working directory, platform and day-granular date.
+4. **Project instructions**: `~/.ajent/AGENTS.md`, then `<cwd>/AGENTS.md`, when
+   each exists.
+5. **Extension snippets**: caller-supplied, blank-line separated, and sub-agents
+   inject their contract here.
 
 Parts 1 and 2 together are ajent's default prose guidance. An operator can
 replace them with `agent.systemPrompt` in config (or `--system`) when they want a
@@ -181,19 +181,12 @@ the enabled toolset.
 
 ### Environment facts
 
-The header describes where the agent is and what it can see, not machine trivia.
-Shell, git status and a directory listing are deliberately omitted. A listing
-would change whenever the workspace changes, breaking cache stability, and the
-model discovers files with its tools instead. Empty values drop their line
-rather than emitting `unknown`:
-
-```
-Working directory: /path
-Platform: linux/amd64       # only when known
-Date: 2026-08-10            # day granularity — the one thing that changes per day
-```
-
-Every input is fixed at startup, so only a date rollover varies within a
+The header describes where the agent is and what it can see, not machine trivia:
+working directory, platform (only when known) and the day-granular date. Shell,
+git status and a directory listing are deliberately omitted. A listing would change
+whenever the workspace changes, breaking cache stability, and the model discovers
+files with its tools instead. Empty values drop their line rather than emitting
+`unknown`. Every input is fixed at startup, so only a date rollover varies within a
 session: that is the cache-stability contract.
 
 ### Composition invariants
@@ -218,21 +211,9 @@ prose `Description()` and JSON Schema parameters (derived from struct tags) to
 the request's `Tools` list. Only tools whose state is Enabled are sent.
 
 The description is full sentences, not a one-line snippet. It states plainly
-anything that changes how the model should use the tool:
-
-- `read`: returns line-numbered text and refuses binary files, with
-  offset/limit paging.
-- `bash`: runs in the session working directory. Output is truncated with the
-  full log spilled to a file and timeout overrides the default. One shell
-  process per call, no persistent `cd`. May end with a startup-probed list of
-  common commands, framed as a fallback.
-- `write`: creates or overwrites files, making parent directories, and an overwrite
-  reports what it displaced as a diff.
-- `edit`: text replacement that applies atomically or not at all. Non-exact text
-  may still resolve through guarded match tiers, which the result names.
-
-The `agent_*` sub-agent tools carry their whole contract in the description
-because a model that learns them by trial burns a round trip each.
+anything that changes how the model should use the tool. The `agent_*` sub-agent
+tools carry their whole contract in the description because a model that learns
+them by trial burns a round trip each.
 
 There is deliberately **no "Available tools" list inside the system prompt**:
 the schema channel already tells the model exactly what it may call, so a second
@@ -320,57 +301,30 @@ distilling model reads them as its own tool output rather than as a pasted
 report. Structural design is in `command-design.md`.
 
 **Sub-agent tasks.** One build survey plus one per disjoint slice of the tree.
-Both end with the same tail so a child returns prose the parent can paste:
+Both end with the same tail so a child returns prose the parent can paste: report
+style (prose written for an AGENTS.md) and grounding (report only what was actually
+read, never guess or generalise from convention). The build task names its inputs
+explicitly and reports exactly which commands build, test and lint the project and
+what each expects, each command naming the file it came from. Each codebase task
+carries its own slice, is told another agent covers the rest, and reports what each
+module does, the dependency edges, key entry points and any invariant worth
+recording for someone changing the code.
 
-- **Report style**: prose rather than a raw dump, written to be pasted into an
-  AGENTS.md
-- **Grounding**: report only what was actually read, never guess or generalise
-  from convention
-
-The build task names its inputs explicitly because "how do I get a footing" is
-the one thing a wrong guess makes expensive. It has two parts:
-
-- **Reads**: how the project is built, tested and linted, plus the Makefile (or
-  equivalent), CI config and CONTRIBUTING.md when present
-- **Reports**: exactly which commands build, test and lint it and what each
-  expects (toolchains and versions, environment variables, generated files, any
-  setup step that must run first). Each command names the file it came from
-
-Each codebase task carries its own slice (`%s`) and is told another agent covers
-the rest so the division is visible in what it reads:
-
-- **Reads**: stays inside those paths
-- **Reports**: what each package or module does, the dependency edges between
-  them, key entry points, and any invariant or constraint worth recording for
-  someone changing this code
-
-**Distillation.** One prompt, one turn. Both variants share a header naming the
-survey as data (the files read directly plus one summary per read-only
-sub-agent) and a closing rule set, with only the middle differing between draft
-and correct. The rules:
-
-- Every claim must trace to something in the survey, never invent commands,
-  conventions or code-style rules. The structure may echo ajent's own
-  `AGENTS.md` (overview → commands → architecture), but its code-style sections
-  are project-specific and must never be copied into another repository's file,
-  which tests assert
-- Keep wording concise because this file is read on every turn: a long one is a
-  tax paid forever, the principle 7 surface the user writes themselves
-- Write AGENTS.md with the write tool then stop
-
-A fresh draft asks for `## Project Overview` (one paragraph), `## Commands`
-(build/test/lint exactly as reported) and `## Architecture` (where code lives,
-design notes, invariants), plus a section per convention the survey actually
-observed. When `AGENTS.md` already exists it is read in stage 1 and the
-instruction becomes a correction pass instead: treat the survey as source of
-truth, correct what it contradicts, add what shows missing, keep existing
-structure and wording where they are still right (a correction pass not a
-rewrite). That choice gates on the stage-1 read result, never the stat alone:
-an existing file whose read failed fails the survey rather than instructing
-corrections over content no one saw.
-
-The write is the model's own `write` call, so the permission barrier gates it
-like any other write rather than `/init` inventing a private path to disk.
+**Distillation.** One prompt, one turn, two variants (draft and correct) that share
+a header naming the survey as data and a closing rule set, with only the middle
+differing. The rules: every claim must trace to the survey, never invent commands,
+conventions or code-style rules (the structure may echo ajent's own `AGENTS.md`, but
+its code-style sections must never be copied into another repository's file, which
+tests assert). Keep wording concise because this file is read on every turn, the
+principle 7 surface the user writes themselves. Write AGENTS.md with the write tool
+then stop. A fresh draft asks for `## Project Overview`, `## Commands` and
+`## Architecture` plus a section per convention the survey observed. When
+`AGENTS.md` already exists the survey reads it directly (`command-design.md`)
+and the instruction becomes a correction pass instead: the survey is source of
+truth, correct what it contradicts, add what is missing, keep existing
+structure and wording where still right. That choice gates on the read's result,
+never the stat alone, so an existing file whose read failed fails the survey
+rather than instructing corrections over content no one saw.
 
 ---
 
@@ -386,44 +340,24 @@ A dedicated, single-purpose instruction to summarize context content.
 
 ### The initial summary instruction
 
-The serialised history goes in `<conversation>...</conversation>` tags (treated
-as data, not a live thread), followed by an exact-format spec. The task is to
-create a structured checkpoint another model will use to continue work. It notes
-that the most recent steps are deliberately withheld and must not be summarised.
-It then gives six fixed headings:
-
-- `## Goal`: current objective, or what changed if redirected
-- `## Constraints & Preferences`
-- `## Progress`, with Done / In Progress / Blocked checklists
-- `## Key Decisions`
-- `## Next Steps`, ordered list
-- `## Critical Context`: everything needed to continue without re-reading
-  history
-
-The spec closes with fidelity rules:
-
-- Be brief in wording and complete in substance. Cut preamble, hedging and
-  adjectives, but never a fact
-- Preserve file paths, function names, error messages and command lines exactly
-- Give assistant-produced content (code, prose, plans, answers) a 2-3 sentence
-  synopsis of its substance rather than just a title or name
+The serialised history goes in `<conversation>...</conversation>` tags (treated as
+data, not a live thread), followed by an exact-format spec: six fixed headings
+(`## Goal`, `## Constraints & Preferences`, `## Progress` with Done / In Progress /
+Blocked checklists, `## Key Decisions`, `## Next Steps`, `## Critical Context`). It
+notes that the most recent steps are deliberately withheld and must not be
+summarised, and closes with fidelity rules: brief in wording and complete in
+substance, never a fact. File paths, function names, error messages and command
+lines stay exact, and assistant-produced content gets a 2-3 sentence synopsis of its
+substance rather than just a title.
 
 ### Incremental update
 
 When a prior summary exists it goes in `<previous-summary>` tags and the prompt
-becomes an *update*, not a rewrite. It asks for ONE merged summary under
-explicit rules:
-
-- Integrate rather than append, never state the same fact twice
-- Replace the goal if the user redirected the work, noting what changed
-- Move items In Progress → Done as work completes
-- Compress finished work to one line once nothing depends on its detail
-- Never drop a constraint, decision or outstanding work
-- Preserve exact file paths, function names, error messages and command lines
-
-It reuses the same six-section format. This is how summaries merge rather than
-nest: each compaction refines one checkpoint instead of piling summaries inside
-summaries.
+becomes an *update*, not a rewrite: integrate rather than append, replace the goal
+if the user redirected the work, move items In Progress → Done, compress finished
+work once nothing depends on its detail, and never drop a constraint, decision or
+outstanding work. It reuses the same six-section format, so each compaction refines
+one checkpoint instead of piling summaries inside summaries.
 
 ### Framing integrity
 
@@ -443,24 +377,17 @@ fail the run it paid for, nor persist silently.
 
 The verbatim band is excluded by construction (the span handed to the summariser
 stops where the band begins), so the checkpoint never re-describes work the
-reader can already see.
+reader can already see. Thinking is omitted, and tool results carry the
+self-describing markers the reduction pass replaced them with (`[identical to an
+earlier tool result]`, `[superseded by a later read of the same file]`, the
+failed-tool one-liner): the wording is the instruction, and the prompt says nothing
+about them.
 
-- **Thinking is omitted.** Cheap to drop, and it removes any confusion about
-  whose reasoning is being read.
-- **Tool results carry self-describing markers** where the reduction pass
-  replaced them: `[identical to an earlier tool result]`,
-  `[superseded by a later read of the same file]`, and the failed-tool
-  one-liner. The wording is the instruction, and the prompt says nothing about them.
-- **Output is clipped only when it must be.** The transcript is built whole
-  first, and a clip is applied only if it would not fit alongside the reply,
-  stepping down toward smaller sizes and finally dropping the oldest entries.
-  Dropped entries are folded into the checkpoint by their own chained call, so
-  nothing the cut removes goes unsummarised. If even a chunk cannot fit, the
-  run fails with an error rather than sending a request the provider will
-  reject or summarising an empty transcript. Compaction fires near the top of
-  the window, so an unclipped span plus its summary can overflow, and an
-  oversized request would fail the session exactly when it most needs to
-  shrink. An unknown window applies no bound.
+The transcript is built whole and clipped only when it would not fit alongside the
+reply, stepping down and finally dropping the oldest entries, which reach the
+checkpoint through their own chained call. A chunk that cannot fit at all fails the
+run rather than sending a request the provider will reject. An unknown window
+applies no bound (`compaction-design.md`).
 
 ### User guidance
 
@@ -491,43 +418,31 @@ Four surfaces, all shaped by one fact:
 **the receiving model has no prior context**. Structural design is in
 `plan-design.md`, and the wording contract is here.
 
-**Planning contract.** Appended to the user's first goal as its own content
-block, so `Input.Text` (and therefore the echoed line and the recall entry)
-stays the user's own words. The input emits its text before its blocks, so the
-model reads the goal and then the contract. That placement is deliberate,
-putting the no-prior-context rule closest to where the plan gets written. It
-sets the planning role, tells the model to ground the plan in the codebase it
-can read, and to put a genuine design fork to the user with `ask_user` rather
-than guessing. The load-bearing paragraph is that the plan goes to a separate
-model that will not see this conversation: every file path, interface,
-constraint and acceptance criterion has to be carried in the plan text. It asks
-for interfaces and signatures where they pin the design down and no
-implementation beyond that, then: call `dev_implement` when the plan is
-complete, and edit nothing yourself.
+**Planning contract.** Appended to the user's first goal as its own content block, so
+`Input.Text` (the echoed line and the recall entry) stays the user's own words and the
+model reads the goal before the contract. It grounds the plan in the readable codebase,
+puts a genuine design fork to the user with `ask_user` rather than guessing, and carries
+the load-bearing rule: the plan goes to a separate model that will not see this
+conversation, so every path, interface, constraint and acceptance criterion must be in
+the plan text. It asks for interfaces and signatures where they pin the design down and
+no implementation beyond that, then calls `dev_implement` and edits nothing itself.
 
-**Implementation kickoff.** The first and only message of a fresh root. It opens
-by saying so ("You have no prior context. Everything you need is below."), then
-`<plan>`, and `<revision_instructions>` on later rounds, described as work still
-outstanding. It asks the model to verify its work as it goes, and to call
-`dev_review` with a summary, warning that review starts anyway if it stops. The
-summary's description says plainly that the reviewer sees none of this
-conversation and only learns what it reports, which is why the field is
-required, and a round that never calls the tool falls back to its closing message.
+**Implementation kickoff.** The first and only message of a fresh root: `<plan>` plus
+`<revision_instructions>` on later rounds, an instruction to verify its work as it
+goes, and a required `dev_review` summary because the reviewer sees none of this
+conversation. Review starts anyway if the model stops, and a round that never calls the
+tool falls back to its closing message.
 
-**Review kickoff.** Carries `<plan>` **as the user approved it**, labelled as
-such since it may differ from the draft the reviewer watched itself write, plus
-`<git_status>`, `<git_diff_stat>` and `<implementation_summary>`. It states that
-the implementation conversation is deliberately absent and files must be re-read
-rather than assumed. Two exits, `dev_complete` or `dev_revise`, with the same
-no-prior-context warning attached to the instructions the latter produces.
+**Review kickoff.** `<plan>` as the user approved it (it may differ from the draft the
+reviewer wrote), `<git_status>`, `<git_diff_stat>` and `<implementation_summary>`, with
+the implementation conversation deliberately absent so files must be re-read. Exits are
+`dev_complete` or `dev_revise`, the latter carrying the same no-prior-context warning.
 
-**Retry prompt.** Self-contained by necessity, since it may follow a turn that
-died mid-edit: continue from where you stopped, do not repeat completed work,
-call `dev_review` when done.
+**Retry prompt.** Self-contained by necessity, since it may follow a turn that died
+mid-edit.
 
-The compaction focus strings live here too: implementation keeps files changed,
-approaches tried, decisions made and unfinished plan items (reproduced
-verbatim), and review keeps files inspected, issues found and conclusions reached.
+The compaction focus strings live here too, one per phase, naming what that phase's
+checkpoint must keep.
 
 ---
 
@@ -579,20 +494,16 @@ the model.
 shell commands to `WorkspaceClassifierSystem`: there the question is not
 *does this write?* but *is this write permissible?*. The prompt names its two
 writable roots verbatim, cwd and the temp dir, the same two the barrier
-path-scopes `write`/`edit` against, so gate and model judge by one rule.
-Reads anywhere are always `allow`, credentials and secrets the sole
-exception, and only writes need confinement. Inside the two roots it allows
-file creation, scripted rewrites, redirects, moves and copies, removing
-individual files, build and test commands and in-repo git. It denies regardless
-any path outside the roots (a write there), bulk destruction, system or package
-changes, repository metadata writes, unaccountable execution and credential
-access. Ordinary network retrieval is left to model discretion here, unlike the
-`auto` shell prompt below: anything that could exfiltrate data or reach a
-sensitive target denies. An
-**in-scope** directory create/remove never reaches it: the barrier resolves
-those path arguments itself, and an out-of-scope one still goes to the model
-like any other command. Ambiguity resolves to `unsure`, never `allow`, and a
-`cd` into the workspace never launders a later absolute path.
+path-scopes `write`/`edit` against, so gate and model judge by one rule. Reads
+anywhere are always `allow`, credentials and secrets the sole exception, and only
+writes need confinement. An **in-scope** directory create/remove never reaches it:
+the barrier resolves those path arguments itself, and an out-of-scope one still
+goes to the model like any other command. Ordinary network retrieval is left to
+the model's discretion here, unlike the `auto` shell prompt below: only a request
+that could exfiltrate data or reach a sensitive target denies. The two prompts
+judge different questions, so their network rules differ on purpose. Ambiguity
+resolves to `unsure`, never `allow`, and a `cd` into the workspace never launders
+a later absolute path.
 
 `Subject.AllowWrite` selects the rule set and is part of the **cache key**: the
 LRU survives a mode change, so without it one mode's verdict would answer for
@@ -622,20 +533,16 @@ Every investigation child gets a fresh system block built by the same
 `buildSystem` with one extra snippet appended after project instructions:
 `childContract`. It carries three parts, pinned by golden tests, and only
 constraints plus the output contract, never an enum of tools (those ride the
-schema channel like any other request). The intro
-names the agent as an isolated research sub-agent of a coding agent. The
-constraints section limits it to read-only tool calls (`read`, `grep`, `find`,
-`ls` and any MCP tool marked read-only) issued as typed tool calls rather than
-shell, with no editing or destructive operations. That constraint is
-structural, not advisory, because the tool set is filtered before the model
-ever sees it. Inside a git work tree the same sentence also names the four
-`git_*` history readers (`git_status`, `git_log`, `git_show`, `git_diff`),
-matching the repo-gated tool set. Outside one they are omitted so the
-advertised list is never wider than what a call can answer. The output section
-makes the final assistant message the entire return value, a single
-self-contained summary of everything discovered, with conclusions, key file
-paths and line numbers, caveats, and no tool calls. Investigate thoroughly,
-then stop.
+schema channel like any other request). The intro names the agent as an isolated
+research sub-agent of a coding agent. The constraints limit it to read-only tool
+calls (`read`, `grep`, `find`, `ls` and any MCP tool marked read-only) issued as
+typed tool calls rather than shell, with no editing or destructive operations.
+That constraint is structural, not advisory, because the tool set is filtered
+before the model ever sees it. Inside a git work tree the same sentence names the
+four `git_*` history readers, matching the repo-gated tool set, so the advertised
+list is never wider than what a call can answer. The output section makes the
+final assistant message the entire return value: a single self-contained summary
+with conclusions, key file paths and line numbers, caveats, and no tool calls.
 
 A reasoning model whose final assistant message is thinking-only returns no
 text, so an empty summary triggers a bounded nudge to emit plain-text output
