@@ -4,9 +4,7 @@ Every tool call passes the permission barrier before it runs. The barrier
 classifies each call, consults configuration and session grants, and in the auto
 modes asks a model classifier, opening an approval dialog only when nothing else
 can decide. This file covers the five modes, what each auto-runs, the approval
-dialog, and safe/denied matching. Which tools are offered at all is
-`commands.md` (`/tools`) and `cli.md` (scope flags), configuration keys and
-env binding in `config.md`.
+dialog, and safe/denied matching.
 
 ## Modes
 
@@ -61,7 +59,7 @@ Checks run in order, first match wins:
 
 - Built-in readers run by name: `read`, `grep`, `find`, `ls` and the four
   `git_*` history readers, plus any MCP tool its server declares read-only (the
-  `readOnlyHint` annotation or mcp.json's `readOnly`, see `agents.md`). Nothing
+  `readOnlyHint` annotation or mcp.json's `readOnly`). Nothing
   is trusted by default: an undeclared MCP tool prompts in every non-auto mode.
 - Bash goes through a quote-aware analyser. A line passes only when *every*
   segment it runs is provably read-only:
@@ -158,7 +156,7 @@ Dialog behavior worth knowing:
   still beats the model to it. First resolver wins
 
 A controller holding the control seat can answer dialogs remotely, and
-observers see them announced (`sessions.md`).
+observers see them announced.
 
 ### Session memory
 
@@ -242,7 +240,7 @@ advertises to the model.
 
 The four keys (`permissions.mode`, `permissions.headlessMode`,
 `permissions.safeCommands`, `permissions.deniedCommands`) layer like any other
-config key. Defaults and `AJENT_*` env bindings are in `config.md`. Both mode
+config key. Both mode
 values accept the five names above plus legacy `auto+mcp`, which reads as
 `auto`: an unrecognized `mode` falls back to allow-read, an unrecognized
 `headlessMode` warns and uses auto+write. The two lists configure in files
@@ -309,13 +307,5 @@ with a `Tool auto denied` notice. `permissions.headlessMode` or a scope flag
 sets the gate, and `ask_user` is never offered because there is nobody to
 answer. Every refusal (denied review, unapproved call, unparseable line) reads
 exactly `permission not given`, so scripts match one string and never hang on
-a prompt. Exit codes and the JSON shape of a run are in `cli.md`.
+a prompt.
 
-## See also
-
-- `cli.md` - permission scope flags and the `--allow-tools`/`--deny-tools`
-  grants
-- `commands.md` - `/tools`, `!shell` lines and the input grammar
-- `agents.md` - MCP tool declarations, sub-agent read-only guarantees
-- `config.md` - config layers and `AJENT_*` env binding rules
-- `sessions.md` - dialogs over the control socket, resume behavior

@@ -167,7 +167,7 @@ func Driver(term *tui.UI, set *config.Set, reg *llm.Registry, active llm.Model, 
 	// interactive run needs the deliberate config opt-in.
 	var ctlSrv *controlServer
 	if serve || set.Settings().Control.Enabled {
-		srv, warns, cerr := startControl(appRoot, hub, dialogs, rec, serve, lane)
+		srv, warns, cerr := startControl(appRoot, hub, dialogs, rec, controlModes{serve: serve}, lane)
 		for _, warn := range warns {
 			// serve mode has no terminal: the supervisor's stderr is the surface
 			if serve {

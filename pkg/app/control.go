@@ -131,7 +131,7 @@ type controlServer struct {
 	hub     *sessionHub
 	dialogs *interactionBroker
 	path    string
-	serve   bool // serve mode: the socket is the only front end
+	modes   controlModes
 	// transcriptPath locates the recorded transcript for hello, empty when
 	// recording is off: controllers backfill from this file, not over the wire
 	transcriptPath string
@@ -159,13 +159,19 @@ type controlServer struct {
 // dialing. The shape is ctl's shared wire contract; additive fields only.
 type controlRegistry = ctl.Instance
 
+// controlModes names the run shapes one serving socket can belong to.
+type controlModes struct {
+	serve   bool // serve mode: the socket is the only front end
+	oneshot bool // one-shot run: observers only, mutating verbs refuse
+}
+
 // startControl binds the session's control socket and starts serving it,
 // attaching the control observers first so every observable change from here
 // on fans out. Returned warnings are startup-level (a tightened directory
 // mode), meant for the same surface as a failed start. Connections are served
 // only once start runs, after driver wiring completes; Close unlinks this
 // instance's files, callers run it on every return path.
-func startControl(ctx context.Context, hub *sessionHub, dialogs *interactionBroker, rec *sessRec, serve bool, lane *stateLane) (*controlServer, []string, error) {
+func startControl(ctx context.Context, hub *sessionHub, dialogs *interactionBroker, rec *sessRec, modes controlModes, lane *stateLane) (*controlServer, []string, error) {
 	snap := hub.Snapshot()
 	if snap.SessionID == "" || rec == nil || rec.w == nil {
 		return nil, nil, errors.New("control needs a recorded session; none is open")
@@ -187,8 +193,9 @@ func startControl(ctx context.Context, hub *sessionHub, dialogs *interactionBrok
 		return nil, nil, err
 	}
 	srv := &controlServer{
-		hub: hub, dialogs: dialogs, path: sock, serve: serve,
-		ln: ln, conns: make(map[*controlConn]struct{}),
+		hub: hub, dialogs: dialogs, path: sock,
+		modes: modes,
+		ln:    ln, conns: make(map[*controlConn]struct{}),
 		token: token, regPath: reg, started: time.Now().UnixMilli(),
 		exec: newControlExecutor(ctx), lane: lane,
 	}
@@ -237,6 +244,7 @@ func (s *controlServer) writeRegistry() {
 		Token:       s.token,
 		Socket:      s.path,
 		SeatHeld:    s.seat != nil,
+		Oneshot:     s.modes.oneshot,
 	}
 	b, err := json.Marshal(reg)
 	if err != nil {

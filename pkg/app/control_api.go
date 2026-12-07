@@ -16,12 +16,15 @@ const submitOriginController = "controller"
 // handler runs on the control executor, where guards revalidate at execution
 // time and replies follow the effects they acknowledge. priority jumps the
 // lane's queue (interrupt). seat marks a call that needs the control seat.
-// Off-lane seat calls check at dispatch.
+// Off-lane seat calls check at dispatch. steer marks the one verb a one-shot
+// still serves: submit steering into the running turn, additive work no seat
+// arbitrates.
 type controlMethod struct {
 	handle   func(c *controlConn, params []byte) (any, *ctl.Error)
 	seat     bool
 	lane     bool
 	priority bool
+	steer    bool
 }
 
 // seqResult wraps a handler result whose reply must carry the seq the result
@@ -39,7 +42,7 @@ var controlMethods = guardMethods(map[string]controlMethod{
 	ctl.MethodState:  {handle: (*controlConn).stateGet},
 	ctl.MethodAttach: {handle: (*controlConn).attachCall}, // callable before any seat exists
 
-	ctl.MethodSubmit:      {seat: true, lane: true, handle: (*controlConn).submitCall},
+	ctl.MethodSubmit:      {seat: true, lane: true, steer: true, handle: (*controlConn).submitCall},
 	ctl.MethodInterrupt:   {seat: true, lane: true, priority: true, handle: (*controlConn).interruptCall},
 	ctl.MethodModeCycle:   {seat: true, lane: true, handle: (*controlConn).modeCycleCall},
 	ctl.MethodModeSet:     {seat: true, lane: true, handle: (*controlConn).modeSetCall},
@@ -93,7 +96,8 @@ func (c *controlConn) stateGet([]byte) (any, *ctl.Error) {
 // attach claims or declines the control seat for c. The seat is single: a
 // second claim errors naming the holder, force takes it from a live one (the
 // displaced holder learns through seat.lost), and re-attaching by the current
-// holder succeeds, refreshing its name. A plain attach stays an observer.
+// holder succeeds, refreshing its name. A plain attach stays an observer, and
+// a one-shot run never grants the seat.
 func (s *controlServer) attach(c *controlConn, params []byte) (ctl.AttachResult, *ctl.Error) {
 	var p ctl.AttachParams
 	if rerr := decodeParams(params, &p); rerr != nil {
@@ -101,6 +105,9 @@ func (s *controlServer) attach(c *controlConn, params []byte) (ctl.AttachResult,
 	}
 	if !p.Control {
 		return ctl.AttachResult{}, nil
+	}
+	if s.modes.oneshot {
+		return ctl.AttachResult{}, oneshotRefusal()
 	}
 	holder := strings.TrimSpace(p.Holder)
 	if holder == "" {
@@ -151,9 +158,18 @@ func seatLabel(holder string) string {
 	return `"` + holder + `"`
 }
 
+// oneshotRefusal is the error every write except a steering submit answers on
+// a one-shot.
+func oneshotRefusal() *ctl.Error {
+	return ctl.Errf(ctl.CodeUnavailable, "one-shot run: only submit steering is served")
+}
+
 // seatRefusal reports whether c may mutate, else the error every write method
 // answers with, naming whoever holds the seat.
 func (s *controlServer) seatRefusal(c *controlConn) *ctl.Error {
+	if s.modes.oneshot { // no seat exists on a one-shot: steering claims nothing
+		return nil
+	}
 	s.mu.Lock()
 	mine := s.seat == c
 	held := s.seat != nil

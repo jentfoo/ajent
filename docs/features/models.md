@@ -3,10 +3,7 @@
 Where models come from and how they are configured: the `~/.ajent/models.json`
 file that defines providers, the discovery that fills in what you do not
 declare, and the reasoning controls (levels, budgets, retention, visibility)
-that shape how a model thinks. The first-run provider wizard is covered in
-`cli.md`, every config.json key with its layer and `AJENT_*` env binding in
-`config.md`, and the commands themselves (`/model`, `/reasoning`, `/reload`)
-in `commands.md`.
+that shape how a model thinks.
 
 ## Where models come from
 
@@ -107,7 +104,7 @@ OpenAI-compatible proxy in front of a known server borrow it: say
 thinking format and discovery endpoints pointed at your `baseUrl`. The hosted
 catalogue flavors each carry their real endpoint and conventional env var, so
 regional variants (`-cn`, token-plan regions) are reachable in models.json even
-though the first-run wizard does not list them (`cli.md`).
+though the first-run wizard does not list them.
 
 The anthropic-protocol flavors (`kimi`, `minimax`, `fireworks`)
 offer no model list, so their wizard row asks for one id instead.
@@ -144,7 +141,7 @@ Per model you can set:
 | `input` | accepted modalities (`text`, `image`). Declaring them is what enables image reads and pastes on providers whose defaults lack vision; omitting the field falls back to text plus image when the model's capabilities allow it. Images sent to a text-only model degrade to a placeholder note instead of failing the request |
 | `contextWindow` / `maxTokens` | input window and output cap in tokens. Discovery fills these when unset, so you typically declare them only to pin something discovery got wrong. A zero window leaves the context bar without a denominator and auto-compaction never fires |
 | `contextReserve` | tokens held back from the window for the response: a fraction below 1 (default 0.2) or an absolute count at 1 or more, clamped to 90% of the window |
-| `compactThreshold` | where automatic compaction fires for this model: a fraction of the window (or an absolute token count). Overrides `compaction.threshold`, which is otherwise the default (`config.md`) |
+| `compactThreshold` | where automatic compaction fires for this model: a fraction of the window (or an absolute token count). Overrides `compaction.threshold`, which is otherwise the default |
 | `api` / `baseUrl` | per-model request-style and endpoint override, so one provider entry can serve two styles |
 | `compat` | capability overrides for this model: thinking format, tokenizer, cache-control encoding, parallel tools, temperature, images, and so on. Every field is optional, so an override turns one quirk on without restating the others. A set field the resolved request style does not use warns |
 | `thinkingLevelMap` / `thinkingBudgets` | how ajent's reasoning levels map onto this provider's effort values and token budgets (below) |
@@ -208,7 +205,7 @@ At startup ajent refreshes every provider quietly: models discovery adds show
 up as one notice (`discovered N more models`). The active pointer survives a
 refresh in place, so new window or capability data take effect without a
 restart. `/reload` re-polls every provider regardless of cache age and reports
-when all have been polled (see `commands.md`).
+when all have been polled.
 
 ## Reasoning levels
 
@@ -290,8 +287,7 @@ worse than one missing thought:
 
 Thinking streams in the terminal shaded so it does not read as a reply. It is
 shown by default: set `"reasoning": {"hide": true}` to keep it out of view, or
-flip **Show thinking** in `/settings` for the session. Streaming behavior and
-layout are covered in `tui.md`.
+flip **Show thinking** in `/settings` for the session.
 
 ## Choosing a model at startup
 
@@ -306,10 +302,3 @@ A name that resolves to nothing warns and falls back instead of failing the
 run. The picker shows each row as key, display name, context window and a
 `reasoning` mark when the model thinks.
 
-## See also
-
-- `cli.md` - install, flags, the first-run provider wizard
-- `config.md` - every config.json key, its layer, and `AJENT_*` bindings
-- `commands.md` - `/model`, `/reasoning`, `/settings`, `/reload` behavior
-- `permissions.md` - what read-only modes run without approval
-- `agents.md` - running sub-agents and plan phases on a different model

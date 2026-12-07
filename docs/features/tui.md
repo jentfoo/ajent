@@ -5,11 +5,7 @@ what redraws, every key combination on every surface (prompt, overlays,
 dialogs, rewind picker, attach), the status line, markdown rendering and
 image placeholders. The design philosophy behind it (README's *Design Philosophy*
 section) is copy-and-paste-friendly output over chrome: a permanent transcript
-above the prompt bar, a minimal dynamic lower section. The input-line grammar
-(`/command`, `!shell`, `!!`, `@path`) lives in `commands.md`, permission modes
-and what each dialog answer grants in `permissions.md`, rewind/fork session
-effects in `sessions.md`, front-end selection and attach setup in `cli.md`,
-config layers and `AJENT_*` bindings in `config.md`.
+above the prompt bar, a minimal dynamic lower section.
 
 ## Paint modes
 
@@ -49,7 +45,7 @@ the dynamic content needs.
 
 - **Prompt**: `❯` on the first row, continuation lines indented two spaces.
   An empty buffer shows the dim hint `type a message`. A draft starting with
-  `!` drops the glyph so the shell marker reads clean (`commands.md`).
+  `!` drops the glyph so the shell marker reads clean.
 - **Activity rows**: live work between overlays and the input, full-width
   shaded bands. Two producers: one row per running sub-agent job (task or most
   recent output, oldest first) and tool-call progress while a call streams in
@@ -142,8 +138,8 @@ Nested styles stack correctly.
   where it reads as noise.
 - **Tool output** reaches history through a head: the first few lines commit
   verbatim, the rest folds into one dim summary row (`… +180 lines, 24kb`) at
-  call end. Your own `!` and `!!` runs show everything instead
-  (`commands.md`). The model always receives full output.
+  call end. Your own `!` and `!!` runs show everything instead.
+  The model always receives full output.
 - **Diffs** render git-shaped: a file header with `+N -M`, one `@@` hunk per
   region with three context lines, right-aligned line numbers and gutter
   markers. Changed characters get intraline reverse-video emphasis when the
@@ -162,7 +158,7 @@ honest placeholder line naming its origin, dimensions and size:
   drops at submit with a notice rather than vanishing silently.
 - Ctrl+V probes the clipboard and attaches a found image. `images.block: true`
   stops any image reaching the model, replacing each with an "Image reading is
-  disabled." note (`config.md`).
+  disabled." note.
 
 ## Keys at the prompt
 
@@ -190,7 +186,7 @@ honest placeholder line naming its origin, dimensions and size:
 | Ctrl+R | open reverse history search (below) |
 | Alt+↑ | recall the newest queued prompt into the editor for editing or resubmitting |
 | Tab | completion (below) |
-| Shift+Tab / Shift+→ | cycle the permission mode forward. Out-of-band: works even while a dialog owns the keyboard, and re-evaluates any open approval dialog under the new mode (`permissions.md`) |
+| Shift+Tab / Shift+→ | cycle the permission mode forward. Out-of-band: works even while a dialog owns the keyboard, and re-evaluates any open approval dialog under the new mode |
 | Shift+← | same cycle one mode back |
 | Ctrl+V | probe the clipboard and attach an image as `[image #N]`. Kitty's own paste binding wins where mapped in `kitty.conf`, pasting text only |
 | Ctrl+X | while a picker is open: copy the highlighted message verbatim (independent of its collapsed on-screen label). Inert everywhere else, so it never reaches the editor |
@@ -206,8 +202,7 @@ session, so a recalled prompt still resolves.
 
 The `ui.keymap` setting moves submit/newline roles between the three physical
 keys (`enter`, `ctrl+j`, `alt+enter`). Confirmation surfaces always accept
-Enter regardless, so remapping cannot strand a dialog
-(`config.md`).
+Enter regardless, so remapping cannot strand a dialog.
 
 ### History recall and search
 
@@ -230,8 +225,8 @@ Enter regardless, so remapping cannot strand a dialog
 
 ### Completion
 
-- `/` at line start opens the command menu as you type (`commands.md`), `@`
-  completes paths (`commands.md`), and `!`/`!!` lines complete like bash.
+- `/` at line start opens the command menu as you type, `@`
+  completes paths, and `!`/`!!` lines complete like bash.
 - Tab fills the candidates' longest common prefix, or with nothing more to
   fill opens a listing. When there is nothing to add at all the divider above
   the prompt flashes briefly instead.
@@ -249,7 +244,7 @@ Your draft is kept aside and returns when it resolves. Interactions queue in
 arrival order with a dim `+N waiting` row, since parallel tool calls can ask at
 once. An approval dialog never steals focus mid-draft: while you type it waits
 behind an `approval Ns` countdown segment and raises only once you pause,
-clear or submit (`permissions.md`). In plain render mode there is no dynamic
+clear or submit. In plain render mode there is no dynamic
 block: the prompt prints into history and the answer comes from typed stdin
 lines.
 
@@ -276,13 +271,13 @@ cluster, Ctrl+U clears, Enter submits, Esc cancels. A secret input masks every
 character as `•` on screen and in the committed summary, so a pasted key never
 lands in scrollback.
 
-**Approval dialog** (`permissions.md`): numbered options 1-9 answer directly,
+**Approval dialog**: numbered options 1-9 answer directly,
 ↑/↓ move with Enter confirming, Esc or Ctrl+C returns "cancelled", which for
 approval means deny. The subject above the options is the real command or
 diff summary: lines wrap rather than clip (the first line always survives),
 elided past sixteen lines with a `…+N lines` marker, never markdown-rendered.
 
-**Agent question** (`agents.md`): prompt text rides above numbered options
+**Agent question**: prompt text rides above numbered options
 like a choice list, plus a `Chat about this` row. Taking it swaps to free-text
 editing (full prompt editing keys, Tab path completion when offered). Esc in
 the reply goes back to the options. Esc on the option list declines to answer,
@@ -294,7 +289,7 @@ anywhere.
 `Esc Esc` while idle and not mid-turn opens the context-tree picker over every
 message ever recorded (400ms window between presses, so a lone Esc still works
 as interrupt). With recording disabled there is nothing to rewind onto and the
-gesture says so. Rewinding is what `sessions.md` describes. On screen:
+gesture says so. On screen:
 
 - Rows carry branch guides (`├──`) and a colored role tag: user, agent or
   tool. Rows on the active branch render saturated, abandoned forks recede to
@@ -307,8 +302,8 @@ gesture says so. Rewinding is what `sessions.md` describes. On screen:
 
 ## Attach
 
-An attached terminal mirrors a live session and shares its keyboard
-(`cli.md`). Editing, recall (`Ctrl+R`, ↑/↓ over the same local stores),
+An attached terminal mirrors a live session and shares its keyboard.
+Editing, recall (`Ctrl+R`, ↑/↓ over the same local stores),
 completion and dialogs behave exactly as locally. The out-of-band keys route
 to the remote session instead:
 
@@ -321,7 +316,7 @@ to the remote session instead:
 | Ctrl+V | refused with a notice: clipboard images cannot ride an attach |
 | Ctrl+X | copies picker rows locally as usual |
 
-Who answers dialogs depends on the control seat (`sessions.md`): holding it,
+Who answers dialogs depends on the control seat: holding it,
 you answer approval and question dialogs directly, racing any other surface
 (first resolution wins). A demoted viewer sees each open dialog as an info
 notice instead. Opening the rewind picker shows the remote tree, and a rewind
@@ -329,22 +324,11 @@ made from the other terminal closes your stale copy of it.
 
 ## Tuning
 
-Every key here has its layer and `AJENT_*` binding in `config.md`.
-
 - `ui.render` / `--render`: paint mode.
 - `ui.color`: force the detected color depth when a terminal classifies badly.
   A value of `256` turns syntax highlighting on where detection stayed
-  conservative (`config.md`).
-- `ui.theme`: palette, chosen by the first-run picker (`cli.md`) and
+  conservative.
+- `ui.theme`: palette, chosen by the first-run picker and
   switchable later from `/settings → Theme`. Restyling is forward-only:
   history already on screen keeps the colors it was written with.
 - `ui.keymap`: which keys submit and which insert a newline.
-
-## See also
-
-- `commands.md` - slash commands, `/copy`, the input-line grammar (`@path`,
-  `!shell`, `!!`)
-- `permissions.md` - permission modes, approval dialogs, safe/denied matching
-- `sessions.md` - rewind/fork semantics, compaction, resume replay
-- `cli.md` - front-end selection (`--render`, `--attach`), first-run theme picker
-- `config.md` - every `ui.*` key with its layer and env binding

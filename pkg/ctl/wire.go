@@ -45,6 +45,9 @@ type Instance struct {
 	Token       string `json:"token"`
 	Socket      string `json:"socket"`
 	SeatHeld    bool   `json:"seatHeld,omitempty"`
+	// Oneshot marks a one-shot run's instance: it serves read-only observers
+	// while its single turn runs and is gone once the turn ends.
+	Oneshot bool `json:"oneshot,omitempty"`
 }
 
 // Label names the instance's session the way --resume takes it back.

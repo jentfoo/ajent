@@ -17,7 +17,7 @@ share a path (see `config-design.md` for the control directory). Any number of
 connections may observe what the session emits, and one at a time holds the **control
 seat** to mutate: submit a prompt, interrupt, set or cycle the permission mode, reshape
 the enabled tools, switch the model, change settings, rewind, answer a
-dialog. Two front ends are in-tree.
+dialog. Three run shapes reach this surface.
 
 - `--serve` runs the driver with no terminal, where the socket is the only source of
   prompts and answers. Serve implies control whatever `control.enabled` says, because a
@@ -26,6 +26,10 @@ dialog. Two front ends are in-tree.
 - `--attach <name|id|prefix>` mirrors a live session on this terminal, so two processes
   share one session and either keyboard works. Bare `--attach` opens a live-session
   picker.
+- A one-shot (`-p`, positional or piped prompt) serves the same way when `control.oneshot`
+  is set. There is no keyboard behind its socket, so the seat grants nothing: every seat
+  verb and a seat-claiming attach refuse in place, and the instance lives only for its
+  single turn.
 
 Per-instance sockets are what detached sharing needs (see `session-design.md`): a second
 starter never probes or refuses, both bind, and each instance removes only paths bearing

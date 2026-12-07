@@ -90,7 +90,7 @@ func newControlRigUI(t *testing.T, pre func(rec *sessRec), term *tui.UI) *contro
 		pre(rec)
 	}
 
-	srv, _, err := startControl(t.Context(), hub, broker, rec, term == nil, newStateLane())
+	srv, _, err := startControl(t.Context(), hub, broker, rec, controlModes{serve: term == nil}, newStateLane())
 	require.NoError(t, err)
 	srv.start() // the rig is fully wired at construction
 	t.Cleanup(func() { srv.Close("test") })
@@ -131,7 +131,7 @@ func finishControlRig(t *testing.T, hub *sessionHub, broker *interactionBroker, 
 		hub.setHead(rec.w.Head(), rewindCauseRewind)
 	}
 
-	srv, _, err := startControl(t.Context(), hub, broker, rec, serve, newStateLane())
+	srv, _, err := startControl(t.Context(), hub, broker, rec, controlModes{serve: serve}, newStateLane())
 	require.NoError(t, err)
 	srv.start() // the rig is fully wired at construction
 	t.Cleanup(func() { srv.Close("test") })

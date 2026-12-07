@@ -29,6 +29,7 @@ func TestEnvLayer(t *testing.T) {
 			{"disable_update_check", "AJENT_DISABLEUPDATECHECK", "true", true, func(s Settings) any { return s.DisableUpdateCheck }},
 			{"images_block", "AJENT_IMAGES_BLOCK", "true", true, func(s Settings) any { return s.Images.Block }},
 			{"control_enabled", "AJENT_CONTROL_ENABLED", "true", true, func(s Settings) any { return s.Control.Enabled }},
+			{"control_oneshot", "AJENT_CONTROL_ONESHOT", "true", true, func(s Settings) any { return s.Control.Oneshot }},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {

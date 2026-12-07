@@ -4,9 +4,7 @@ Every conversation is one session, persisted as an append-only transcript file
 that survives crashes and restarts. This file covers how sessions are named,
 found again (resume matching), rewound onto earlier points, deleted, what
 happens when several ajent processes touch one workspace, and compaction (the
-context-reduction recorded into the transcript). The command-line flags that
-select between these behaviors live in `cli.md`, the rewind picker keys in
-`tui.md`, and the `compaction.*` config keys in `config.md`.
+context-reduction recorded into the transcript).
 
 ## Where sessions live
 
@@ -77,8 +75,8 @@ command for where it left off, using the session's name when it has one.
 
 ## Rewind and fork
 
-Double-tapping `Esc` while idle opens the rewind picker (row visuals and keys
-in `tui.md`): a tree of everything ever recorded in this session, abandoned
+Double-tapping `Esc` while idle opens the rewind picker: a tree of everything
+ever recorded in this session, abandoned
 branches included, so any earlier point can be picked.
 
 Picking a point rebuilds the conversation from there:
@@ -170,7 +168,7 @@ Each workspace keeps one prompt history beside its transcripts. `↑`/`↓`
 recall only the open session's own prompts (all of its branches), while
 `Ctrl+R` searches across every transcript in the workspace, so a prompt from
 a rewound-away branch stays findable. Lines flagged as containing secrets are
-never recorded. The keys themselves live in `tui.md`.
+never recorded.
 
 ## Control socket
 
@@ -181,13 +179,4 @@ session emits while exactly one controller at a time holds the seat and acts
 with the authority of the keyboard. You reach that surface through `--serve`
 (a session with no terminal at all) or `--attach [name|id|socket]` (a second
 full terminal joining a live session, `--force` taking the seat from another
-holder). Both flags are described in `cli.md`, and the attach surface's keys
-in `tui.md`.
-
-## See also
-
-- `cli.md` - the resume/delete/serve/attach flags, exit codes, headless runs
-- `tui.md` - rewind picker keys, editor keybindings, rendering
-- `commands.md` - slash commands and the input-line grammar (`@path`, `!shell`)
-- `config.md` - the `compaction.*` keys, their layers and `AJENT_*` bindings
-- `permissions.md` - permission modes carried by a resumed session's tool set
+holder).

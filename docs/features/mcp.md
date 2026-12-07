@@ -3,9 +3,7 @@
 MCP servers add tools over the Model Context Protocol. ajent connects to
 stdio and network servers declared in `mcp.json`, and every exposed tool
 appears in the ordinary registry: toggleable from `/tools`, permission-gated
-like any built-in, and visible to sub-agents when marked read-only. Permission
-modes live in `permissions.md`, sub-agent behavior in `agents.md`, every other
-slash command in `commands.md`.
+like any built-in, and visible to sub-agents when marked read-only.
 
 ## mcp.json
 
@@ -73,8 +71,8 @@ one broken entry is skipped with a warning rather than failing the whole file.
 ## Marking tools read-only
 
 The read-only mark says "this tool never changes anything" and buys three
-things: it auto-runs without approval in the read-oriented permission modes
-(`permissions.md`), joins sub-agent tool sets (`agents.md`), and may run in
+things: it auto-runs without approval in the read-oriented permission modes,
+joins sub-agent tool sets, and may run in
 parallel with other read-only calls instead of serially. An unmarked MCP tool
 defaults to not read-only, no matter how harmless its description sounds, so it
 always asks first.
@@ -105,7 +103,7 @@ at, but they never clear a declared read-only.
 
 For one-off auto-allows by exact name instead of effect class,
 `permissions.safeCommands` accepts an entry that names a single `server__tool`
-or a bare server name covering every tool it exposes (`permissions.md`).
+or a bare server name covering every tool it exposes.
 
 ## Loading and lifecycle
 
@@ -156,11 +154,9 @@ Each configured server's tools appear in `/tools` grouped under one header row
 carrying tool count and connection state, like
 `mcp: deepwiki  (5 tools, connected)`. Built-ins sort first, then servers.
 Config-disabled servers still appear so you can enable them for the session,
-and they are the exception to commands.md's widen-only rule: a server added by
+and they are the exception to the widen-only rule: a server added by
 `/mcp reload`, or one enabled with `"enabled": false` in config, offers its
-tools for turning on even after this run's first prompt. The general picker
-rules (free selection before the first prompt, widen-only after, session-saved
-selections) are described in `commands.md`.
+tools for turning on even after this run's first prompt.
 
 ## Calling MCP tools
 
@@ -175,9 +171,3 @@ included) a short placeholder naming the media kind. Structured content with
 no text falls back to its raw JSON. Incremental progress streams to your
 output the same way a built-in tool's does.
 
-## See also
-
-- `permissions.md` - permission modes, approval dialogs, safe/denied matching
-- `agents.md` - sub-agents and /plan, which inherit marked read-only MCP tools
-- `commands.md` - every slash command and the input-line grammar
-- `config.md` - config.json layers, `AJENT_*` bindings

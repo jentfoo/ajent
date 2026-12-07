@@ -1,7 +1,7 @@
 # Config
 
 `config.json` holds everything except providers and models (those live in
-`models.json`, see `models.md`): which model starts a session, how the agent
+`models.json`): which model starts a session, how the agent
 behaves, what the barrier allows, and how the UI looks. This file lists every
 key with its default, its `AJENT_*` environment binding, and whether an edit
 takes effect live or needs a restart.
@@ -60,7 +60,7 @@ value for one run, env is usually what you want (`AJENT_TOOLS_DIFFECHO=never aje
 The default model for a fresh start, as a `provider/model` key or any name the
 registry resolves. A `/model` change writes your most recent choice to the user
 layer, so it survives restarts. A value pinned in project config (or an
-`-m` flag) still outranks that write. See `models.md`.
+`-m` flag) still outranks that write.
 
 | Key | Default | Env binding |
 |---|---|---|
@@ -73,7 +73,7 @@ layer, so it survives restarts. A value pinned in project config (or an
 thinking is kept when sending history back (`none`, `lastTurn`, `wholeTurn`,
 `all`), applied only to what is sent, the transcript always keeps everything.
 The level vocabulary, per-model support, and what an unset `retain` resolves
-to are in `models.md`.
+to are described with the reasoning controls.
 
 ## Agent turn loop
 
@@ -142,18 +142,16 @@ unbounded. Keys are `tools.limits.<tool>.lines` and `.bytes`:
 | `permissions.deniedCommands` | empty | none (slice) |
 
 `mode` is the interactive barrier mode: `allow-read`, `auto`, `auto+write`,
-`allow-all` or `block-all`. What each auto-runs is described in
-`permissions.md`. Shift+Tab cycles it for the session without touching config.
+`allow-all` or `block-all`. Shift+Tab cycles it for the session without touching config.
 
 `headlessMode` is the one-shot (`-p`, piped) barrier mode, kept separate from
 `mode` because unattended sessions gate so differently. Interactive runs never
-read it, and a scope flag beats both it and the default (see `cli.md`).
+read it, and a scope flag beats both it and the default.
 
 `safeCommands` lists extra auto-run entries. `deniedCommands` refuses its
 entries without prompting in every mode, allow-all included, and may name core
-writers as a safety gate. What an entry can be (a tool name, an MCP server
-namespace, a bash command line) and how matching behaves are described in
-`permissions.md`.
+writers as a safety gate. An entry can be a tool name, an MCP server
+namespace or a bash command line.
 
 ## Compaction
 
@@ -171,9 +169,6 @@ overflow still recovers. A model that sets its own `compactThreshold` in
 `models.json` keeps it, and this `threshold` is the default for those that do
 not.
 
-What a step is, how the verbatim band forms around these two keys, and what
-the summary replaces are described in `sessions.md`.
-
 ## Sub-agents
 
 | Key | Default | Env binding |
@@ -188,7 +183,6 @@ like any other. `maxConcurrent` caps parallel jobs with the rest queued in
 order, `maxPollWait` is how long one `agent_poll` blocks before reporting the
 job still running (like `"20m"` or `"90s"`), and `maxSteps`
 bounds one child's turn so a runaway investigation cannot burn tokens forever.
-Behavior and job lifecycle live in `agents.md`.
 
 ## UI
 
@@ -200,8 +194,7 @@ Behavior and job lifecycle live in `agents.md`.
 | `ui.keymap.submit` | `["enter"]` | none (slice) |
 | `ui.keymap.newline` | `["ctrl+j", "alt+enter"]` | none (slice) |
 
-`render` is the paint mode: `auto`, `inline`, `alt` or `plain`. What each
-paints and how detection resolves are in `tui.md`. An unknown value fails
+`render` is the paint mode: `auto`, `inline`, `alt` or `plain`. An unknown value fails
 startup, since there is no safe paint mode to guess.
 
 `color` names a color depth: `auto` (detects from `TERM` and `COLORTERM`),
@@ -236,11 +229,16 @@ images` flips it live for the session.
 | Key | Default | Env binding |
 |---|---|---|
 | `control.enabled` | `false` | `AJENT_CONTROL_ENABLED` |
+| `control.oneshot` | `false` | `AJENT_CONTROL_ONESHOT` |
 
 `enabled` exposes the running session on a same-user unix socket so other
 programs or terminals can join it, and allows `--serve`, which implies it
-whatever config says. Enabling it and joining a served session are described in
-`sessions.md`.
+whatever config says.
+
+`oneshot` gives one-shot runs (`-p`, positional or piped prompts) that socket
+while their turn runs, serving observers plus mid-turn steering from submit.
+Only a one-shot reads it, at startup, so each
+run picks up an edit on its own.
 
 ## Update check
 
@@ -248,8 +246,7 @@ whatever config says. Enabling it and joining a served session are described in
 |---|---|---|
 | `disableUpdateCheck` | `false` | `AJENT_DISABLEUPDATECHECK` |
 
-Turns off the startup update-available notice (its caching rules live in
-`cli.md`).
+Turns off the startup update-available notice.
 
 ## Editing settings
 
@@ -278,10 +275,3 @@ mode, theme and image blocking.
 The one further exception is `tools.enabled`, which a reload deliberately skips:
 it never enables a tool or disables a live one, toggles stay with `/tools`.
 
-## See also
-
-- `models.md` - providers, flavors, discovery, models.json declarations
-- `permissions.md` - what each barrier mode auto-runs, dialog choices
-- `cli.md` - command-line flags and the headless one-shot contract
-- `sessions.md` - compaction mechanics, resume, control socket
-- `commands.md` - `/settings`, `/tools`, `/model`, `/reload`

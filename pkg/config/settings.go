@@ -125,6 +125,9 @@ type Control struct {
 	// Enabled, default off, exposes the running session on a same-user unix
 	// socket for read-only controllers and enables --serve.
 	Enabled bool `json:"enabled,omitzero"`
+	// Oneshot, default off, gives one-shot (-p, piped) runs the same socket
+	// read-only: observers watch the turn, every seat verb refuses.
+	Oneshot bool `json:"oneshot,omitzero"`
 }
 
 // Permissions configures the tool guard chain.

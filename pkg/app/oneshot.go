@@ -106,6 +106,14 @@ func RunHeadless(o HeadlessOptions) int {
 		notify("could not read AGENTS.md: "+perr.Error(), agent.LevelWarn)
 	}
 
+	// one lane serializes compaction's transaction and, when a socket serves,
+	// the control plane's Close quiesce against it
+	lane := newStateLane()
+	ctl := startOneshotControl(ctx, o.Set.Settings().Control.Oneshot, rec, hubDeps{
+		dialogs: newInteractionBroker(nil, nil, nil), // no dialog opens headless
+		active:  o.Active, workspace: config.Cwd(), cwd: env.Cwd, acct: st.Tokens,
+	}, lane, notify)
+
 	var stats *statsSink
 	if o.Stats {
 		stats = newStatsSink()
@@ -135,7 +143,12 @@ func RunHeadless(o HeadlessOptions) int {
 		SessionID:   sessionHint(rec),
 	}
 	if rec != nil {
+		// recorder first, hub after: control observers reconcile the transcript
+		// with live events, so an entry is recorded before its event reaches them
 		opts.Sinks = []agent.Sink{rec.rec.Sink(drain)}
+		if ctl != nil {
+			opts.Sinks = append(opts.Sinks, ctl.sink())
+		}
 		opts.OnMessage = []func(agent.MessageInfo){rec.rec.Message}
 		_, warns := rec.restoreState(o.Set, o.Reg, st, toolsReg)
 		for _, w := range warns {
@@ -270,13 +283,14 @@ func RunHeadless(o HeadlessOptions) int {
 	}
 
 	ag = agent.New(st, opts)
+	ctl.wireAgent(ag) // controller submits steer the running turn from here on
 	// a resumed ledger carries no base of its own, and buildRequest reads Used for
 	// MaxOutputFor before stream() seeds one. A one-shot's tool set is fixed by its
 	// flags, so the block is committed from the start.
 	st.Tokens.SetBase(ag.BaseEstimate(true))
 
 	if rec != nil {
-		rec.lane = newStateLane() // serializes the compaction transaction; headless never swaps a branch
+		rec.lane = lane // serializes the compaction transaction; headless never swaps a branch
 		comp = &compactor{
 			rec: rec, st: st, ag: ag, reg: o.Reg,
 			sink:        opts.Sinks[0],
@@ -302,10 +316,14 @@ func RunHeadless(o HeadlessOptions) int {
 	for _, n := range expanded.Notices {
 		notify(n, agent.LevelWarn)
 	}
+	// wiring is complete, so connection loops may start dispatching against the
+	// hub now that every observer is registered
+	ctl.start()
 	err := ag.Prompt(ctx, agent.Input{
 		Text: expanded.Text, After: expanded.Run, Prepared: true,
 	})
 	toolsReg.Close() // kill background commands so none outlives the run
+	ctl.close()
 	answer := llm.FinalAnswer(st.Messages)
 	res := drain.result()
 	status, code := headlessOutcome(err, res, answer)

@@ -96,7 +96,7 @@ func newControlConn(srv *controlServer, nc net.Conn) *controlConn {
 		Protocol:  ctl.Protocol,
 		Session:   ctl.Session{ID: snap.SessionID, Name: snap.SessionName},
 		Workspace: snap.Workspace, Cwd: snap.Cwd,
-		Interactive: srv.hub.Interactive(), Serve: srv.serve,
+		Interactive: srv.hub.Interactive(), Serve: srv.modes.serve,
 		PID: os.Getpid(), Version: version.Version,
 		TranscriptPath: srv.transcriptPath,
 		Token:          srv.token,
@@ -341,6 +341,13 @@ func (c *controlConn) dispatch(req ctl.Request) {
 	if !ok {
 		c.reply(req.ID, c.srv.hub.evWatermark(), nil,
 			ctl.Errf(ctl.CodeUnknownMethod, "unknown method %q", req.Method))
+		return
+	}
+	// a one-shot serves observers plus a steering submit; every other seat
+	// verb refuses before its lane or guard can run, since no keyboard exists
+	// to share and the seat grants nothing
+	if m.seat && c.srv.modes.oneshot && !m.steer {
+		c.reply(req.ID, c.srv.hub.evWatermark(), nil, oneshotRefusal())
 		return
 	}
 	if m.lane {

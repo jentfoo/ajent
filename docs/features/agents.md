@@ -10,7 +10,7 @@ Sub-agents are read-only research jobs the model delegates so the main context
 stays small. Instead of fifty tool results entering the conversation, one
 summary paragraph does. They are enabled by default and toggle as one `subagents`
 row in `/tools`. Calling them is itself a non-mutating act, so read-only
-permission modes run them without approval (`permissions.md`).
+permission modes run them without approval.
 
 The model drives the loop itself:
 
@@ -57,7 +57,7 @@ presented as a completed investigation.
 ### Configuration and cost
 
 The child model, concurrency cap, poll wait and step limit are configurable.
-`config.md` defines the keys, defaults and startup-read rules. A `/settings`
+A `/settings`
 edit of the child model reaches the next job at spawn. `/usage` reports what
 delegation cost separately from session spend: child tokens roll into the
 session totals but never move the context bar.
@@ -116,8 +116,8 @@ every phase stays reachable from the rewind picker.
 
 The planner and reviewer get no `write` or `edit`. They do keep `bash`, so
 "read-only" is a property of the tool set rather than a guarantee: shell writes
-are still gated by the permission barrier exactly as anywhere else
-(`permissions.md`). `ask_user` is enabled during planning and reviewing so the
+are still gated by the permission barrier exactly as anywhere else.
+`ask_user` is enabled during planning and reviewing so the
 planner can put a genuine design fork to the user instead of guessing.
 
 The control tools (`dev_implement`, `dev_review`, `dev_revise`,
@@ -147,11 +147,3 @@ sees, never the screen: nothing is redrawn or replayed. Automatic compaction
 inside a phase keeps that phase's focus, so a summary of an implementation
 round stays about implementation.
 
-## See also
-
-- `permissions.md` - permission modes, approval dialogs, safe/denied matching
-- `mcp.md` - mcp.json configuration, read-only marking, `/mcp` and `/tools`
-- `commands.md` - every slash command and the input-line grammar
-- `config.md` - every config.json key, its layer, and `AJENT_*` bindings
-- `models.md` - models.json providers, discovery, model declarations
-- `sessions.md` - naming, resume matching, rewind/fork, compaction

@@ -2,10 +2,7 @@
 
 Running ajent from a shell: install and update, first-run onboarding, every
 command-line flag with its defaults and interactions, and the headless one-shot
-contract (exit codes, `-o json` events, piped stdio, `--stats`). Session
-naming/matching/deletion rules live in `sessions.md`, permission modes and how
-unattended runs settle asks in `permissions.md`, configuration files and
-`AJENT_*` bindings in `config.md`, provider and model setup in `models.md`.
+contract (exit codes, `-o json` events, piped stdio, `--stats`).
 
 ## Install
 
@@ -36,7 +33,7 @@ At startup, interactive runs check for a newer release and print one notice:
 the fetched tag is cached in `~/.ajent/cache/remote-version.json` and re-fetched
 at most every 12 hours, and no more than one notice per 2 hours per install.
 Dev builds never nag. Set `"disableUpdateCheck": true` in any config layer to
-turn the check off (`config.md`). One-shot, serve and attach runs never check.
+turn the check off. One-shot, serve and attach runs never check.
 
 ## First run
 
@@ -61,7 +58,7 @@ interactive start:
 
 Quitting mid-setup abandons it cleanly, and nothing is written until the
 provider step completes. The wizard can be revisited by hand at any time by editing
-`models.json` directly (`models.md`). Serve mode skips the wizards with a
+`models.json` directly. Serve mode skips the wizards with a
 notice instead.
 
 A headless first run (no model configured) does not interview anyone: it exits
@@ -111,15 +108,13 @@ prompt.
 | Flag | Default | Description |
 |---|---|---|
 | `-m`, `--model <key>` | config `model`, else the first known model | initial model for the session. A name that resolves to nothing warns and falls back |
-| `--render <mode>` | `auto` | paint mode: `auto`, `inline` (terminal scrollback, unsupported under tmux/screen), `alt` (own scrollback), `plain`. Details in `tui.md` |
+| `--render <mode>` | `auto` | paint mode: `auto`, `inline` (terminal scrollback, unsupported under tmux/screen), `alt` (own scrollback), `plain` |
 | `--system <text>` | unset | replaces ajent's default prose guidance (the opening sentence and guidelines) in the system prompt. Environment facts and project instructions still follow. Overrides `agent.systemPrompt` for this run |
 | `--force` | off | with `--delete`: remove a session another instance holds live. With `--attach`: take the control seat from its holder. Refused beside anything else |
 
 ### Session selection
 
 Precedence: `--session` beats `--resume`, and either beats `--continue`.
-Matching rules (id, unique prefix, name) and naming are covered in
-`sessions.md`.
 
 | Flag | Default | Description |
 |---|---|---|
@@ -131,8 +126,6 @@ Matching rules (id, unique prefix, name) and naming are covered in
 
 All default off, which leaves the configured mode alone (interactive:
 `permissions.mode`, one-shot: `permissions.headlessMode`, else auto+write).
-What each mode auto-runs is described in
-`permissions.md`.
 
 | Flag | Description |
 |---|---|
@@ -164,9 +157,6 @@ cannot set them (see Scripting recipes for the workaround).
 | `--delete <id\|name>` | delete that saved session in the current workspace, then exit. The target resolves like `--resume`. A live session refuses unless `--force` is given |
 | `--delete-old [days]` | delete every *unnamed* session in the workspace unused for 28 days (or the given count), listing them and asking to confirm on stdin first. Live sessions are skipped, never forced. Mutually exclusive with `--delete` |
 
-What gets deleted, live-session detection and concurrency rules are
-`sessions.md`'s.
-
 ### Validation
 
 Any violation prints one `ajent: ...` line on stderr and exits 1 before
@@ -188,15 +178,14 @@ anything runs. The enforced rules:
 ## Headless one-shots
 
 A headless run answers exactly one prompt with no terminal and no dialogs,
-then exits. It never dispatches slash commands or shell lines, and how the
-permission barrier settles an ask without a dialog is `permissions.md`'s.
+then exits. It never dispatches slash commands or shell lines.
 
 ### Prompt sources
 
 The headless prompt follows the precedence listed under Choosing a front end
 (above): `-p/--prompt` first, then positional arguments, then piped stdin, with
 the same two usage-error misuses. `@path` references in the prompt expand
-exactly as they would for a typed line (`commands.md`), including image
+exactly as they would for a typed line, including image
 references on vision models.
 
 ### Recording
@@ -214,6 +203,20 @@ ajent --resume nightly  -p "draft replies for the top three"
 A bare `--resume` needs its interactive picker, so headless refuses it (exit
 1) rather than silently starting fresh. The prompt also lands in the editor
 history, recallable with ↑/↓ and Ctrl+R from a later interactive session.
+
+### Control socket
+
+A one-shot can expose itself on the control socket while its turn runs, so a
+dashboard or web UI can discover it and watch: set `"control": {"oneshot":
+true}` in config.json (or export `AJENT_CONTROL_ONESHOT=true`). The run then
+binds the same per-instance unix socket interactive serving uses, publishes its
+discovery record until the turn ends, streams every event to observers, and
+answers snapshots. A controller may also submit prompt lines that steer the
+running turn, which is enough for a web UI to join an unattended run mid-flight.
+The seat never grants and nothing else is served: there is no keyboard to share
+and no prompt after this turn, so interrupt, mode and setting changes all refuse
+with an `unavailable` error. The socket closes when the run does, exit event
+first.
 
 ### Exit codes
 
@@ -302,12 +305,3 @@ to stderr) and appends one hint line after the answer:
 `Run \`ajent --resume <id|name>\` to resume this session.` Scripts that need a
 clean answer should strip that line or prefer `-o json`, which never prints it.
 
-## See also
-
-- `permissions.md` - permission modes, the headless refusal contract,
-  safe/denied matching
-- `config.md` - every config.json key, its layer, and `AJENT_*` bindings
-- `models.md` - models.json providers, discovery, model declarations
-- `sessions.md` - naming, resume matching, rewind/fork, deletion rules
-- `commands.md` - slash commands and the input-line grammar (`@path`, `!shell`)
-- `tui.md` - keybindings, rendering, status line

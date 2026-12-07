@@ -39,7 +39,8 @@ func (s *projectStore) set(p []agent.ProjectInstruction) {
 // keymap and image-protocol setup, agent loop bounds, sub-agent manager fields, the
 // tool registry's advertised commands and diff echo, the barrier's construction-time
 // lists, and the control socket. disableUpdateCheck is absent on purpose: it gates
-// only the startup probe, so an edit has nothing to restart into.
+// only the startup probe, so an edit has nothing to restart into. control.oneshot
+// too: only one-shot runs read it.
 type startupKeys struct {
 	render        string
 	color         string

@@ -33,6 +33,9 @@ func (s *controlServer) toolsSet(params []byte) (any, *ctl.Error) {
 // picks without riding a picker.
 func (s *controlServer) modelsGet([]byte) (any, *ctl.Error) {
 	c := s.hub.consoleOf()
+	if c == nil {
+		return nil, ctl.Errf(ctl.CodeUnavailable, "no console wired on this run")
+	}
 	reg := c.Models()
 	if reg == nil {
 		return nil, ctl.Errf(ctl.CodeUnavailable, "no model registry")
@@ -116,6 +119,9 @@ func (s *controlServer) modeSet(params []byte) (any, *ctl.Error) {
 // serializes every console write through.
 func (s *controlServer) settingsGet([]byte) (any, *ctl.Error) {
 	c := s.hub.consoleOf()
+	if c == nil {
+		return nil, ctl.Errf(ctl.CodeUnavailable, "no console wired on this run")
+	}
 	s.lane.lock()
 	defer s.lane.unlock() // a panic mid-row-read must not wedge the lane
 	rows := command.SettingRows(c)

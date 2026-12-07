@@ -6,13 +6,18 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/go-analyze/bulk"
+
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
+	"github.com/jentfoo/ajent/pkg/ctl"
 	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/session"
@@ -855,5 +860,132 @@ func TestRunHeadless(t *testing.T) {
 		})
 		assert.Equal(t, ExitUsage, code)
 		assert.Contains(t, errw.String(), "no model configured")
+	})
+}
+
+// controlHoldCommand pins one bash call until marker appears beside it, the
+// deterministic trigger a control test attaches against.
+const controlHoldCommand = `while [ ! -e marker ]; do sleep 0.05; done`
+
+func TestRunHeadlessControl(t *testing.T) {
+	// not parallel: AJENT_HOME isolates the control dir, cwd the workspace
+
+	t.Run("oneshot_socket_serves_observers", func(t *testing.T) {
+		ws := t.TempDir()
+		t.Chdir(ws)
+		home := shortHome(t)
+		require.NoError(t, os.WriteFile(filepath.Join(home, config.ConfigFileName),
+			[]byte(`{"control": {"oneshot": true}}`), 0o600))
+
+		set := loadTestConfig(t)
+		reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+		sp := &llm.ScriptedProvider{ProviderName: "p", Turns: []llm.ScriptedTurn{
+			{Events: textAndCallTurn("working", "t1", "bash",
+				`{"command":"`+controlHoldCommand+`"}`)},
+			{Events: textTurn("done")},
+		}}
+		var out, errw bytes.Buffer
+		code := make(chan int, 1)
+		go func() {
+			code <- RunHeadless(HeadlessOptions{
+				Set: set, Reg: reg,
+				Active: llm.Model{Provider: "p", ID: "m", ContextWindow: 100000},
+				Prompt: "hi", Output: OutputText, Scope: ToolScopeAllowAll,
+				Out: &out, Errw: &errw,
+				Provider: func(llm.Model) (llm.Provider, error) { return sp, nil },
+			})
+		}()
+
+		var sockPath string
+		require.Eventually(t, func() bool {
+			p, ok := onlySocket(t)
+			sockPath = p
+			return ok
+		}, 10*time.Second, 5*time.Millisecond)
+
+		// the discovery record lands beside the socket: what a web picker reads
+		b, rerr := os.ReadFile(strings.TrimSuffix(sockPath, ".sock") + ".json")
+		require.NoError(t, rerr)
+		var inst ctl.Instance
+		require.NoError(t, json.Unmarshal(b, &inst))
+		assert.True(t, inst.Oneshot)
+		assert.Equal(t, os.Getpid(), inst.PID)
+		assert.NotEmpty(t, inst.SessionID)
+
+		cl := dialControl(t, sockPath)
+		h := cl.hello()
+		assert.False(t, h.Serve)       // not serve mode: the flag drove one turn
+		assert.False(t, h.Interactive) // and no terminal renders it
+		assert.NotEmpty(t, h.Session.ID)
+		assert.NotEmpty(t, h.TranscriptPath)
+
+		rp := cl.call("s1", ctl.MethodState, map[string]any{})
+		require.Nil(t, rp.Error)
+		var st ctl.State
+		require.NoError(t, json.Unmarshal(rp.Result, &st))
+		assert.True(t, st.Running) // the turn is pinned in bash while we attach
+		assert.False(t, st.Idle)   // no prompt ever rests in a one-shot
+
+		rp = cl.call("s2", ctl.MethodSubmit, map[string]any{"line": "another"})
+		require.Nil(t, rp.Error) // steering into the pinned turn succeeds
+
+		// non-prompt lines have no headless surface to run on
+		rp = cl.call("s3", ctl.MethodSubmit, map[string]any{"line": "/model"})
+		require.NotNil(t, rp.Error)
+		assert.Equal(t, ctl.CodeUnavailable, rp.Error.Code)
+
+		// the seat claim refuses too, so --attach reads as read-only
+		rp = cl.call("s4", ctl.MethodAttach, map[string]any{"control": true})
+		require.NotNil(t, rp.Error)
+		assert.Equal(t, ctl.CodeUnavailable, rp.Error.Code)
+
+		rp = cl.call("s5", ctl.MethodModelsGet, map[string]any{})
+		require.NotNil(t, rp.Error) // no console wires into a one-shot
+
+		// release the hold: the turn ends clean and the socket goes with it
+		require.NoError(t, os.WriteFile(filepath.Join(ws, "marker"), nil, 0o644))
+		cl.awaitExit(t)
+		assert.Equal(t, ExitOK, <-code)
+		assert.Contains(t, out.String(), "done\n") // the drain sink stays in the chain
+		_, ok := onlySocket(t)
+		assert.False(t, ok)
+
+		// the steered line landed on the transcript under its controller origin
+		entries, _, rerr := session.Read(h.TranscriptPath)
+		require.NoError(t, rerr)
+		steered := bulk.SliceFilter(func(e session.Entry) bool {
+			if e.Type != session.TypeMessage {
+				return false
+			}
+			var md session.MessageData
+			require.NoError(t, e.Decode(&md))
+			return md.Origin == "controller"
+		}, entries)
+		require.Len(t, steered, 1)
+	})
+
+	t.Run("default_off_binds_nothing", func(t *testing.T) {
+		code, _, errw := headlessHarness(t, HeadlessOptions{Prompt: "hi", Output: OutputText}, "",
+			[]llm.ScriptedTurn{{Events: textTurn("all done")}})
+		assert.Equal(t, ExitOK, code)
+		assert.NotContains(t, errw, "control")
+		_, ok := onlySocket(t)
+		assert.False(t, ok)
+	})
+
+	t.Run("unrecorded_session_serves_nothing", func(t *testing.T) {
+		// sessions exists as a file, so the store cannot open a transcript
+		home := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(home, "sessions"), nil, 0o644))
+		t.Setenv(config.EnvHome, home)
+		t.Setenv("AJENT_CONTROL_ONESHOT", "true")
+
+		code, out, errw := headlessHarness(t, HeadlessOptions{Prompt: "hi", Output: OutputText}, "",
+			[]llm.ScriptedTurn{{Events: textTurn("all done")}})
+		assert.Equal(t, ExitOK, code) // the bind refusal degrades to no socket
+		assert.Equal(t, "all done\n", out)
+		assert.Contains(t, errw, "control: one-shot serving needs a recorded session")
+		_, ok := onlySocket(t)
+		assert.False(t, ok)
 	})
 }

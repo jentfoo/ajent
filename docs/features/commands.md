@@ -2,7 +2,7 @@
 
 What one submitted line can be: prompts, slash commands, shell runs and
 `@path` references, plus every slash command with its arguments and behavior.
-A headless one-shot never dispatches any of this (`cli.md`),
+A headless one-shot never dispatches any of this:
 it answers a single prompt and exits.
 
 ## Input-line grammar
@@ -34,7 +34,7 @@ A prompt expands its `@path` references (below), then becomes the session's
 next input. While a turn streams your line queues as a dimmed row above the
 prompt and hands over at the next step boundary or behind the next turn's
 prompt, so steering mid-turn needs no interrupt. Queued lines stay
-recoverable into the editor until they are delivered (`tui.md`).
+recoverable into the editor until they are delivered.
 
 ### Slash command lines
 
@@ -45,7 +45,7 @@ degrades to an error notice, so a broken command never ends the session.
 
 MCP servers connect in the background while you type. Opening `/tools` or
 `/mcp`, or sending your first prompt, waits for that to finish so tool schemas
-exist before anything reads the tool set (`mcp.md`).
+exist before anything reads the tool set.
 
 ### Shell lines: `!` and `!!`
 
@@ -99,7 +99,7 @@ Rules worth knowing:
   stacking a second one
 - defaults: one reference up to 2000 lines / 128kb, 128kb total per message.
   Above either bound the reference annotates. `tools.limits.refInject` and
-  `tools.limits.refTotal` re-tune both (`config.md`)
+  `tools.limits.refTotal` re-tune both
 One invariant spans both user-initiated forms: `!` runs and `@` references go
 through the read/bash tools without approval regardless of what `/tools` has
 enabled, because they are your instruction, not the model's.
@@ -119,28 +119,27 @@ enabled, because they are your instruction, not the model's.
 
 ## The commands
 
-In menu order. Commands with deep behavior elsewhere point at it in place
-of repeating it.
+In menu order.
 
 | Command | Args | Behavior |
 |---|---|---|
 | `/help` | `[question]` | bare: markdown list of every registered command and the keybindings, closing with where questions go. With a question: answer from ajent's built-in documentation in one shot, printing nothing else itself. Nothing reaches the transcript or tool set |
 | `/model` | `[name]` | with a name, switch to that model (key or alias, ambiguous names warn with the candidates). Bare, open the picker preselected on the current model. The switch applies at once, is recorded in the session, and is saved to your user config so new sessions keep it |
-| `/reasoning` | `[level]` | set the reasoning level for the active model. Bare shows a picker of what this model supports (or reports when there is no choice). A named level the model cannot send clamps to the nearest supported one with a notice. Saved as a session override that resumes (`models.md`) |
+| `/reasoning` | `[level]` | set the reasoning level for the active model. Bare shows a picker of what this model supports (or reports when there is no choice). A named level the model cannot send clamps to the nearest supported one with a notice. Saved as a session override that resumes |
 | `/usage` | none | print the token ledger: context fill against the compaction threshold, the response reserve, turns with input/output totals, sub-agent spend when there is any, and a per-model table when more than one model ran |
 | `/copy` | none | copy the last agent response to the clipboard as text plus every tool call and result verbatim. During streaming it copies the last settled response, never a partial turn |
 | `/compact` | `[instructions]` | shrink context toward the compaction threshold now, with the argument as the summariser's focus |
 | `/tools` | none | open the tool picker for this session (rules below) |
-| `/session` | `[name]` | bare reports the current name or says the session is unnamed. With a name, name it so `ajent --resume <name>` finds it later. A malformed or already-taken name is a warning notice (`sessions.md`) |
-| `/mcp` | `[connect\|disconnect\|logs\|reload] [name]` | bare prints the server table (state, transport, tool count, latency). The verbs connect, disconnect, show logs and re-read `mcp.json` live (`mcp.md`) |
-| `/reload` | none | re-read `config.json`, `models.json`, `mcp.json` and `AGENTS.md` into the running session, re-polling model discovery past each provider's cache age (`models.md`). Tools a reload discovers arrive disabled until `/tools` enables them |
-| `/agents` | `[list\|stop <id>\|all]` | bare lists every sub-agent job (id, status, elapsed, task). `stop` cancels one id or all in-flight ones (`agents.md`) |
+| `/session` | `[name]` | bare reports the current name or says the session is unnamed. With a name, name it so `ajent --resume <name>` finds it later. A malformed or already-taken name is a warning notice |
+| `/mcp` | `[connect\|disconnect\|logs\|reload] [name]` | bare prints the server table (state, transport, tool count, latency). The verbs connect, disconnect, show logs and re-read `mcp.json` live |
+| `/reload` | none | re-read `config.json`, `models.json`, `mcp.json` and `AGENTS.md` into the running session, re-polling model discovery past each provider's cache age. Tools a reload discovers arrive disabled until `/tools` enables them |
+| `/agents` | `[list\|stop <id>\|all]` | bare lists every sub-agent job (id, status, elapsed, task). `stop` cancels one id or all in-flight ones |
 | `/settings` | `[section]` | open the settings menu. A section name jumps straight to that editor and returns, while bare stays in the menu until dismissed |
-| `/update` | none | check for a newer release and reinstall it, reporting by notice while you keep typing (`cli.md`) |
+| `/update` | none | check for a newer release and reinstall it, reporting by notice while you keep typing |
 | `/exit` | none | quit the session |
-| `/plan` | `[goal]` | start the two-model plan workflow (`agents.md`) |
-| `/plan-stop` | none | stop the workflow, restoring the original model and tools (`agents.md`) |
-| `/plan-status` | none | report the phase, round and both models on one line (`agents.md`) |
+| `/plan` | `[goal]` | start the two-model plan workflow |
+| `/plan-stop` | none | stop the workflow, restoring the original model and tools |
+| `/plan-status` | none | report the phase, round and both models on one line |
 | `/init` | none | survey the project and write `AGENTS.md` (below) |
 
 ### /tools before and after the first prompt
@@ -161,7 +160,6 @@ config file. Rows: Model, Reasoning, Reasoning retention,
 Show thinking, Tools, Auto-compaction, Compaction verbatim steps, Compaction
 verbatim size, Permissions mode, Sub-agent model, Sub-agent concurrency,
 Sub-agent step limit, Block images, Theme, Tool limits and Reset overrides.
-The keys behind them, their layers and `AJENT_*` bindings are in `config.md`.
 
 ### /init
 
@@ -176,10 +174,3 @@ want in every workspace) is read once at startup and injected into every turn's
 system prompt. Edits apply on the next start, or immediately with `/reload`,
 which is why a fresh `/init` points you there after it changes the file.
 
-## See also
-
-- `tui.md` - keybindings for every surface, the completion keys, queued rows
-- `permissions.md` - what auto-runs per mode, approval dialogs
-- `agents.md` - sub-agents, `/plan`, MCP servers and their tools
-- `sessions.md` - compaction behind `/compact`, session names behind `/session`
-- `config.md` - the keys `/settings` writes and the reference limits
