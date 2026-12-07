@@ -1106,6 +1106,78 @@ func TestReportScanError(t *testing.T) {
 	}
 }
 
+func TestDiscoverFailed(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		err      error
+		name     string
+		wantWarn bool // whether history sees a warning
+	}{
+		{name: "canceled_stays_quiet", err: fmt.Errorf("tools/list: %w", context.Canceled)},
+		{name: "timeout_warns", err: fmt.Errorf("tools/list: %w", context.DeadlineExceeded), wantWarn: true},
+		{name: "real_failure_warns", err: errors.New("tools/list: connection reset"), wantWarn: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var notices []string
+			mgr := New(map[string]ServerConfig{"fake": {}}, wired(Options{
+				Registrar: newFakeRegistrar(),
+				Notice:    func(msg string, warn bool) { notices = append(notices, msg) },
+			}))
+			s := mgr.serverByName("fake")
+
+			s.discoverFailed(tt.err)
+
+			if tt.wantWarn {
+				require.Len(t, notices, 1)
+				assert.Contains(t, notices[0], "tools/list")
+				return
+			}
+			assert.Empty(t, notices) // cancellation never reaches history
+			logs := strings.Join(mgr.Logs("fake"), "\n")
+			assert.Contains(t, logs, "discover aborted")
+		})
+	}
+}
+
+func TestDialCanceledDiscoveryQuiet(t *testing.T) {
+	t.Parallel()
+
+	fr := newFakeRegistrar()
+	var mu sync.Mutex
+	var notices []string
+	mgr := New(map[string]ServerConfig{
+		"zai": stdioConfig(t),
+	}, wired(Options{Registrar: fr, Notice: func(msg string, warn bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		notices = append(notices, msg)
+	}}))
+	t.Cleanup(mgr.Close)
+
+	// a shutdown lands between the connected client and its discovery, so the
+	// canceled list never surfaces as a warning (regression: it warned into history)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	mgr.connectClient = func(dialCtx context.Context, name string, cfg ServerConfig) (*Client, error) {
+		c, err := Connect(dialCtx, name, cfg)
+		if err == nil {
+			cancel() // discovery starts on the canceled dial context
+		}
+		return c, err
+	}
+	err := mgr.Connect(ctx, "zai")
+	require.ErrorIs(t, err, context.Canceled)
+	mgr.Disconnect("zai") // park the reconnect loop this failure spawned
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Empty(t, notices)
+	logs := strings.Join(mgr.Logs("zai"), "\n")
+	assert.Contains(t, logs, "discover aborted")
+}
+
 func TestBridgeFailureLogs(t *testing.T) {
 	t.Parallel()
 

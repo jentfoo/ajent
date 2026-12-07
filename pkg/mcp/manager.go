@@ -301,11 +301,7 @@ func (m *Manager) dial(ctx context.Context, name string, s *server, disc int) er
 	defer dcancel()
 	defs, err := c.Tools(dctx)
 	if err != nil {
-		if s.sawWarn(err.Error()) { // retries re-report one defect, repeats stay in /mcp logs
-			s.diag(err.Error())
-		} else {
-			s.note(err.Error(), true)
-		}
+		s.discoverFailed(err)
 		_ = c.Close()
 		m.retryDial(name, s, disc)
 		return fmt.Errorf("mcp %s: discover: %w", name, err)
@@ -891,6 +887,21 @@ func (s *server) reportScanError(err error, disc int, ctx context.Context) {
 		return
 	}
 	s.note("re-discover failed: "+err.Error(), true)
+}
+
+// discoverFailed reports one failed connect-time discovery. Cancellation is
+// self-inflicted (shutdown or caller abort), so it stays in /mcp logs; timeouts
+// and real defects warn into history.
+func (s *server) discoverFailed(err error) {
+	if errors.Is(err, context.Canceled) {
+		s.diag("discover aborted: " + err.Error())
+		return
+	}
+	if s.sawWarn(err.Error()) { // retries re-report one defect, repeats stay in /mcp logs
+		s.diag(err.Error())
+		return
+	}
+	s.note(err.Error(), true)
 }
 
 // client returns the server's live client, or nil when disconnected.
