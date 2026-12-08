@@ -899,8 +899,13 @@ func TestRunHeadlessControl(t *testing.T) {
 		var sockPath string
 		require.Eventually(t, func() bool {
 			p, ok := onlySocket(t)
+			if !ok {
+				return false
+			}
 			sockPath = p
-			return ok
+			// the record lands after the bind: a scanner accepts either order
+			_, serr := os.Stat(strings.TrimSuffix(p, ".sock") + ".json")
+			return serr == nil
 		}, 10*time.Second, 5*time.Millisecond)
 
 		// the discovery record lands beside the socket: what a web picker reads
