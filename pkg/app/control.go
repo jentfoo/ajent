@@ -209,8 +209,14 @@ func startControl(ctx context.Context, hub *sessionHub, dialogs *interactionBrok
 		warns = append(warns, warn)
 	}
 	// one passive sweep: this start collects peers that died since the last
-	// one, judged by recorded pid alone so startup never dials a serving peer
-	go srv.collectStale()
+	// one, judged by recorded pid alone so startup never dials a serving peer.
+	// The base pins here rather than in collectStale: the goroutine runs when
+	// scheduled and must stay on this instance's home even if AJENT_HOME moved.
+	base, _, err := paths.SubDir(paths.ControlDirName)
+	if err != nil {
+		return nil, nil, err
+	}
+	go srv.collectStale(base)
 
 	// observe everything before serving: stream events, rendered surfaces,
 	// dialogs and transcript appends, each republished as a seq'd event.
@@ -260,11 +266,8 @@ func (s *controlServer) writeRegistry() {
 // serving instance sees a connect for being alive. Empty per-session
 // directories go with them. A reused PID reads as alive, which only delays
 // collection of that one record until the next sweep after the reuse ends.
-func (s *controlServer) collectStale() {
-	base, _, err := paths.SubDir(paths.ControlDirName)
-	if err != nil {
-		return
-	}
+// The caller pins base so a delayed run never re-resolves AJENT_HOME.
+func (s *controlServer) collectStale(base string) {
 	sessions, err := os.ReadDir(base)
 	if err != nil {
 		return

@@ -332,7 +332,8 @@ func TestControlCollectStale(t *testing.T) {
 		}()
 		t.Cleanup(func() { _ = ln.Close() })
 
-		rig.srv.collectStale()
+		base := filepath.Dir(filepath.Dir(rig.srv.regPath)) // <control>
+		rig.srv.collectStale(base)
 
 		_, err = os.Stat(foreign)
 		require.NoError(t, err)
@@ -375,7 +376,7 @@ func TestControlCollectStale(t *testing.T) {
 		require.NoError(t, os.WriteFile(ownReg, b, 0o600))
 		require.NoError(t, os.Chtimes(ownReg, past, past))
 
-		rig.srv.collectStale()
+		rig.srv.collectStale(root)
 
 		assert.NoFileExists(t, deadReg)
 		assert.NoFileExists(t, deadSock)
