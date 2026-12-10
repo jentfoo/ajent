@@ -282,7 +282,9 @@ Params and results with their wire keys:
 - **`mode.set`** `{mode}` sets the permission mode by name rather than stepping it, through
   the same hook the `/settings` row drives: the barrier flips live, open approval dialogs
   re-evaluate under the new mode, the `permission` event publishes and no `setting_change`
-  entry records, so the mode stays run-scoped. Mode names are the vocabulary `mode.cycle`
+  entry records, so the mode stays run-scoped. Naming the mode already in effect still
+  publishes, so a controller that missed an earlier event resyncs by re-selecting; the reply
+  names the barrier's mode now in effect rather than echoing the request. Mode names are the vocabulary `mode.cycle`
   uses. An unknown name is `bad-request`. A session with no gate at all (tools disabled)
   refuses `unavailable`.
 - **`settings.set`** `{key, value, persist}` applies one setting from the `settings.get`

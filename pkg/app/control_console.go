@@ -92,6 +92,8 @@ func modelResolveError(name string, err error) *ctl.Error {
 // modeSet sets the permission mode by name through the same hook the
 // /settings row drives, so the barrier flips live, the permission event
 // publishes and no setting_change entry records: the mode stays run-scoped.
+// The reply names the barrier's actual mode rather than echoing the request,
+// the authority when a concurrent mutation wins the race to the gate.
 func (s *controlServer) modeSet(params []byte) (any, *ctl.Error) {
 	var p ctl.ModeSetParams
 	if rerr := decodeParams(params, &p); rerr != nil {
@@ -110,7 +112,7 @@ func (s *controlServer) modeSet(params []byte) (any, *ctl.Error) {
 	if err := c.SetSessionSetting(keyPermissionMode, m.String()); err != nil {
 		return nil, ctl.Errf(ctl.CodeBadRequest, "mode.set: %v", err)
 	}
-	return ctl.ModeResult{Mode: m.String()}, nil
+	return ctl.ModeResult{Mode: s.hub.barrier.Mode().String()}, nil
 }
 
 // settingsGet returns the /settings rows: label, dotted key, resolved value

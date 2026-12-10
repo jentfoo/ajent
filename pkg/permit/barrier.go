@@ -34,7 +34,12 @@ const elideKeep = 232
 // Barrier gates every tool call through static classification plus an optional
 // approval dialog, holding the live mode and any open dialogs.
 type Barrier struct {
-	mu           sync.Mutex
+	mu sync.Mutex
+	// announceMu serializes each mode mutation with its announcement, so a
+	// superseded announcement can never publish over a newer mode. Taken
+	// before mu and released after OnModeChange; the hook takes the hub lock,
+	// so the two locks must not nest.
+	announceMu   sync.Mutex
 	mode         Mode
 	dialogs      *Dialogs                   // ask-a-person paths, nil meaning unattended
 	classifier   *cachedClassifier          // auto-mode verdicts for every gated call
@@ -154,44 +159,60 @@ func (b *Barrier) Mode() Mode {
 
 // SetMode swaps the live mode: earned session allows reset (construction
 // grants reapplied), open dialogs re-evaluate under m, and OnModeChange
-// announces the flip. Never rewrites config.
+// announces the flip. The announcement also fires when m already holds, so a
+// viewer that missed an earlier event resyncs by naming it again. Never
+// rewrites config.
 func (b *Barrier) SetMode(m Mode) {
+	b.announceMu.Lock() // the write and its announcement land as one step
+	defer b.announceMu.Unlock()
+
 	b.mu.Lock()
 	old := b.mode
+	var opens []*pendingAsk
 	if old != m {
 		b.mode = m
 		b.resetSessionAllowsLocked() // each mode starts from its own default approvals
+		opens = slices.Clone(b.open)
 	}
-	opens := slices.Clone(b.open)
 	b.mu.Unlock()
 
-	if old == m {
-		return
-	}
-	b.announceMode(m)
+	b.announceMode(m) // same-mode republish converges stale viewers
 	if len(opens) > 0 {
 		b.reevaluateOpens(m, opens)
 	}
 }
 
 // Cycle advances to the next mode in order and re-evaluates open dialogs.
-func (b *Barrier) Cycle() Mode { return b.rotate(b.mode.Next()) }
+func (b *Barrier) Cycle() Mode { return b.rotate(true) }
 
 // Prev steps back one mode in cycle order, with Cycle's dialog re-evaluation
 // and session-allow reset.
-func (b *Barrier) Prev() Mode { return b.rotate(b.mode.Prev()) }
+func (b *Barrier) Prev() Mode { return b.rotate(false) }
 
-// rotate applies the neighbouring mode m: session allows never cross a mode
-// change, and open dialogs re-evaluate under m.
-func (b *Barrier) rotate(m Mode) Mode {
+// rotate applies the mode one step from the live gate in cycle direction:
+// session allows never cross a mode change, open dialogs re-evaluate under m,
+// and the neighbour is computed under the lock so concurrent cycles each move
+// from the mode they actually saw.
+func (b *Barrier) rotate(next bool) Mode {
+	b.announceMu.Lock() // the write and its announcement land as one step
+	defer b.announceMu.Unlock()
+
 	b.mu.Lock()
+	m := b.mode
+	if next {
+		m = m.Next()
+	} else {
+		m = m.Prev()
+	}
 	b.mode = m
 	b.resetSessionAllowsLocked() // a new mode never inherits the previous gate's approvals
 	opens := slices.Clone(b.open)
 	b.mu.Unlock()
 
 	b.announceMode(m)
-	b.reevaluateOpens(m, opens)
+	if len(opens) > 0 {
+		b.reevaluateOpens(m, opens)
+	}
 	return m
 }
 

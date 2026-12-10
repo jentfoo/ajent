@@ -1507,14 +1507,75 @@ func TestOnModeChangeAnnounces(t *testing.T) {
 		b.Cycle() // auto -> auto+write
 		assert.Equal(t, []Mode{ModeAuto, ModeAutoWrite}, flips)
 
-		b.SetMode(ModeAutoWrite) // no-op change: no announcement
-		assert.Equal(t, []Mode{ModeAuto, ModeAutoWrite}, flips)
+		b.SetMode(ModeAutoWrite) // same mode: still announces so stale viewers converge
+		assert.Equal(t, []Mode{ModeAuto, ModeAutoWrite, ModeAutoWrite}, flips)
+	})
+
+	t.Run("same_mode_set_still_announces", func(t *testing.T) {
+		var flips []Mode
+		b := newTestBarrierOpts(newFakePrompter(), withMode(Options{
+			OnModeChange: func(m Mode) { flips = append(flips, m) }}, ModeAuto))
+
+		b.SetMode(ModeAuto) // a re-selection must publish so missed events resync
+		assert.Equal(t, []Mode{ModeAuto}, flips)
 	})
 
 	t.Run("nil_hook_is_inert", func(t *testing.T) {
 		b := newTestBarrierOpts(newFakePrompter(), withMode(Options{}, ModeAllowRead))
 		assert.NotPanics(t, func() { b.SetMode(ModeAuto) })
 	})
+}
+
+func TestSetModeAnnouncementMatchesBarrier(t *testing.T) {
+	t.Parallel()
+
+	// A mutation parked inside its announcement must not lose to a racing
+	// mutation: whichever mode the barrier ends in is what the last hook call
+	// names, so controllers never see a superseded flip.
+	var mu sync.Mutex
+	var calls int
+	var announced Mode
+	entered := make(chan struct{}) // first hook call entered, announcement parked
+	release := make(chan struct{})
+	b := newTestBarrierOpts(newFakePrompter(), withMode(Options{
+		OnModeChange: func(m Mode) {
+			mu.Lock()
+			calls++
+			first := calls == 1
+			mu.Unlock()
+			if first { // park the one announcement, like a hub lock held elsewhere
+				close(entered)
+				<-release
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			announced = m
+		},
+	}, ModeAuto))
+
+	t1done := make(chan struct{})
+	go func() { defer close(t1done); b.SetMode(ModeAutoWrite) }()
+	<-entered // the mutation is live, its announcement parked mid-flight
+	require.Equal(t, ModeAutoWrite, b.Mode())
+
+	t2done := make(chan struct{})
+	go func() { defer close(t2done); b.SetMode(ModeAuto) }()
+
+	// A serialized write+announcement holds the second mutation until the
+	// parked one lands (timer branch). An unlocked shape lets it race ahead
+	// and announce first, so releasing then leaves a stale flip last.
+	select {
+	case <-t2done:
+		close(release)
+	case <-time.After(time.Second):
+		close(release)
+	}
+	<-t1done
+	<-t2done
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, b.Mode(), announced)
 }
 
 func TestAskerAuto(t *testing.T) {

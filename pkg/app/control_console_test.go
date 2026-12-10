@@ -219,6 +219,57 @@ func TestControlModeSet(t *testing.T) {
 		assert.NotContains(t, settingEntries(t, rig), keyPermissionMode)
 	})
 
+	t.Run("same_mode_still_publishes", func(t *testing.T) {
+		rig := newServeRig(t, nil)
+		c := dialControl(t, rig.path)
+		c.hello()
+		attachControl(t, c, "mode")
+		console := wireControlConsole(t, rig)
+
+		// the direct flip publishes its own event; the wire call below lands on
+		// the mode already in effect and must publish again so a viewer that
+		// missed the first event resyncs by re-selecting
+		console.permit.SetMode(permit.ModeAuto)
+		rp := c.call("s4", ctl.MethodModeSet, map[string]any{"mode": "auto"})
+		require.Nil(t, rp.Error)
+		var res ctl.ModeResult
+		require.NoError(t, rp.DecodeResult(&res))
+		assert.Equal(t, "auto", res.Mode)
+
+		// every event pre-dating the reply is already buffered on the client:
+		// exactly one from the direct flip and one from the re-selection
+		var perms []ctl.Event
+		for _, ev := range c.takePending() {
+			if ev.Name == ctl.EventPermission {
+				perms = append(perms, ev)
+			}
+		}
+		require.Len(t, perms, 2)
+		var pd ctl.PermissionData
+		require.NoError(t, perms[1].Decode(&pd))
+		assert.Equal(t, "auto", pd.Mode)
+	})
+
+	t.Run("reply_reports_barrier_mode", func(t *testing.T) {
+		rig := newServeRig(t, nil)
+		c := dialControl(t, rig.path)
+		c.hello()
+		attachControl(t, c, "mode")
+		console := wireControlConsole(t, rig)
+
+		// a gate the apply path cannot reach (no console-side barrier): the
+		// reply still names what the barrier holds rather than echoing the
+		// requested mode
+		console.permit = nil
+
+		rp := c.call("s5", ctl.MethodModeSet, map[string]any{"mode": "auto+write"})
+		require.Nil(t, rp.Error)
+		var res ctl.ModeResult
+		require.NoError(t, rp.DecodeResult(&res))
+		assert.Equal(t, rig.hub.barrier.Mode().String(), res.Mode)
+		assert.Equal(t, permit.ModeAllowRead.String(), res.Mode)
+	})
+
 	t.Run("invalid_mode_bad_request", func(t *testing.T) {
 		rig := newServeRig(t, nil)
 		c := dialControl(t, rig.path)
