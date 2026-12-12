@@ -253,7 +253,11 @@ Picker key handling is specified in `features/tui.md`.
 
 `command.Stager` owns staged runs: constructed over the tool registry and a
 sink, it starts a command immediately (non-blocking), reports whether any run is
-pending, cancels every in-flight run, and flushes.
+pending, cancels every in-flight run, and flushes. That sink is the run's front
+end, plus the session hub in a terminal session: the stager sits outside the
+agent's sink list and its output commits only with the next prompt, so without
+the hub a controller would never see a staged run. Serve mode's front end
+already is the hub sink.
 
 `Run(cmd, excluded)` resolves `bash` through `Registry.Lookup` (state-independent,
 so disabling `bash` for the agent never blocks the human's own shell). Only a

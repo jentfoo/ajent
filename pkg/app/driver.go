@@ -274,7 +274,7 @@ func Driver(term *tui.UI, set *config.Set, reg *llm.Registry, active llm.Model, 
 	// the stager owns `!` shell lines: they run immediately through the real bash
 	// tool and stage their output for delivery to the model. Built before the
 	// steer queue, whose delivery paths flush staged output into the batch.
-	stager := command.NewStager(appRoot, toolsReg, sink)
+	stager := command.NewStager(appRoot, toolsReg, stagerSink(sink, term != nil, hub))
 	hub.stager = stager
 	// prompts submitted while a turn runs queue here: they render as dimmed rows,
 	// hand over at the next step boundary (or the next turn), and recover to the
@@ -878,6 +878,17 @@ func Driver(term *tui.UI, set *config.Set, reg *llm.Registry, active llm.Model, 
 			return rec.exitLabel(), nil // drop an abandoned session, else the resume hint label
 		}
 	}
+}
+
+// stagerSink returns the sink the `!` stager writes through: the run's front
+// end, plus the hub in a terminal session.
+func stagerSink(front agent.Sink, terminal bool, hub *sessionHub) agent.Sink {
+	if !terminal {
+		return front
+	}
+	// the stager sits outside the agent's sink list, and its output commits only
+	// with the next prompt, so without the hub a controller never sees the run
+	return agent.Fanout(func() []agent.Sink { return []agent.Sink{front, hub.sink()} })
 }
 
 // appendHistory records one submitted editor line on the workspace recall store;

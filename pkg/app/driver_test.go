@@ -20,6 +20,7 @@ import (
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/config"
+	"github.com/jentfoo/ajent/pkg/ctl"
 	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/mcp"
 	"github.com/jentfoo/ajent/pkg/permit"
@@ -244,6 +245,41 @@ func TestAbortRunning(t *testing.T) {
 		assert.True(t, abortRunning(idleAgent(), q, stager()))
 		assert.Equal(t, 0, q.pending())
 		assert.Equal(t, []string{"queued"}, fake.prepended)
+	})
+}
+
+func TestStagerSink(t *testing.T) {
+	t.Parallel()
+
+	t.Run("headless_returns_front", func(t *testing.T) {
+		front := agent.NopSink{}
+		assert.Equal(t, agent.Sink(front), stagerSink(front, false, nil))
+	})
+
+	t.Run("terminal_fans_runs_to_hub", func(t *testing.T) {
+		term, _ := pipeUI(t)
+		hub := newTestHub(term)
+		hub.Register(&ctlStreamSink{hub: hub})
+		var mu sync.Mutex
+		var names []string
+		lis, _ := hub.evListen(func(f *evFrame) {
+			mu.Lock()
+			defer mu.Unlock()
+			names = append(names, f.ev.Name)
+		})
+		t.Cleanup(func() { hub.evUnlisten(lis) })
+
+		stager := command.NewStager(t.Context(), realTools(t), stagerSink(agent.NopSink{}, true, hub))
+		t.Cleanup(stager.Cancel)
+		stager.Run("echo staged", false)
+
+		require.Eventually(t, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Contains(names, ctl.EventToolStart) &&
+				slices.Contains(names, ctl.EventToolOutput) &&
+				slices.Contains(names, ctl.EventToolResult)
+		}, 2*time.Second, 5*time.Millisecond)
 	})
 }
 
