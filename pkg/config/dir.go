@@ -15,6 +15,9 @@ const (
 
 	// CacheDirName holds disposable caches under the configuration directory.
 	CacheDirName = "cache"
+
+	// ModelsFileName is the models file listing providers and their models.
+	ModelsFileName = "models.json"
 )
 
 // ErrNoHome is returned when neither AJENT_HOME nor a user home directory is set.

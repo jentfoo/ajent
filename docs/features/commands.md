@@ -124,7 +124,7 @@ In menu order.
 | Command | Args | Behavior |
 |---|---|---|
 | `/help` | `[question]` | bare: markdown list of every registered command and the keybindings, closing with where questions go. With a question: answer from ajent's built-in documentation in one shot, printing nothing else itself. Nothing reaches the transcript or tool set |
-| `/model` | `[name]` | with a name, switch to that model (key or alias, ambiguous names warn with the candidates). Bare, open the picker preselected on the current model. The switch applies at once, is recorded in the session, and is saved to your user config so new sessions keep it |
+| `/model` | `[name]` | with a name, switch to that model (key or alias, ambiguous names warn with the candidates). Bare, open the picker preselected on the current model, running silent so only the switch line lands. The switch applies at once, is recorded in the session, and is saved to your user config so new sessions keep it |
 | `/reasoning` | `[level]` | set the reasoning level for the active model. Bare shows a picker of what this model supports (or reports when there is no choice). A named level the model cannot send clamps to the nearest supported one with a notice. Saved as a session override that resumes |
 | `/usage` | none | print the token ledger: context fill against the compaction threshold, the response reserve, turns with input/output totals, sub-agent spend when there is any, and a per-model table when more than one model ran |
 | `/copy` | none | copy the last agent response to the clipboard as text plus every tool call and result verbatim. During streaming it copies the last settled response, never a partial turn |
@@ -160,6 +160,10 @@ config file. Rows: Model, Reasoning, Reasoning retention,
 Show thinking, Tools, Auto-compaction, Compaction verbatim steps, Compaction
 verbatim size, Permissions mode, Sub-agent model, Sub-agent concurrency,
 Sub-agent step limit, Block images, Theme, Tool limits and Reset overrides.
+Each row maps to a `config.json` key, subject to that key's documented layer
+and env binding. A choice impossible on the active model (Reasoning with a
+single level) is grayed out with the reason, as is Reset overrides when
+nothing is overridden.
 
 ### /init
 

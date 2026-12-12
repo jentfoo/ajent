@@ -9,7 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -265,14 +266,14 @@ func TestInputSettledSeesReadsAccounted(t *testing.T) {
 	t.Parallel()
 
 	model := llm.Model{ID: "test", ContextWindow: 100000}
-	ledger := tokens.New(model)
+	ledger := tokens.New(model, 0)
 	p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textOnly("ok")}}}
 	a := newTestAgent(&State{Model: model, Tokens: ledger}, p, nil)
 
 	read := llm.Message{Role: llm.RoleUser, Content: llm.BlockList{llm.ToolResultBlock{
 		CallID: "ref-1-a.go", Content: llm.BlockList{llm.TextBlock{Text: strings.Repeat("x", 8000)}},
 	}}}
-	reserve := tokens.EstimateMessages([]llm.Message{read})
+	reserve := llmtokens.EstimateMessages([]llm.Message{read})
 	ledger.SetSubmit(reserve) // the host holds the reads' tokens from submit
 
 	var atDelivered, afterRelease int

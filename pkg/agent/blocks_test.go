@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -21,7 +21,7 @@ func TestInputBlocks(t *testing.T) {
 		return newTestAgent(&State{
 			Model:     llm.Model{ID: "test", Caps: llm.Capabilities{Images: true}},
 			Reasoning: llm.ReasoningConfig{},
-			Tokens:    tokens.New(llm.Model{ID: "test", Caps: llm.Capabilities{Images: true}}),
+			Tokens:    tokens.New(llm.Model{ID: "test", Caps: llm.Capabilities{Images: true}}, 0),
 		}, p, nil)
 	}
 

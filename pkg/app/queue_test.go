@@ -10,10 +10,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tui"
 )
@@ -277,7 +278,7 @@ func TestSteerQueue(t *testing.T) {
 		q.offer(agent.Input{Text: "seed"}, "seed", 1) // starts the drain, not queued
 		require.True(t, q.offer(in, "", 2))
 
-		want := llm.ImagePlaceholder(png, "") + ", " + llm.ImagePlaceholder(wide, "")
+		want := llmtext.ImagePlaceholder(png, "") + ", " + llmtext.ImagePlaceholder(wide, "")
 		assert.Equal(t, []string{want}, fake.lastQueued())
 	})
 

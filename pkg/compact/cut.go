@@ -1,9 +1,9 @@
 package compact
 
 import (
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/session"
-	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
 // branchView caches per-entry decodes and token estimates for one pass over a
@@ -14,7 +14,7 @@ type branchView struct {
 	msgs   []session.MessageData
 	toks   []int
 
-	retain        llm.RetainPolicy // band-ceiling retention; zero counts thinking
+	retain        llm.RetainPolicy // band-ceiling retention; construction counts thinking
 	keepFrom      int              // branch index of the newest turn-opening user message
 	lastAssistant int              // branch index of the newest assistant message
 }
@@ -84,7 +84,7 @@ func (v *branchView) tokens(i int) int {
 	if n := v.toks[i]; n > 0 {
 		return n // a decodable message always estimates above zero
 	}
-	n := tokens.EstimateMessage(v.msgs[i].Message)
+	n := llmtokens.EstimateMessage(v.msgs[i].Message)
 	v.toks[i] = n
 	return n
 }
@@ -122,7 +122,7 @@ func (v *branchView) sentTokens(i int) int {
 	}
 	for _, blk := range md.Message.Content {
 		if th, ok := blk.(llm.ThinkingBlock); ok {
-			n -= tokens.EstimateBlocks(llm.BlockList{th})
+			n -= llmtokens.EstimateBlocks(llm.BlockList{th})
 		}
 	}
 	return n

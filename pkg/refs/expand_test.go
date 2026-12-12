@@ -14,8 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
 )
@@ -781,7 +782,7 @@ func TestExpandReserve(t *testing.T) {
 		require.NotNil(t, res.Run)
 		require.NotZero(t, res.Est)
 
-		landed := tokens.EstimateMessages(res.Run(t.Context()))
+		landed := llmtokens.EstimateMessages(res.Run(t.Context()))
 		require.NotZero(t, landed)
 
 		// the reserve must match what lands: framed, line-numbered content

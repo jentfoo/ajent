@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
@@ -20,7 +20,7 @@ func TestUsageCommand(t *testing.T) {
 	// child spend is shown when work was delegated
 	t.Run("shows_child_spend_when_delegated", func(t *testing.T) {
 		c := newFakeConsole(t)
-		a := tokens.New(llm.Model{ID: "alpha", Provider: "test"})
+		a := tokens.New(llm.Model{ID: "alpha", Provider: "test"}, 0)
 		c.state.Tokens = a
 
 		// parent spends, then a child rolls its own spend up separately
@@ -40,7 +40,7 @@ func TestUsageCommand(t *testing.T) {
 	// the child row is omitted when nothing was delegated
 	t.Run("omits_child_row_without_delegation", func(t *testing.T) {
 		c := newFakeConsole(t)
-		a := tokens.New(llm.Model{ID: "alpha", Provider: "test"})
+		a := tokens.New(llm.Model{ID: "alpha", Provider: "test"}, 0)
 		a.Response("test/alpha", llm.Usage{Input: 1000, Output: 200}, 900, true)
 		c.state.Tokens = a
 
@@ -62,9 +62,9 @@ func TestUsageCommand(t *testing.T) {
 		st := &agent.State{
 			Model:     llm.Model{ID: "alpha", Provider: "test"},
 			Reasoning: llm.ReasoningConfig{},
-			Tokens:    tokens.New(llm.Model{ID: "alpha", Provider: "test"}),
+			Tokens:    tokens.New(llm.Model{ID: "alpha", Provider: "test"}, 0),
 		}
-		tok := tokens.New(st.Model)
+		tok := tokens.New(st.Model, 0)
 		const key = "test/alpha"
 		tok.Response(key, llm.Usage{Input: 1000, Output: 200}, 900, true)
 		st.Tokens = tok
@@ -83,7 +83,7 @@ func TestUsageCommand(t *testing.T) {
 	// a fused delimiter row stops GFM parsing the block as a table at all
 	t.Run("table_rows_stay_on_own_lines", func(t *testing.T) {
 		c := newFakeConsole(t)
-		a := tokens.New(llm.Model{ID: "alpha", Provider: "test"})
+		a := tokens.New(llm.Model{ID: "alpha", Provider: "test"}, 0)
 
 		// two model keys fill the by-model table, a child spends, one turn estimates
 		a.Response("test/alpha", llm.Usage{Input: 1000, Output: 200}, 900, true)

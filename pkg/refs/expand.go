@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jentfoo/ajent/llm"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/strutil"
-	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
 )
 
@@ -251,8 +251,8 @@ func (x *Expander) Expand(text string) Result {
 	// step as the reads arrive.
 	var est int
 	for _, p := range plan {
-		est += tokens.EstimateToolPair(
-			llm.ToolCallBlock{ID: p.id, Name: p.name, Input: p.input}, p.body, tokens.KindCode)
+		est += llmtokens.EstimateToolPair(
+			llm.ToolCallBlock{ID: p.id, Name: p.name, Input: p.input}, p.body, llmtokens.KindCode)
 	}
 	res := Result{Text: out, Est: est, Notices: notices}
 	if len(plan) > 0 {

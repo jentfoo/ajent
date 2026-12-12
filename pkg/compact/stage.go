@@ -6,7 +6,8 @@ import (
 
 	"github.com/go-analyze/bulk"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tools"
@@ -115,7 +116,7 @@ func spanStubs(branch []session.Entry, lo, band int, cwd string) []session.Stub 
 			if !has {
 				continue
 			}
-			text := llm.FirstBlockText(tr.Content)
+			text := llmtext.FirstBlockText(tr.Content)
 
 			// the key includes name and path so two distinct results that happen to
 			// share bytes are not collapsed into each other
@@ -166,7 +167,7 @@ func messageAt(branch []session.Entry, i int) (llm.Message, bool) {
 // failedStub builds the one-line replacement for a failed result, keeping its
 // first line so a denied reason survives.
 func failedStub(name string, tr llm.ToolResultBlock) string {
-	line := strutil.FirstLine(strings.TrimSpace(llm.FirstBlockText(tr.Content)))
+	line := strutil.FirstLine(strings.TrimSpace(llmtext.FirstBlockText(tr.Content)))
 	if line == "" {
 		return "[tool " + name + " failed: output dropped]"
 	}

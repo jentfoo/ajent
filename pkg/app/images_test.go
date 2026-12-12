@@ -17,9 +17,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
@@ -219,11 +221,11 @@ func TestResumeAppliesImagesBlock(t *testing.T) {
 	tools.SetImagesEnabled(true)
 	t.Cleanup(func() { tools.SetImagesEnabled(true) })
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{
-			"p": {Models: []llm.ModelConfig{{ID: "a"}}},
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{
+			"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}},
 		},
-	}, nil, llm.RegistryOptions{})
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	p := filepath.Join(t.TempDir(), "2026-01-02T03-04-05Z-model.jsonl")
@@ -258,7 +260,7 @@ func TestResumeAppliesImagesBlock(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active())}
+	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active(), 0)}
 	toolsReg, err := tools.Builtins(tools.Options{SessionID: t.TempDir()})
 	require.NoError(t, err)
 	(&sessRec{w: w}).rebuild(set, wrapUI(t, ui), reg, st, toolsReg)

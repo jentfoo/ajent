@@ -49,6 +49,7 @@ linters:
       exclusions:
         - "*.String"
         - "*.AsText"
+        - "*.Prompt"
     gosmopolitan:
       allow-time-local: true
 

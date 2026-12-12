@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 )
 
 // findParams is the model-facing parameter block for find.

@@ -28,18 +28,20 @@ clean:
 	rm -rf bin/
 
 test:
-	go test -short ./... $(_FILTER) && cd demo && go test -short ./...
+	go test -short ./... $(_FILTER) && (cd llm && go test -short ./... $(_FILTER)) && (cd demo && go test -short ./... $(_FILTER))
 
 test-all:
-	go test -race -cover ./... $(_FILTER) && cd demo && go test -race -cover ./...
+	go test -race -cover ./... $(_FILTER) && (cd llm && go test -race -cover ./... $(_FILTER)) && (cd demo && go test -race -cover ./... $(_FILTER))
 
 test-cover:
 	go test -race -coverprofile=test.out ./... && go tool cover --html=test.out
+	cd llm && go test -race -coverprofile=test.out ./... && go tool cover --html=test.out
 
 BENCHTIME := 10s
 
 bench:
 	go test --benchmem -benchtime=$(BENCHTIME) -bench='Benchmark.*' -run='^$$' ./...
+	cd llm && go test --benchmem -benchtime=$(BENCHTIME) -bench='Benchmark.*' -run='^$$' ./...
 
 fmt-changed:
 	@files=$$( { git diff --name-only --diff-filter=d HEAD -- '*.go'; git ls-files --others --exclude-standard -- '*.go'; } | sort -u); \
@@ -49,4 +51,5 @@ fmt-changed:
 
 lint: fmt-changed
 	golangci-lint run --config=.golangci.yml --timeout=600s && GOOS=linux go vet ./...
+	cd llm && golangci-lint run --config=../.golangci.yml --timeout=600s && GOOS=linux go vet ./...
 	cd demo && golangci-lint run --config=../.golangci.yml --timeout=600s && GOOS=linux go vet ./...

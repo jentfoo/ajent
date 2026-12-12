@@ -1,8 +1,3 @@
-// Package mcp is the Model Context Protocol client: it connects to stdio and
-// network MCP servers declared in mcp.json, bridges their tools into agent.Tool,
-// and supervises each server's lifecycle. The protocol layer delegates to
-// github.com/mark3labs/mcp-go. What we own here is config, namespacing, enable
-// state, progress mapping and process supervision.
 package mcp
 
 import (
@@ -89,7 +84,7 @@ func LoadConfig(workspace string) (map[string]ServerConfig, []string, error) {
 	return merged, warnings, nil
 }
 
-// loadOne decodes a single mcp.json file following pkg/llm's LoadFile read path.
+// loadOne decodes a single mcp.json file: relax, shape check, unmarshal, warnings.
 func loadOne(path string) (map[string]ServerConfig, []string, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {

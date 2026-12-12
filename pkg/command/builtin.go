@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/go-analyze/bulk"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tui"
 )
 
@@ -38,7 +37,7 @@ func RegisterBuiltins(r *Registry, c Console) {
 		Description: "show or set the reasoning level",
 		Args:        "[level]",
 		Complete: func(prefix string) []string {
-			levels := llm.LevelsFor(c.Models().Active())
+			levels := c.Models().Active().Features().Levels
 			out := make([]string, 0, len(levels))
 			for _, lvl := range levels {
 				out = append(out, lvl.String())

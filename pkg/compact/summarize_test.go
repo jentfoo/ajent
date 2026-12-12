@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/session"
 )
 
@@ -37,14 +37,14 @@ func TestSummarizeBudget(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, summarizeBudget(tc.mod, tc.span, tc.prev))
+			assert.Equal(t, tc.want, summarizeBudget(tc.mod, 160000, tc.span, tc.prev))
 		})
 	}
 
 	// the amputation repro: a short re-accumulation span over a ~6k-token prior must
 	// budget at least minSummaryTokens and hold everything it replaces (prior+span).
 	t.Run("short_span_carries_the_prior_summary", func(t *testing.T) {
-		got := summarizeBudget(base, 1500, 6000)
+		got := summarizeBudget(base, 160000, 1500, 6000)
 		assert.GreaterOrEqual(t, got, minSummaryTokens)
 		assert.GreaterOrEqual(t, got, 7500) // prior+span
 	})
