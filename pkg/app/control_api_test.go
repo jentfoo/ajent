@@ -11,12 +11,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/client"
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/refs"
 	"github.com/jentfoo/ajent/pkg/session"
@@ -422,7 +425,7 @@ func wireControlPump(t *testing.T, rig *controlRig, prov llm.Provider, turn agen
 
 	toolReg, err := tools.Builtins(tools.Options{Cwd: t.TempDir(), SessionID: "ctl-pump"})
 	require.NoError(t, err)
-	st := &agent.State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"})}
+	st := &agent.State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 	ag := agent.New(st, agent.Options{
 		Provider:  func(llm.Model) (llm.Provider, error) { return prov, nil },
 		Sinks:     []agent.Sink{rig.rec.rec.Sink(rig.hub.sink())},
@@ -973,11 +976,11 @@ type controlRewind struct {
 func wireControlRewind(t *testing.T, rig *controlRig) *controlRewind {
 	t.Helper()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{"p": {Models: []llm.ModelConfig{{ID: "a"}}}},
-	}, nil, llm.RegistryOptions{})
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}}},
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
-	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active())}
+	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active(), 0)}
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	prov := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
@@ -1070,7 +1073,7 @@ func TestControlState(t *testing.T) {
 		last := branch[len(branch)-1]
 		var md session.MessageData
 		require.NoError(t, json.Unmarshal(last.Data, &md))
-		assert.Equal(t, "recorded before attach", llm.JoinText(md.Message.Content))
+		assert.Equal(t, "recorded before attach", llmtext.JoinText(md.Message.Content))
 
 		writeMessage(t, rig.rec, "written after attach")
 

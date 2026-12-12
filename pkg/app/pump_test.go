@@ -13,10 +13,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/refs"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
@@ -46,7 +46,7 @@ func newPumpTestUI(t *testing.T) *tui.UI {
 
 // scriptedAgent returns an agent over p with a throwaway state, for pump and drain tests.
 func scriptedAgent(p *llm.ScriptedProvider) (*agent.Agent, *agent.State) {
-	st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"})}
+	st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 	ag := agent.New(st, agent.Options{
 		Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
 		Sinks:    []agent.Sink{agent.NopSink{}},
@@ -127,7 +127,7 @@ func TestRunPump(t *testing.T) {
 				runPump(ctx, pump, nil, console, stager, nil,
 					false, wrapUI(t, ui), starts,
 					newSteerQueue(&fakeQueueUI{}, func(int) {}, stager.WaitReady, stager.TakeReady, noopDrop),
-					newStateLane(), nil, &agent.State{Tokens: tokens.New(llm.Model{})}, nil, &sync.Once{}, func() {}, planHooks{}, &drain)
+					newStateLane(), nil, &agent.State{Tokens: tokens.New(llm.Model{}, 0)}, nil, &sync.Once{}, func() {}, planHooks{}, &drain)
 				close(done)
 			}()
 
@@ -169,7 +169,7 @@ func TestRunPump(t *testing.T) {
 		})
 		waitReady, takeReady := stagePair(t)
 		q := newSteerQueue(&fakeQueueUI{}, func(int) {}, waitReady, takeReady, noopDrop)
-		st := &agent.State{Model: llm.Model{ID: "m", Provider: "p"}, Tokens: tokens.New(llm.Model{ID: "m", Provider: "p"})}
+		st := &agent.State{Model: llm.Model{ID: "m", Provider: "p"}, Tokens: tokens.New(llm.Model{ID: "m", Provider: "p"}, 0)}
 		console := &uiConsole{ui: wrapUI(t, ui), commands: cmds, st: st, q: q, lane: newStateLane()}
 		applied := make(chan struct{})
 		console.deferred = append(console.deferred, func() { close(applied) })
@@ -360,7 +360,7 @@ func TestRunPump(t *testing.T) {
 		ui := newPumpTestUI(t)
 		wrapped := wrapUI(t, ui)
 		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textTurn("ran")}}}
-		st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"})}
+		st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 		entered := make(chan struct{})
 		release := make(chan struct{})
 		ag := agent.New(st, agent.Options{
@@ -624,7 +624,7 @@ func TestStartDrain(t *testing.T) {
 		entered := make(chan struct{})
 		set := singleToolSet{tool: holdBash{release: release, entered: entered}}
 		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: mainToolTurn()}}}
-		st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"})}
+		st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 		ag := agent.New(st, agent.Options{
 			Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
 			Sinks:    []agent.Sink{agent.NopSink{}},

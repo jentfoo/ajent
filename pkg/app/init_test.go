@@ -13,9 +13,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/subagent"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
@@ -32,8 +34,8 @@ func TestInitCommands(t *testing.T) {
 	t.Run("registers_beside_builtins", func(t *testing.T) {
 		h := newInitHarness(t)
 		cmds := command.NewRegistry()
-		reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
-		console := &uiConsole{reg: reg, st: &agent.State{Tokens: tokens.New(llm.Model{})}, tools: tools.New()}
+		reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
+		console := &uiConsole{reg: reg, st: &agent.State{Tokens: tokens.New(llm.Model{}, 0)}, tools: tools.New()}
 
 		baseline := command.NewRegistry()
 		command.RegisterBuiltins(baseline, console)
@@ -376,7 +378,7 @@ func newHoldManager(t *testing.T) *subagent.Manager {
 		Provider:  func(llm.Model) (llm.Provider, error) { return holdProvider{}, nil },
 		Model:     func() llm.Model { return llm.Model{} },
 		Reasoning: func() llm.ReasoningConfig { return llm.ReasoningConfig{} },
-		Parent:    func() *tokens.Accounting { return tokens.New(llm.Model{}) },
+		Parent:    func() *tokens.Accounting { return tokens.New(llm.Model{}, 0) },
 		Notice:    func(string) {},
 		Deliver:   func(agent.Input) bool { return false },
 	})
@@ -463,7 +465,7 @@ func newInitHarness(t *testing.T) *initHarness {
 
 	h.ctl = newInitController(initDeps{
 		cwd: dir, toolsReg: reg, sink: agent.NopSink{}, send: h.send,
-		ag: agent.New(&agent.State{Tokens: tokens.New(llm.Model{})}, agent.Options{}),
+		ag: agent.New(&agent.State{Tokens: tokens.New(llm.Model{}, 0)}, agent.Options{}),
 		notify: func(msg string, _ tui.Level) {
 			h.mu.Lock()
 			h.msgs = append(h.msgs, msg)

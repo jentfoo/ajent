@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/go-analyze/bulk"
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/img"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tools"
 )

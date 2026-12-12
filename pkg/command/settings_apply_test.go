@@ -7,8 +7,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 )
 
 // newPinnedConsole builds the fake console under a pinned empty home, so row
@@ -68,6 +70,15 @@ func TestSettingRows(t *testing.T) {
 		assert.JSONEq(t, "4000", string(limits.Value))
 	})
 
+	t.Run("retain_row_renders_zero_as_default", func(t *testing.T) {
+		// the flavor default lives in caps, so the zero policy reads as "default"
+		c := newPinnedConsole(t)
+		rows := SettingRows(c)
+		retain := rowByKey(t, rows, "reasoning.retain")
+		assert.JSONEq(t, `"default"`, string(retain.Value))
+		assert.Equal(t, []string{"default", "none", "lastTurn", "wholeTurn", "all"}, retainPolicies)
+	})
+
 	t.Run("model_row_reports_active_when_unset", func(t *testing.T) {
 		c := newPinnedConsole(t)
 		rows := SettingRows(c)
@@ -79,10 +90,10 @@ func TestSettingRows(t *testing.T) {
 	t.Run("unavailable_rows_carry_reason", func(t *testing.T) {
 		c := newPinnedConsole(t)
 		// a model offering a single reasoning level grays the level row
-		file := llm.File{Providers: map[string]llm.ProviderConfig{
-			"p": {Models: []llm.ModelConfig{{ID: "solo"}}},
+		file := llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{
+			"p": {Models: []llmconfig.ModelConfig{{ID: "solo"}}},
 		}}
-		reg, _ := llm.NewRegistry(file, nil, llm.RegistryOptions{Env: func(string) string { return "" }})
+		reg, _ := registry.NewRegistry(file, nil, registry.RegistryOptions{Env: func(string) string { return "" }})
 		c.models = reg
 		c.state.Model = reg.Active()
 
@@ -189,7 +200,7 @@ func TestSetSetting(t *testing.T) {
 
 		_, err = SetSetting(c, "reasoning.hide", json.RawMessage("true"), "")
 		require.NoError(t, err)
-		assert.True(t, c.state.Reasoning.Hide)
+		assert.True(t, c.state.HideThinking)
 	})
 
 	t.Run("unavailable_row_refuses", func(t *testing.T) {

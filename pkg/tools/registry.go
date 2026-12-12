@@ -8,8 +8,8 @@ import (
 
 	"github.com/go-analyze/bulk"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 )
 
 // Registry holds the tool set and its enable state. It satisfies agent.ToolSet

@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/tui"
 )
 
@@ -350,7 +350,7 @@ func rowRetention(c Console) (string, string) {
 // reasoningUnavailable reports why the Reasoning level cannot be edited: a model
 // that offers fewer than two levels has no choice to make, so the row is grayed.
 func reasoningUnavailable(c Console) string {
-	switch n := len(llm.LevelsFor(c.Models().Active())); n {
+	switch n := len(c.Models().Active().Features().Levels); n {
 	case 0:
 		return "no options available"
 	case 1:
@@ -465,7 +465,7 @@ func editThinking(ctx context.Context, c Console) ([]settingChange, error) {
 	if err != nil {
 		return nil, err
 	}
-	setReasoningField(c, func(rc *llm.ReasoningConfig) { rc.Hide = !on })
+	c.SetThinkingHidden(!on)
 	_ = c.SetSessionSetting("reasoning.hide", !on)
 	return []settingChange{{key: "reasoning.hide", value: !on}}, nil
 }
@@ -579,7 +579,7 @@ func detailOrDefault(c Console, key string) string {
 
 func orDefault(src string) string {
 	if src == "" {
-		return "default"
+		return sourceDefault
 	}
 	return src
 }

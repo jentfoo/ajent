@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/subagent"
 	"github.com/jentfoo/ajent/pkg/tokens"
@@ -71,7 +71,7 @@ func TestWireBatchHooks(t *testing.T) {
 			{Events: mainToolTurn()},
 			{Events: textTurnRewind("done")},
 		}}
-		a := agent.New(&agent.State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"})}, agent.Options{
+		a := agent.New(&agent.State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}, agent.Options{
 			Provider:    func(llm.Model) (llm.Provider, error) { return p, nil },
 			Sinks:       []agent.Sink{agent.NopSink{}},
 			Tools:       singleToolSet{tool: noopRewindTool{}},

@@ -8,8 +8,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tui"
 )
 
@@ -66,8 +68,8 @@ func TestSettingsCommand(t *testing.T) {
 	t.Run("retention_row_edits_and_saves", func(t *testing.T) {
 		c, cmd := setup(t)
 
-		// section jump lands on the retention row, Select picking "none" (index 0)
-		c.selects = []int{0}
+		// section jump lands on the retention row, Select picking "none" (index 1)
+		c.selects = []int{1}
 
 		require.NoError(t, cmd.Handler(t.Context(), "reasoning retention", c))
 		assert.Equal(t, llm.RetainNone, c.state.Reasoning.Retain)
@@ -145,9 +147,9 @@ func TestSettingsReasoningUnavailableWithFewOptions(t *testing.T) {
 
 	// a model offering only off (no reasoning capability) locks the Reasoning row.
 	c := newFakeConsole(t)
-	reg, _ := llm.NewRegistry(llm.File{Providers: map[string]llm.ProviderConfig{
-		"test": {APIKeyEnv: "TEST_API_KEY", Models: []llm.ModelConfig{{ID: "alpha"}}},
-	}}, nil, llm.RegistryOptions{Env: func(string) string { return "" }})
+	reg, _ := registry.NewRegistry(llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{
+		"test": {APIKeyEnv: "TEST_API_KEY", Models: []llmconfig.ModelConfig{{ID: "alpha"}}},
+	}}, nil, registry.RegistryOptions{Env: func(string) string { return "" }})
 	c.models = reg
 	c.state.Model = reg.Active()
 
@@ -250,9 +252,9 @@ func TestEditReasoningRow(t *testing.T) {
 	// the row's disabled check, so the editor must not pin a level
 	t.Run("single_level_records_nothing", func(t *testing.T) {
 		c := newFakeConsole(t)
-		reg, _ := llm.NewRegistry(llm.File{Providers: map[string]llm.ProviderConfig{
-			"test": {APIKeyEnv: "TEST_API_KEY", Models: []llm.ModelConfig{{ID: "alpha"}}},
-		}}, nil, llm.RegistryOptions{Env: func(string) string { return "" }})
+		reg, _ := registry.NewRegistry(llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{
+			"test": {APIKeyEnv: "TEST_API_KEY", Models: []llmconfig.ModelConfig{{ID: "alpha"}}},
+		}}, nil, registry.RegistryOptions{Env: func(string) string { return "" }})
 		c.models = reg
 		c.state.Model = reg.Active()
 

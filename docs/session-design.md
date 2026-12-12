@@ -68,6 +68,10 @@ entry point owns its own surfacing policy (detailed in the resume table below).
 Unknown types and unknown payload fields round-trip untouched, so older binaries
 can read files written by newer ones.
 
+The `message` payload embeds `llm.Message` verbatim, so its JSON shape is the
+llm module's persistence contract (`llm/README.md`). Harness marks such as
+`injected` stay on the entry's `MessageData`, never on `Meta`.
+
 ### IDs
 
 IDs are 12 Crockford characters packing 60 bits: 32-bit unix seconds plus a

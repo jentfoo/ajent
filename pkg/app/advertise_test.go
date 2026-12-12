@@ -9,9 +9,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -103,7 +105,7 @@ func TestBuiltinTools(t *testing.T) {
 
 	set := loadTestConfig(t)
 	require.NoError(t, set.SetSession("tools.shellCommands", []string{"diff", "ajent-no-such-bin"}))
-	reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+	reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 
 	var warns []string
 	breg, err := builtinTools(set, reg, nil, func(msg string) { warns = append(warns, msg) }, nil)
@@ -153,7 +155,7 @@ func TestBuiltinToolsDiffEcho(t *testing.T) {
 	t.Run("never_suppresses_echo", func(t *testing.T) {
 		set := loadTestConfig(t)
 		require.NoError(t, set.SetSession("tools.diffEcho", "never"))
-		reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+		reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 
 		breg, err := builtinTools(set, reg, nil, func(string) {}, nil)
 		require.NoError(t, err)
@@ -163,7 +165,7 @@ func TestBuiltinToolsDiffEcho(t *testing.T) {
 	t.Run("unknown_name_warns", func(t *testing.T) {
 		set := loadTestConfig(t)
 		require.NoError(t, set.SetSession("tools.diffEcho", "noisy"))
-		reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+		reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 
 		var warns []string
 		breg, err := builtinTools(set, reg, nil, func(msg string) { warns = append(warns, msg) }, nil)

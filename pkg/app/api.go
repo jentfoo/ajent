@@ -3,8 +3,9 @@ package app
 import (
 	"io"
 
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tui"
@@ -86,7 +87,8 @@ type HelpDoc struct {
 // HeadlessOptions carries everything main resolved before deciding not to open a UI.
 type HeadlessOptions struct {
 	Set        *config.Set
-	Reg        *llm.Registry
+	Reg        *registry.Registry
+	Thresholds config.ModelThresholds // per-model compaction triggers lifted from models.json
 	Active     llm.Model
 	SessMode   ResumeMode
 	SessTarget string
@@ -143,7 +145,8 @@ type RunOptions struct {
 // the set and registry.
 type ServeOptions struct {
 	Set             *config.Set
-	Reg             *llm.Registry
+	Reg             *registry.Registry
+	Thresholds      config.ModelThresholds // per-model compaction triggers lifted from models.json
 	Active          llm.Model
 	SessMode        ResumeMode
 	SessTarget      string

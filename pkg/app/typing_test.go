@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -460,7 +460,7 @@ func TestTypingGateDeliversIntoHeldBoundary(t *testing.T) {
 	waitReady, takeReady := stagePair(t)
 	q := newSteerQueue(fakeUI, func(int) {}, waitReady, takeReady, noopDrop)
 
-	st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"})}
+	st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 	held := make(chan struct{}, 1)
 	gate := &typingGate{
 		idle:      time.Hour,

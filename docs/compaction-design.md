@@ -227,19 +227,21 @@ as a phase seed.
   streams (press Esc first). A session with nothing older than the band to fold,
   or one whose summary cannot shrink the context, reports that there is nothing
   to compact.
-- **Automatic.** When `Used` crosses `tokens.CompactAt(model)`, which is the
-  `compactThreshold` from `models.json`, a fraction of the window or an absolute
-token count. The hook runs at the next **turn or step** boundary, never
-mid-stream and never between a tool call and its result. A turn is unbounded, so
-the step boundary catches large tool results before they ship an oversized
-prefix on every remaining step. It cuts only on an assistant message whose
-`tool_use`s are all answered, takes the same mid-turn paths as an overflow run,
-and needs no state resumed (assembly is pure). The hook decides whether the
-threshold is crossed, so the agent stays dumb. `compaction.auto: false` gates this
-trigger and only this one. Models that declare no `compactThreshold` of their
-own take `compaction.threshold`, applied by the registry so discovered models
-get it too, which keeps the trigger, the context bar and the band ceiling
-reading one number.
+- **Automatic.** When `Used` crosses the compaction point reported by the
+  ledger (`Context().Compact`, resolved through `tokens.CompactAt`): the
+  `compactThreshold` a model declares in `models.json`, else
+  `compaction.threshold`, as a fraction of the window or an absolute token
+  count. The point is harness policy, so it never rides `llm.Model`: every
+  rebase of state onto a model (`tokens.New`, `SetWindow`, `SetModel`) resolves
+  the point from those thresholds, which keeps the trigger, the context bar and
+  the band ceiling reading one number. The hook runs at the next **turn or step**
+  boundary, never mid-stream and never between a tool call and its result. A
+  turn is unbounded, so the step boundary catches large tool results before they
+  ship an oversized prefix on every remaining step. It cuts only on an assistant
+  message whose `tool_use`s are all answered, takes the same mid-turn paths as
+  an overflow run, and needs no state resumed (assembly is pure). The hook
+  decides whether the threshold is crossed, so the agent stays dumb.
+  `compaction.auto: false` gates this trigger and only this one.
 - **Emergency.** `llm.ErrContextOverflow` from a request compacts aggressively
   and retries the same step once, without consuming it. Nothing was appended for
   the failed call, so state and transcript stay in agreement. Without this, one

@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tui"
 )
@@ -25,7 +25,7 @@ func wrapUI(tb testing.TB, ui *tui.UI) *hubUI {
 	tb.Helper()
 
 	b := newInteractionBroker(ui, nil, nil)
-	h := newSessionHub(hubDeps{ui: ui, dialogs: b, acct: tokens.New(llm.Model{})})
+	h := newSessionHub(hubDeps{ui: ui, dialogs: b, acct: tokens.New(llm.Model{}, 0)})
 	return h.ui
 }
 
@@ -178,7 +178,7 @@ func TestHubUIReportsSurfaceChanges(t *testing.T) {
 
 	term, out := pipeUI(t)
 	log := &emitLog{}
-	hub := newSessionHub(hubDeps{ui: term, active: llm.Model{}, acct: tokens.New(llm.Model{})})
+	hub := newSessionHub(hubDeps{ui: term, active: llm.Model{}, acct: tokens.New(llm.Model{}, 0)})
 	log.attach(hub)
 	ui := hub.ui
 
@@ -227,7 +227,7 @@ func TestHubUILabelSetKeepsCaps(t *testing.T) {
 	t.Parallel()
 
 	term, _ := pipeUI(t)
-	hub := newSessionHub(hubDeps{ui: term, acct: tokens.New(llm.Model{})})
+	hub := newSessionHub(hubDeps{ui: term, acct: tokens.New(llm.Model{}, 0)})
 	caps := llm.Capabilities{Images: true}
 
 	hub.ui.SetModelOf(llm.Model{Provider: "p", ID: "big", ContextWindow: 1000, Caps: caps})
@@ -245,7 +245,7 @@ func TestHubUINilTerminalReportsOnly(t *testing.T) {
 	t.Parallel()
 
 	log := &emitLog{}
-	hub := newSessionHub(hubDeps{acct: tokens.New(llm.Model{})})
+	hub := newSessionHub(hubDeps{acct: tokens.New(llm.Model{}, 0)})
 	log.attach(hub)
 	ui := hub.ui
 
@@ -276,7 +276,7 @@ func TestHubUISegmentRemoval(t *testing.T) {
 
 	term, _ := pipeUI(t)
 	log := &emitLog{}
-	hub := newSessionHub(hubDeps{ui: term, acct: tokens.New(llm.Model{})})
+	hub := newSessionHub(hubDeps{ui: term, acct: tokens.New(llm.Model{}, 0)})
 	log.attach(hub)
 	ui := hub.ui
 
@@ -298,7 +298,7 @@ func TestHubUIIdleAndSpinTrack(t *testing.T) {
 
 	term, _ := pipeUI(t)
 	log := &emitLog{}
-	hub := newSessionHub(hubDeps{ui: term, acct: tokens.New(llm.Model{})})
+	hub := newSessionHub(hubDeps{ui: term, acct: tokens.New(llm.Model{}, 0)})
 	log.attach(hub)
 	ui := hub.ui
 
@@ -334,7 +334,7 @@ func TestHubUIPaintsThroughSharedApplier(t *testing.T) {
 	t.Parallel()
 
 	term, out := pipeUI(t)
-	hub := newSessionHub(hubDeps{ui: term, acct: tokens.New(llm.Model{})})
+	hub := newSessionHub(hubDeps{ui: term, acct: tokens.New(llm.Model{}, 0)})
 	ui := hub.ui
 	require.NotNil(t, ui.ap)
 

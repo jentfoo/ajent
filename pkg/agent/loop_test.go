@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -32,7 +32,7 @@ func newTestAgent(state *State, p llm.Provider, sink Sink) *Agent {
 		Env:      testEnv,
 	}
 	if state == nil {
-		state = &State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{Hide: false}, Tokens: tokens.New(llm.Model{ID: "test"})}
+		state = &State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 	}
 	return New(state, opts)
 }
@@ -683,9 +683,9 @@ func TestReasoningHiddenWhenHideTrue(t *testing.T) {
 	}}
 	sink := &recordingSink{}
 	a := newTestAgent(&State{
-		Model:     llm.Model{ID: "test"},
-		Reasoning: llm.ReasoningConfig{Hide: true},
-		Tokens:    tokens.New(llm.Model{ID: "test"}),
+		Model:        llm.Model{ID: "test"},
+		HideThinking: true,
+		Tokens:       tokens.New(llm.Model{ID: "test"}, 0),
 	}, p, sink)
 
 	err := a.Prompt(t.Context(), Input{Text: "x"})
@@ -946,7 +946,7 @@ func TestLoopStepCompactInterruptAppendsNothing(t *testing.T) {
 	release := make(chan struct{})
 	p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textOnly("late")}}}
 	catch := &resultCatcher{}
-	a := New(&State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"})}, Options{
+	a := New(&State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}, Options{
 		Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
 		Sinks:    []Sink{catch},
 		Env:      testEnv,
@@ -1055,7 +1055,7 @@ func TestInterruptDuringCompaction(t *testing.T) {
 			catch := &resultCatcher{}
 
 			entered := make(chan struct{}, 1)
-			a := New(&State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"})}, Options{
+			a := New(&State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}, Options{
 				Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
 				Sinks:    []Sink{catch},
 				Env:      testEnv,
@@ -1106,7 +1106,7 @@ func TestBuildRequest(t *testing.T) {
 	st := &State{
 		Model:     m,
 		Reasoning: llm.ReasoningConfig{Level: llm.LevelMax}, // xhigh/max opt-in -> clamps
-		Tokens:    tokens.New(m),
+		Tokens:    tokens.New(m, 0),
 	}
 	a := newTestAgent(st, nil, NopSink{})
 
@@ -1120,7 +1120,7 @@ func TestBuildRequest(t *testing.T) {
 		st2 := &State{
 			Model:     m,
 			Reasoning: llm.ReasoningConfig{Level: llm.LevelHigh},
-			Tokens:    tokens.New(m),
+			Tokens:    tokens.New(m, 0),
 		}
 		a2 := newTestAgent(st2, nil, NopSink{})
 		req := a2.buildRequest()
@@ -1131,7 +1131,7 @@ func TestBuildRequest(t *testing.T) {
 		st3 := &State{
 			Model:     m,
 			Reasoning: llm.ReasoningConfig{Level: llm.LevelHigh},
-			Tokens:    tokens.New(m), // nothing recorded yet
+			Tokens:    tokens.New(m, 0), // nothing recorded yet
 		}
 		a3 := newTestAgent(st3, nil, NopSink{})
 		req := a3.buildRequest()
@@ -1349,4 +1349,23 @@ func TestPromptBatch(t *testing.T) {
 		}))
 		assert.Equal(t, []string{"", "controller", ""}, origins)
 	})
+}
+
+// a bare StopError Done (no error frame) fails the turn through acc.Err()'s
+// sentinel instead of appending a message the next Prepare drops wholesale
+func TestStreamBareStopErrorFailsTurn(t *testing.T) {
+	t.Parallel()
+
+	p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: []llm.Event{
+		{Type: llm.EventTextStart, Index: 0},
+		{Type: llm.EventTextDelta, Index: 0, Text: "half an answer"},
+		{Type: llm.EventDone, StopReason: llm.StopError},
+	}}}}
+	catch := &resultCatcher{}
+	a := newTestAgent(nil, p, catch)
+
+	err := a.Prompt(t.Context(), Input{Text: "x"})
+	require.ErrorIs(t, err, llm.ErrStopError)
+	assert.Len(t, p.Requests(), 1) // a contract violation never re-requests
+	assert.Empty(t, assistantTexts(a.state.Messages))
 }

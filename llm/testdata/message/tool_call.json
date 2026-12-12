@@ -1,0 +1,1 @@
+{"role":"assistant","content":[{"type":"tool_call","data":{"id":"t1","name":"read","input":{"path":"a.go"}}}],"meta":{"turn":5}}

@@ -15,9 +15,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
@@ -76,7 +79,7 @@ user wanted a story about lighthouses
 - /w/story.txt holds the draft`
 
 // testCompactor wires a compactor over a real transcript with a scripted provider.
-func testCompactor(t *testing.T, model llm.Model, sp llm.Provider) (*compactor, *agent.State, *session.Writer) {
+func testCompactor(t *testing.T, model llm.Model, threshold float64, sp llm.Provider) (*compactor, *agent.State, *session.Writer) {
 	t.Helper()
 
 	store := session.StoreAt(t.TempDir())
@@ -84,8 +87,9 @@ func testCompactor(t *testing.T, model llm.Model, sp llm.Provider) (*compactor, 
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = w.Close() })
 
-	reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
-	st := &agent.State{Model: model, Tokens: tokens.New(model)}
+	reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
+	// the ledger carries the resolved point, as production stamps it at state entry
+	st := &agent.State{Model: model, Tokens: tokens.New(model, tokens.CompactAt(model.ContextWindow, threshold))}
 	ag := agent.New(st, agent.Options{Sinks: []agent.Sink{agent.NopSink{}}})
 	c := &compactor{
 		rec: &sessRec{w: w, lane: newStateLane()}, st: st, ag: ag, reg: reg,
@@ -146,7 +150,7 @@ func TestCompactorSwapJoinsStateLane(t *testing.T) {
 	sp := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
 		{Events: textStream(fullSummary)},
 	}}
-	c, st, w := testCompactor(t, model, sp)
+	c, st, w := testCompactor(t, model, 0, sp)
 	c.rec.lane = newStateLane()
 
 	appendText(t, w, llm.RoleUser, "read me a short story")
@@ -175,7 +179,7 @@ func TestCompactorManualSingleTurn(t *testing.T) {
 	sp := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
 		{Events: textStream(fullSummary)},
 	}}
-	c, st, w := testCompactor(t, model, sp)
+	c, st, w := testCompactor(t, model, 0, sp)
 
 	appendText(t, w, llm.RoleUser, "read me a short story")
 	appendSteps(t, w, 6)
@@ -202,7 +206,7 @@ func TestCompactorReportsRebuiltContext(t *testing.T) {
 	sp := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
 		{Events: textStream(fullSummary)},
 	}}
-	c, st, w := testCompactor(t, model, sp)
+	c, st, w := testCompactor(t, model, 0, sp)
 
 	var switched [][]llm.Message
 	c.rec.onSwitch = func(msgs []llm.Message, cause string) { switched = append(switched, msgs) }
@@ -223,7 +227,7 @@ func TestCompactorPlansFromLiveHeadAfterRewind(t *testing.T) {
 	sp := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
 		{Events: textStream(fullSummary)},
 	}}
-	c, st, w := testCompactor(t, model, sp)
+	c, st, w := testCompactor(t, model, 0, sp)
 
 	appendText(t, w, llm.RoleUser, "read me a short story")
 	kept := appendSteps(t, w, 6)
@@ -246,7 +250,7 @@ func TestCompactorOverflowRunsMidTurn(t *testing.T) {
 		{Events: textStream(fullSummary)}, // summariser
 		{Events: textStream("recovered")}, // retried turn
 	}}
-	c, st, w := testCompactor(t, model, sp)
+	c, st, w := testCompactor(t, model, 0, sp)
 
 	appendText(t, w, llm.RoleUser, "read me a short story")
 	appendSteps(t, w, 6)
@@ -289,7 +293,7 @@ func TestCompactorAnnouncesStart(t *testing.T) {
 			}
 			return turns
 		}()}
-		c, st, w := testCompactor(t, model, sp)
+		c, st, w := testCompactor(t, model, 0, sp)
 		c.cfg = func() config.Compaction {
 			return config.Compaction{Auto: true, MinSteps: 1, VerbatimFraction: 0.1}
 		}
@@ -308,7 +312,7 @@ func TestCompactorAnnouncesStart(t *testing.T) {
 
 	t.Run("silent_when_it_declines_early", func(t *testing.T) {
 		sp := &llm.ScriptedProvider{}
-		c, st, w := testCompactor(t, model, sp)
+		c, st, w := testCompactor(t, model, 0, sp)
 		// a band wide enough to swallow the branch: chooseCut declines with no call
 		c.cfg = func() config.Compaction {
 			return config.Compaction{Auto: true, MinSteps: 8, VerbatimFraction: 0.9}
@@ -329,13 +333,12 @@ func TestCompactorAnnouncesStart(t *testing.T) {
 func TestCompactorStallsWhenStillOverPoint(t *testing.T) {
 	// a roomy window with a low compaction point, so the verbatim band alone
 	// outweighs the point while the summariser prompt still fits
-	model := llm.Model{Provider: "test", ID: "m",
-		ContextWindow: 40000, MaxOutput: 1000, CompactThreshold: 3000}
+	model := llm.Model{Provider: "test", ID: "m", ContextWindow: 40000, MaxOutput: 1000}
 	turns := make([]llm.ScriptedTurn, 4)
 	for i := range turns {
 		turns[i] = llm.ScriptedTurn{Events: textStream(fullSummary)}
 	}
-	c, st, w := testCompactor(t, model, &llm.ScriptedProvider{Turns: turns})
+	c, st, w := testCompactor(t, model, 3000, &llm.ScriptedProvider{Turns: turns})
 	c.cfg = func() config.Compaction {
 		return config.Compaction{Auto: true, MinSteps: 6, VerbatimFraction: 0.9}
 	}
@@ -348,7 +351,7 @@ func TestCompactorStallsWhenStillOverPoint(t *testing.T) {
 	did, err := c.run(t.Context(), agent.CompactStep, "")
 	require.NoError(t, err)
 	require.True(t, did)
-	require.True(t, c.overPoint(model))
+	require.True(t, c.overPoint())
 	require.True(t, c.stalled.Load())
 
 	// the rest of the turn asks and is held, spending nothing
@@ -372,7 +375,7 @@ func TestCompactorStepRunsMidTurn(t *testing.T) {
 		{Events: textStream(fullSummary)},  // summariser
 		{Events: textStream("carried on")}, // the turn resumes after it
 	}}
-	c, st, w := testCompactor(t, model, sp)
+	c, st, w := testCompactor(t, model, 0, sp)
 	c.cfg = func() config.Compaction {
 		return config.Compaction{Auto: true, MinSteps: 1, VerbatimFraction: 0.1}
 	}
@@ -409,7 +412,7 @@ func TestCompactorReadFailureSurfaces(t *testing.T) {
 		t.Helper()
 
 		sp := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textStream(fullSummary)}}}
-		c, st, w := testCompactor(t, model, sp)
+		c, st, w := testCompactor(t, model, 0, sp)
 		c.cfg = func() config.Compaction { return config.Compaction{Auto: true} }
 		appendText(t, w, llm.RoleUser, "read me a short story")
 		appendSteps(t, w, 6)
@@ -460,7 +463,7 @@ func TestCompactorReadFailureSurfaces(t *testing.T) {
 func TestCompactorNewerFormatRefused(t *testing.T) {
 	model := llm.Model{Provider: "test", ID: "m", ContextWindow: 8000, MaxOutput: 1000}
 	sp := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textStream(fullSummary)}}}
-	c, _, w := testCompactor(t, model, sp)
+	c, _, w := testCompactor(t, model, 0, sp)
 	var notices []string
 	c.notify = func(msg string, _ agent.Level) { notices = append(notices, msg) }
 
@@ -482,7 +485,7 @@ func TestCompactorNewerFormatRefused(t *testing.T) {
 func TestCompactorEmptyTranscriptReportsNothing(t *testing.T) {
 	model := llm.Model{Provider: "test", ID: "m", ContextWindow: 8000, MaxOutput: 1000}
 	sp := &llm.ScriptedProvider{}
-	c, st, w := testCompactor(t, model, sp)
+	c, st, w := testCompactor(t, model, 0, sp)
 	c.cfg = func() config.Compaction { return config.Compaction{Auto: true} }
 	var notices []string
 	c.notify = func(msg string, _ agent.Level) { notices = append(notices, msg) }
@@ -511,7 +514,7 @@ func TestCompactorRunRefusesInFlight(t *testing.T) {
 		t.Helper()
 
 		sp := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textStream(fullSummary)}}}
-		c, st, w := testCompactor(t, model, sp)
+		c, st, w := testCompactor(t, model, 0, sp)
 		appendText(t, w, llm.RoleUser, "read me a short story")
 		appendSteps(t, w, 6)
 		st.Tokens.Add(7000)
@@ -580,7 +583,7 @@ func TestCompactorSkipsReseedWhenTurnStarts(t *testing.T) {
 		release: make(chan struct{}),
 		events:  textStream(fullSummary),
 	}
-	c, st, w := testCompactor(t, model, gate)
+	c, st, w := testCompactor(t, model, 0, gate)
 
 	appendText(t, w, llm.RoleUser, "read me a short story")
 	appendSteps(t, w, 6)
@@ -656,7 +659,7 @@ func TestCompactorDeclineLatchesAuto(t *testing.T) {
 		for i := range turns {
 			turns[i] = llm.ScriptedTurn{Events: textStream(bloated)}
 		}
-		c, st, w := testCompactor(t, model, &llm.ScriptedProvider{Turns: turns})
+		c, st, w := testCompactor(t, model, 0, &llm.ScriptedProvider{Turns: turns})
 		c.cfg = func() config.Compaction {
 			return config.Compaction{Auto: true, MinSteps: 1, VerbatimFraction: 0.1}
 		}
@@ -680,7 +683,7 @@ func TestCompactorDeclineLatchesAuto(t *testing.T) {
 			}
 			return turns
 		}()}
-		c, st, w := testCompactor(t, model, sp)
+		c, st, w := testCompactor(t, model, 0, sp)
 		c.cfg = func() config.Compaction {
 			return config.Compaction{Auto: true, MinSteps: 8, VerbatimFraction: 0.9}
 		}
@@ -749,7 +752,7 @@ func TestCompactorDeclineLatchesAuto(t *testing.T) {
 	// there would disable automatic compaction on a session that never tried.
 	t.Run("below_threshold_never_latches", func(t *testing.T) {
 		sp := &llm.ScriptedProvider{}
-		c, _, w := testCompactor(t, model, sp)
+		c, _, w := testCompactor(t, model, 0, sp)
 		c.cfg = func() config.Compaction {
 			return config.Compaction{Auto: true, MinSteps: 8, VerbatimFraction: 0.9}
 		}
@@ -781,7 +784,7 @@ func TestCompactorDeclineLatchesAuto(t *testing.T) {
 			}
 			return turns
 		}()}
-		c, st, w := testCompactor(t, model, sp)
+		c, st, w := testCompactor(t, model, 0, sp)
 		c.cfg = func() config.Compaction {
 			return config.Compaction{Auto: true, MinSteps: 1, VerbatimFraction: 0.1}
 		}
@@ -867,7 +870,7 @@ func TestCompactorReseedReflectsReducedFullUsage(t *testing.T) {
 		turns[i] = llm.ScriptedTurn{Events: textStream(fullSummary)}
 	}
 	sp := &llm.ScriptedProvider{Turns: turns}
-	c, st, w := testCompactor(t, model, sp)
+	c, st, w := testCompactor(t, model, 0, sp)
 
 	msgs := []llm.Message{llm.Text(llm.RoleUser, "read me a short story")}
 	for i := 0; i < 6; i++ {
@@ -881,7 +884,7 @@ func TestCompactorReseedReflectsReducedFullUsage(t *testing.T) {
 	}
 	// a settled calibrator overestimates raw estimates and a large ledger base sits
 	// on top. Both must apply to the reseed exactly as they do to every estimate.
-	predicted := tokens.EstimateMessages(msgs)
+	predicted := llmtokens.EstimateMessages(msgs)
 	st.Tokens.SetBase(9000)
 	st.Tokens.Response("test/m", llm.Usage{Input: predicted * 4, Output: 100}, predicted*2, true)
 
@@ -897,7 +900,7 @@ func TestCompactorReseedReflectsReducedFullUsage(t *testing.T) {
 	require.NoError(t, comp[0].Decode(&cd))
 	// recorded Before counts full usage: fixed overhead plus all messages
 	base := c.ag.BaseEstimate(true)
-	assert.Equal(t, base+tokens.EstimateMessages(msgs), cd.Before)
+	assert.Equal(t, base+llmtokens.EstimateMessages(msgs), cd.Before)
 	assert.Less(t, cd.After, cd.Before)
 
 	// the bar drops below the stale exact usage immediately and stays an estimate:
@@ -982,7 +985,7 @@ func (p *blockingProvider) Stream(_ context.Context, _ llm.Request) (llm.Stream,
 	return s, nil
 }
 
-func TestRunSummary(t *testing.T) {
+func TestCompleteText(t *testing.T) {
 	t.Parallel()
 
 	t.Run("cancel_stops_draining", func(t *testing.T) {
@@ -999,7 +1002,7 @@ func TestRunSummary(t *testing.T) {
 		}
 		resCh := make(chan res, 1)
 		go func() {
-			text, _, err := llm.RunSummary(ctx, p, llm.Request{})
+			text, _, err := llm.CompleteText(ctx, p, llm.Request{})
 			resCh <- res{text, err}
 		}()
 
@@ -1029,7 +1032,7 @@ func TestRunSummary(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sp := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: tc.turn}}}
-			text, usage, err := llm.RunSummary(t.Context(), sp, llm.Request{})
+			text, usage, err := llm.CompleteText(t.Context(), sp, llm.Request{})
 			require.ErrorIs(t, err, llm.ErrTruncated)
 			assert.Empty(t, text)
 			assert.Zero(t, usage.Input+usage.Output)
@@ -1038,7 +1041,7 @@ func TestRunSummary(t *testing.T) {
 
 	t.Run("end_turn_stop_returns_text", func(t *testing.T) {
 		sp := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textStream("## Goal\nfull")}}}
-		text, _, err := llm.RunSummary(t.Context(), sp, llm.Request{})
+		text, _, err := llm.CompleteText(t.Context(), sp, llm.Request{})
 		require.NoError(t, err)
 		assert.Equal(t, "## Goal\nfull", text)
 	})
@@ -1051,7 +1054,7 @@ func TestCompactorRejectsTruncatedSummary(t *testing.T) {
 	sp := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
 		{Events: truncatedStream("## Goal\npartial sum")},
 	}}
-	c, st, w := testCompactor(t, model, sp)
+	c, st, w := testCompactor(t, model, 0, sp)
 	c.cfg = func() config.Compaction { return config.Compaction{Auto: true, MinSteps: 1, VerbatimFraction: 0.1} }
 	var notices []string
 	c.notify = func(msg string, level agent.Level) { notices = append(notices, msg) }
@@ -1080,7 +1083,7 @@ func TestCompactorSpendsFailedSummaryCall(t *testing.T) {
 		{Events: append([]llm.Event{{Type: llm.EventUsage, Usage: billed}},
 			truncatedStream("## Goal\npartial sum")...)},
 	}}
-	c, st, w := testCompactor(t, model, sp)
+	c, st, w := testCompactor(t, model, 0, sp)
 
 	appendText(t, w, llm.RoleUser, "read me a short story")
 	appendSteps(t, w, 6)
@@ -1108,7 +1111,7 @@ func TestCompactorWarnsOnSectionlessSummary(t *testing.T) {
 		{Events: textStream("a freeform reply without the required headings")},
 		{Events: textStream("still freeform on the retry")},
 	}}
-	c, _, w := testCompactor(t, model, sp)
+	c, _, w := testCompactor(t, model, 0, sp)
 	var notices []string
 	c.notify = func(msg string, level agent.Level) { notices = append(notices, msg) }
 
@@ -1138,7 +1141,7 @@ func TestCompactorAutoSetting(t *testing.T) {
 			}
 			return turns
 		}()}
-		c, st, w := testCompactor(t, model, sp)
+		c, st, w := testCompactor(t, model, 0, sp)
 		// a tail of a tenth of the compaction point, so a non-forced run has an
 		// older turn to fold rather than declining
 		c.cfg = func() config.Compaction {
@@ -1208,7 +1211,7 @@ func TestCompactorFocus(t *testing.T) {
 		t.Helper()
 
 		sp := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textStream(fullSummary)}}}
-		c, st, w := testCompactor(t, model, sp)
+		c, st, w := testCompactor(t, model, 0, sp)
 		c.cfg = func() config.Compaction {
 			return config.Compaction{Auto: true, MinSteps: 1, VerbatimFraction: 0.1}
 		}
@@ -1253,7 +1256,7 @@ func TestCompactorProviderError(t *testing.T) {
 	model := llm.Model{Provider: "test", ID: "m", ContextWindow: 8000, MaxOutput: 1000}
 
 	sp := &llm.ScriptedProvider{}
-	c, _, w := testCompactor(t, model, sp)
+	c, _, w := testCompactor(t, model, 0, sp)
 	var notices []string
 	c.notify = func(msg string, level agent.Level) { notices = append(notices, msg) }
 	// the summariser provider is gone: run must fail loudly.
@@ -1277,12 +1280,11 @@ func TestCompactorProviderError(t *testing.T) {
 func TestEndTurnClearsStalled(t *testing.T) {
 	// a roomy window with a low compaction point, so the verbatim band alone
 	// outweighs the point while there is still history to fold
-	model := llm.Model{Provider: "test", ID: "m",
-		ContextWindow: 40000, MaxOutput: 1000, CompactThreshold: 3000}
+	model := llm.Model{Provider: "test", ID: "m", ContextWindow: 40000, MaxOutput: 1000}
 	sp := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
 		{Events: textStream(fullSummary)},
 	}}
-	c, st, w := testCompactor(t, model, sp)
+	c, st, w := testCompactor(t, model, 3000, sp)
 	var notices []string
 	c.notify = func(msg string, _ agent.Level) { notices = append(notices, msg) }
 	appendText(t, w, llm.RoleUser, "read me a short story")

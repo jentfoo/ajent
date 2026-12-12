@@ -3,7 +3,7 @@ package agent
 import (
 	"context"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 )
 
 // InjectPair runs tool as a synthetic call through sink and returns the call and

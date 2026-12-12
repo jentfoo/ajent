@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jentfoo/ajent/llm/httputil"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/httputil"
 )
 
 const (

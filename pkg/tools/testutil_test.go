@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 )
 
 // applyTestLimits narrows the package limits for the test's duration, restoring
@@ -31,7 +32,7 @@ func callWith(raw json.RawMessage) agent.ToolCall {
 
 // textOf returns the concatenated plain text of a result's content blocks.
 func textOf(res agent.ToolResult) string {
-	text, _ := res.Content.AsText()
+	text, _ := llmtext.AsText(res.Content)
 	return text
 }
 

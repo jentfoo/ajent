@@ -5,8 +5,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 )
 
 // BeforePrompt rewrites a submitted input before it starts a turn, reporting
@@ -101,7 +102,7 @@ func (c *Controller) Advance(ctx context.Context, last agent.TurnResult) (agent.
 			c.execSummary = pending.payload
 		}
 		if strings.TrimSpace(c.execSummary) == "" && c.h.Messages != nil {
-			c.execSummary = llm.LastAssistantText(c.h.Messages())
+			c.execSummary = llmtext.LastAssistantText(c.h.Messages())
 		}
 		return c.beginReviewLocked(ctx), true
 

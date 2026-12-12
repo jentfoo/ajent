@@ -11,8 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -82,7 +83,7 @@ func TestNewHelpController(t *testing.T) {
 	t.Parallel()
 
 	model := llm.Model{ID: "m", Provider: "t"}
-	st := &agent.State{Model: model, Tokens: tokens.New(model)}
+	st := &agent.State{Model: model, Tokens: tokens.New(model, 0)}
 	ag := agent.New(st, agent.Options{})
 	ui := wrapUI(t, plainTestUI(t))
 	deps := helpDeps{ag: ag, st: st, ui: ui,
@@ -131,7 +132,7 @@ func TestHelpControllerAsk(t *testing.T) {
 		t.Helper()
 
 		model := llm.Model{ID: "m", Provider: "t"}
-		st := &agent.State{Model: model, Tokens: tokens.New(model)}
+		st := &agent.State{Model: model, Tokens: tokens.New(model, 0)}
 		ag := agent.New(st, agent.Options{
 			Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
 		})
@@ -146,7 +147,7 @@ func TestHelpControllerAsk(t *testing.T) {
 		require.Eventually(t, func() bool { return len(rig.log.printsSeen()) == 1 }, time.Second, time.Millisecond)
 		req := sp.Requests()[0]
 
-		sys := llm.FirstBlockText(req.System)
+		sys := llmtext.FirstBlockText(req.System)
 		assert.Contains(t, sys, `<ajent_readme path="README.md">`)
 		assert.Contains(t, sys, "readme body")
 		assert.Contains(t, sys, "safeCommands matching")
@@ -155,7 +156,7 @@ func TestHelpControllerAsk(t *testing.T) {
 
 		require.Len(t, req.Messages, 1)
 		assert.Equal(t, llm.RoleUser, req.Messages[0].Role)
-		assert.Equal(t, "how do I mark tools read-only?", llm.JoinText(req.Messages[0].Content))
+		assert.Equal(t, "how do I mark tools read-only?", llmtext.JoinText(req.Messages[0].Content))
 
 		prints := rig.log.printsSeen()
 		require.Len(t, prints, 1)
@@ -185,10 +186,10 @@ func TestHelpControllerAsk(t *testing.T) {
 		require.Len(t, reqs, 2)
 		assert.Equal(t, reqs[0].System, reqs[1].System) // identical doc block, cacheable
 		require.Len(t, reqs[1].Messages, 3)
-		assert.Equal(t, "one?", llm.JoinText(reqs[1].Messages[0].Content))
+		assert.Equal(t, "one?", llmtext.JoinText(reqs[1].Messages[0].Content))
 		assert.Equal(t, llm.RoleAssistant, reqs[1].Messages[1].Role)
-		assert.Equal(t, "first answer", llm.JoinText(reqs[1].Messages[1].Content))
-		assert.Equal(t, "two?", llm.JoinText(reqs[1].Messages[2].Content))
+		assert.Equal(t, "first answer", llmtext.JoinText(reqs[1].Messages[1].Content))
+		assert.Equal(t, "two?", llmtext.JoinText(reqs[1].Messages[2].Content))
 	})
 
 	t.Run("spend_bills_not_context", func(t *testing.T) {

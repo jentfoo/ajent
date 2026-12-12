@@ -108,7 +108,8 @@ delete, with `--force` overriding for that one target.
 `--delete-old [days]` sweeps unnamed sessions unused for 28 days (or the
 given window): it lists what it will remove and reads a `y/N` answer, with an
 unreadable answer declining rather than deleting blind. A name marks a
-session as worth keeping, so named ones are never swept.
+session as worth keeping, so named ones are never swept. Sessions a newer
+ajent wrote are excluded from the sweep, and damaged transcripts never list.
 
 Removing a session also removes files left beside it by interrupted writes,
 leaving siblings untouched.
