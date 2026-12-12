@@ -8,12 +8,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jentfoo/ajent/llm"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/refs"
-	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tui"
 	tuisink "github.com/jentfoo/ajent/pkg/tui/sink"
 )
@@ -251,9 +251,9 @@ func stampQueueID(in *agent.Input, queueID string) {
 }
 
 func submitEstimate(in agent.Input, pending int) int {
-	est := tokens.EstimateText(in.Text, tokens.KindProse) + tokens.EstimateBlocks(in.Blocks) + pending
+	est := llmtokens.EstimateText(in.Text, llmtokens.KindProse) + llmtokens.EstimateBlocks(in.Blocks) + pending
 	if len(in.Before) > 0 {
-		est += tokens.EstimateMessages(agent.BeforeMessages(in.Before))
+		est += llmtokens.EstimateMessages(agent.BeforeMessages(in.Before))
 	}
 	return est
 }

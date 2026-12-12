@@ -8,9 +8,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/img"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/strutil"
 )
 
@@ -78,7 +78,7 @@ func FitImageError(err error) string {
 // decoder accepts at several times the ceiling become the note alone.
 func NormalizeImageBlocks(content llm.BlockList) llm.BlockList {
 	// fast path: results rarely carry images, and this runs on every tool result
-	if !llm.HasImageBlocks(content) {
+	if !llm.HasImage(content) {
 		return content
 	}
 	var out llm.BlockList

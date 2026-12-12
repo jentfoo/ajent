@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jentfoo/ajent/pkg/httputil"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
@@ -446,8 +446,8 @@ func (a *Agent) stream(ctx context.Context, sink Sink) (llm.Message, llm.Usage, 
 	// the request is already normalized, so estimate the prepared messages directly.
 	// fixed also seeds the ledger base below; EstimateFixed tokenizes the whole
 	// system block plus every tool schema, so it runs once per call.
-	fixed := tokens.EstimateFixed(req)
-	predicted := fixed + tokens.EstimateMessages(req.Messages)
+	fixed := llmtokens.EstimateFixed(req)
+	predicted := fixed + llmtokens.EstimateMessages(req.Messages)
 	// the system prompt and tool schemas are built into every request, so they
 	// must occupy context from the very first turn, not just after an exact report.
 	a.state.Tokens.SetBase(fixed) // replaced, so it self-corrects any seeded floor
@@ -470,8 +470,7 @@ func (a *Agent) stream(ctx context.Context, sink Sink) (llm.Message, llm.Usage, 
 		var delay time.Duration
 		if serr != nil && ctx.Err() == nil && retry < retries {
 			if ok, after := llm.Recoverable(serr); ok {
-				delay, retrying = httputil.BackoffDelay(
-					llm.DefaultPromptPolicy(retries+1), retry+1, after, rand.Float64())
+				delay, retrying = llm.DefaultPromptPolicy(retries+1).Delay(retry+1, after, rand.Float64())
 			}
 		}
 		if !retrying {
@@ -519,7 +518,7 @@ func (a *Agent) streamOnce(ctx context.Context, sink Sink, provider llm.Provider
 		switch ev.Type {
 		case llm.EventThinkingStart:
 			// hidden reasoning never reaches the sink, so it is not an open block
-			open.thinking = !a.state.Reasoning.Hide
+			open.thinking = !a.state.HideThinking
 		case llm.EventThinkingEnd:
 			open.thinking = false
 		case llm.EventTextStart:
@@ -587,7 +586,7 @@ func (a *Agent) forward(sink Sink, keepThink bool, prog *toolProgress, ev llm.Ev
 		if p, ok := prog.delta(ev.ToolCallID, ev.Index, ev.Text); ok {
 			sink.ToolProgress(p)
 		}
-		t.Stream(tokens.EstimateText(ev.Text, tokens.KindProse))
+		t.Stream(llmtokens.EstimateText(ev.Text, llmtokens.KindProse))
 		a.syncContext(false)
 	case llm.EventToolCallEnd:
 		if p, ok := prog.end(ev.ToolCallID, ev.Index); ok {
@@ -595,19 +594,19 @@ func (a *Agent) forward(sink Sink, keepThink bool, prog *toolProgress, ev llm.Ev
 		}
 		a.syncContext(true)
 	case llm.EventThinkingDelta:
-		if !a.state.Reasoning.Hide {
+		if !a.state.HideThinking {
 			sink.Thinking(ev.Text)
 		}
 		if keepThink {
-			t.Stream(tokens.EstimateText(ev.Text, tokens.KindProse))
+			t.Stream(llmtokens.EstimateText(ev.Text, llmtokens.KindProse))
 		}
 		a.syncContext(false) // the live bucket grew, repaint when it moves enough
 	case llm.EventTextDelta:
 		sink.Text(ev.Text)
-		t.Stream(tokens.EstimateText(ev.Text, tokens.KindProse))
+		t.Stream(llmtokens.EstimateText(ev.Text, llmtokens.KindProse))
 		a.syncContext(false)
 	case llm.EventThinkingEnd:
-		if !a.state.Reasoning.Hide {
+		if !a.state.HideThinking {
 			sink.EndThinking()
 		}
 		a.syncContext(true) // block end repaints unconditionally
@@ -826,7 +825,7 @@ func (a *Agent) append(info MessageInfo) {
 	// messages without a provider report occupy context only as an estimate. An
 	// assistant response that reported usage is already counted in outputExact.
 	if info.Usage == (llm.Usage{}) {
-		a.state.Tokens.Add(tokens.EstimateMessages([]llm.Message{info.Message}))
+		a.state.Tokens.Add(llmtokens.EstimateMessages([]llm.Message{info.Message}))
 	}
 }
 

@@ -1,7 +1,3 @@
-// Package clipboard writes text to the system clipboard for every copy
-// surface (/copy and the rewind picker's ctrl+x). One writer, one contract:
-// platform-native writers first, OSC 52 on remote sessions, and success only
-// when a write verifiably landed.
 package clipboard
 
 import (

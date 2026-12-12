@@ -7,9 +7,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
 	"github.com/jentfoo/ajent/pkg/tui"
@@ -40,7 +42,7 @@ type fakeConsole struct {
 	agents   Agents     // set by tests exercising /agents, nil when unavailable
 	mcp      MCPServers // set by tests exercising /mcp, nil when unavailable
 
-	models       *llm.Registry
+	models       *registry.Registry
 	state        *agent.State
 	tools        *tools.Registry
 	commands     *Registry
@@ -85,17 +87,17 @@ func newFakeConsole(tb testing.TB) *fakeConsole {
 
 	// a small registry with two models so /model can resolve and list
 	reasoning := true
-	file := llm.File{Providers: map[string]llm.ProviderConfig{
+	file := llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{
 		"test": {
 			APIKeyEnv: "TEST_API_KEY",
-			Models: []llm.ModelConfig{
+			Models: []llmconfig.ModelConfig{
 				{ID: "alpha", Name: "Alpha", Aliases: []string{"a"},
 					ContextWindow: ptrInt(200000), Reasoning: &reasoning},
 				{ID: "beta", Name: "Beta", ContextWindow: ptrInt(128000)},
 			},
 		},
 	}}
-	reg, _ := llm.NewRegistry(file, nil, llm.RegistryOptions{Env: func(string) string { return "" }})
+	reg, _ := registry.NewRegistry(file, nil, registry.RegistryOptions{Env: func(string) string { return "" }})
 
 	tr := tools.New()
 	cfg, _, err := config.Load(config.Options{
@@ -103,8 +105,8 @@ func newFakeConsole(tb testing.TB) *fakeConsole {
 		Env:       func(string) string { return "" },
 	})
 	require.NoError(tb, err)
-	state := &agent.State{Model: reg.Active(), Reasoning: llm.ReasoningConfig{Level: llm.LevelMedium, Hide: false}, Tokens: tokens.New(reg.Active())}
-	state.Tokens = tokens.New(state.Model)
+	state := &agent.State{Model: reg.Active(), Reasoning: llm.ReasoningConfig{Level: llm.LevelMedium}, Tokens: tokens.New(reg.Active(), 0)}
+	state.Tokens = tokens.New(state.Model, 0)
 	return &fakeConsole{
 		models:   reg,
 		state:    state,
@@ -218,7 +220,7 @@ func (f *fakeConsole) ColorProfile() tui.ColorProfile { return f.profile }
 func (f *fakeConsole) DetectTone() tui.Tone           { return f.tone }
 func (f *fakeConsole) SetTheme(pal tui.Palette)       { f.mu.Lock(); f.palette = pal; f.mu.Unlock() }
 
-func (f *fakeConsole) Models() *llm.Registry          { return f.models }
+func (f *fakeConsole) Models() *registry.Registry     { return f.models }
 func (f *fakeConsole) State() *agent.State            { return f.state }
 func (f *fakeConsole) SettledMessages() []llm.Message { return f.state.Messages }
 func (f *fakeConsole) Tools() *tools.Registry         { return f.tools }
@@ -275,9 +277,11 @@ func (f *fakeConsole) SetModel(m llm.Model) {
 	_ = f.settings.SetSession("model", m.Key())
 }
 func (f *fakeConsole) SetReasoning(c llm.ReasoningConfig) { f.state.Reasoning = c }
-func (f *fakeConsole) ToolsChanged()                      { f.mu.Lock(); f.toolsChanged++; f.mu.Unlock() }
-func (f *fakeConsole) Dispatched() bool                   { return f.dispatched }
-func (f *fakeConsole) Exit()                              { f.exited = true }
+
+func (f *fakeConsole) SetThinkingHidden(hide bool) { f.state.HideThinking = hide }
+func (f *fakeConsole) ToolsChanged()               { f.mu.Lock(); f.toolsChanged++; f.mu.Unlock() }
+func (f *fakeConsole) Dispatched() bool            { return f.dispatched }
+func (f *fakeConsole) Exit()                       { f.exited = true }
 
 func (f *fakeConsole) Compact(context.Context, string) error { return nil }
 

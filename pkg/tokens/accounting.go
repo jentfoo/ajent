@@ -4,7 +4,8 @@ import (
 	"maps"
 	"sync"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 )
 
 // Accounting is a session's token ledger: per-response usage, running totals,
@@ -16,8 +17,9 @@ import (
 type Accounting struct {
 	mu sync.Mutex
 
-	model llm.Model
-	cal   *Calibrator // shared with child ledgers of this session
+	model   llm.Model
+	compact int                   // resolved compaction point (model + harness policy)
+	cal     *llmtokens.Calibrator // shared with child ledgers of this session
 
 	promptExact int     // last reported prompt size, Input + CacheRead + CacheWrite
 	outputExact int     // last reported output tokens, until a newer prompt report covers them
@@ -38,31 +40,35 @@ type Accounting struct {
 	parent *Accounting // nil except on a child ledger for a sub-agent
 }
 
-// New returns an empty ledger bound to m's window and reserve.
-func New(m llm.Model) *Accounting {
-	return &Accounting{model: m, cal: NewCalibrator()}
+// New returns an empty ledger bound to m's window and reserve, firing automatic
+// compaction at compactAt.
+func New(m llm.Model, compactAt int) *Accounting {
+	return &Accounting{model: m, compact: compactAt, cal: llmtokens.NewCalibrator()}
 }
 
 // SetModel rebases window/reserve onto m for a mid-session switch, dropping all
-// context terms from before it while keeping accumulated spend intact.
-func (a *Accounting) SetModel(m llm.Model) {
+// context terms from before it while keeping accumulated spend intact. compactAt
+// is m's resolved compaction point.
+func (a *Accounting) SetModel(m llm.Model, compactAt int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	a.model = m
+	a.compact = compactAt
 	a.promptExact, a.outputExact = 0, 0
 	a.pending, a.live = 0, 0 // composing and staged stay, neither is a context term yet
 }
 
-// SetWindow rebases the ledger onto m's window and reserve, keeping every context
-// term. Unlike SetModel it does not drop them: it fits a rebuild that resolved no
-// model of its own, or a child ledger whose model resolves after Child() pinned
-// the parent's.
-func (a *Accounting) SetWindow(m llm.Model) {
+// SetWindow rebases the ledger onto m's window, reserve and compaction point,
+// keeping every context term. Unlike SetModel it does not drop them: it fits a
+// rebuild that resolved no model of its own, or a child ledger whose model resolves
+// after Child() pinned the parent's.
+func (a *Accounting) SetWindow(m llm.Model, compactAt int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	a.model = m
+	a.compact = compactAt
 }
 
 // SetCompose sets the estimate of text currently being typed but not yet sent.
@@ -262,7 +268,7 @@ func (a *Accounting) Context() ContextState {
 		Used:      a.promptExact + a.outputExact + usedEst,
 		Window:    a.model.ContextWindow,
 		Reserve:   a.model.Reserve(),
-		Compact:   CompactAt(a.model),
+		Compact:   a.compact,
 		Estimated: estimated > 0,
 	}
 }
@@ -326,7 +332,7 @@ func (a *Accounting) Child() *Accounting {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	return &Accounting{model: a.model, cal: a.cal, parent: a}
+	return &Accounting{model: a.model, compact: a.compact, cal: a.cal, parent: a}
 }
 
 // rollUp adds a descendant's spend to this ledger and propagates further up the

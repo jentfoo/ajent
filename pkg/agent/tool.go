@@ -4,7 +4,7 @@ import (
 	"context"
 	"io"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 )
 
 // ExecutionMode is whether a tool may run alongside others in one batch.

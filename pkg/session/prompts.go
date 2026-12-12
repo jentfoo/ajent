@@ -10,7 +10,8 @@ import (
 	"time"
 
 	"github.com/go-analyze/bulk"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 )
 
 const (
@@ -107,7 +108,7 @@ func PromptsOf(entries []Entry) []Prompt {
 		if md.Message.Role != llm.RoleUser || md.Injected {
 			continue // assistant/tool messages and system-injected context are not prompts
 		}
-		txt := llm.JoinText(md.Message.Content)
+		txt := llmtext.JoinText(md.Message.Content)
 		if txt == "" {
 			continue
 		}

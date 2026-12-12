@@ -114,7 +114,8 @@ prompt.
 
 ### Session selection
 
-Precedence: `--session` beats `--resume`, and either beats `--continue`.
+`--resume` overrides `--continue`, and `--session` cannot combine with
+either.
 
 | Flag | Default | Description |
 |---|---|---|

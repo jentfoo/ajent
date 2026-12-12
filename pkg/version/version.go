@@ -1,4 +1,3 @@
-// Package version holds the build version and the self-update paths.
 package version
 
 import "runtime/debug"

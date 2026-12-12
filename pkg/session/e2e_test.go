@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -89,7 +89,7 @@ func TestReusedCallIDResumeRebuilds(t *testing.T) {
 		Model:     llm.Model{ID: "test"},
 		Reasoning: llm.ReasoningConfig{},
 		Tools:     []string{"bash"},
-		Tokens:    tokens.New(llm.Model{ID: "test"}),
+		Tokens:    tokens.New(llm.Model{ID: "test"}, 0),
 	}, agent.Options{
 		Provider: func(llm.Model) (llm.Provider, error) { return scripted, nil },
 		Sinks:    []agent.Sink{r.Sink(agent.NopSink{})},
@@ -146,7 +146,7 @@ func TestCrashResumeRebuildsState(t *testing.T) {
 		Model:     llm.Model{ID: "test"},
 		Reasoning: llm.ReasoningConfig{},
 		Tools:     []string{"bash"},
-		Tokens:    tokens.New(llm.Model{ID: "test"}),
+		Tokens:    tokens.New(llm.Model{ID: "test"}, 0),
 	}, agent.Options{
 		Provider: func(llm.Model) (llm.Provider, error) {
 			return &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: toolTurn("c1", "bash")}}}, nil

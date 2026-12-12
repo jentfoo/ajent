@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -97,9 +97,9 @@ func TestStreamRetryClosesThinking(t *testing.T) {
 			}}
 			sink := &recordingSink{}
 			a := newTestAgent(&State{
-				Model:     llm.Model{ID: "test"},
-				Reasoning: llm.ReasoningConfig{Hide: tc.hide},
-				Tokens:    tokens.New(llm.Model{ID: "test"}),
+				Model:        llm.Model{ID: "test"},
+				HideThinking: tc.hide,
+				Tokens:       tokens.New(llm.Model{ID: "test"}, 0),
 			}, p, sink)
 			noWaitAgent(a)
 

@@ -10,10 +10,12 @@ import (
 
 	"github.com/jentfoo/ajent/pkg/mcp"
 
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/llm/registry"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/subagent"
@@ -28,22 +30,23 @@ import (
 // q is the state gate: while a drain goroutine owns State, writes queue and the
 // pump applies them once it exits.
 type uiConsole struct {
-	ui       *hubUI
-	dialogs  *interactionBroker // the brokered dialog surface, nil in tests without one
-	set      *config.Set
-	reg      *llm.Registry
-	st       *agent.State
-	tools    *tools.Registry
-	commands *command.Registry
-	rec      *session.Recorder
-	sess     *sessRec        // the open transcript, nil when recording is off
-	comp     *compactor      // nil when session recording is off
-	mcp      mcpAdapter      // the MCP server manager adapter, or nil
-	agents   agentsAdapter   // the sub-agent manager adapter, or nil
-	permit   *permit.Barrier // live permission gate, nil when tools are disabled
-	hub      *sessionHub     // control plane, rename tracking
-	help     *helpController // docs answers behind /help; nil when the build carried no docs
-	reload   reloadDeps      // what /reload re-applies beyond the fields above
+	ui         *hubUI
+	dialogs    *interactionBroker // the brokered dialog surface, nil in tests without one
+	set        *config.Set
+	reg        *registry.Registry
+	thresholds config.ModelThresholds // per-model compaction triggers lifted from models.json
+	st         *agent.State
+	tools      *tools.Registry
+	commands   *command.Registry
+	rec        *session.Recorder
+	sess       *sessRec        // the open transcript, nil when recording is off
+	comp       *compactor      // nil when session recording is off
+	mcp        mcpAdapter      // the MCP server manager adapter, or nil
+	agents     agentsAdapter   // the sub-agent manager adapter, or nil
+	permit     *permit.Barrier // live permission gate, nil when tools are disabled
+	hub        *sessionHub     // control plane, rename tracking
+	help       *helpController // docs answers behind /help; nil when the build carried no docs
+	reload     reloadDeps      // what /reload re-applies beyond the fields above
 
 	// q gates state writes against a live drain goroutine
 	q *steerQueue
@@ -107,9 +110,9 @@ func (c *uiConsole) DetectTone() tui.Tone {
 	return c.tone
 }
 
-func (c *uiConsole) Models() *llm.Registry  { return c.reg }
-func (c *uiConsole) State() *agent.State    { return c.st }
-func (c *uiConsole) Tools() *tools.Registry { return c.tools }
+func (c *uiConsole) Models() *registry.Registry { return c.reg }
+func (c *uiConsole) State() *agent.State        { return c.st }
+func (c *uiConsole) Tools() *tools.Registry     { return c.tools }
 
 // MCP returns the MCP server manager, nil when none was built. The adapter is
 // a struct value, so returning it unwrapped would hand callers a non-nil
@@ -330,7 +333,7 @@ func (c *uiConsole) reapplyModel() {
 	if key == "" || key == c.st.Model.Key() {
 		return
 	}
-	m, err := c.reg.Resolve(key)
+	m, err := c.reg.ResolveExact(key)
 	if err != nil {
 		c.ui.Notify("model: configured default unavailable: "+err.Error(), tui.LevelWarn)
 		return
@@ -343,29 +346,43 @@ func (c *uiConsole) reapplyModel() {
 // reapplyReasoning rebuilds the live reasoning config from the resolved settings,
 // mirroring what a fresh start derives.
 func (c *uiConsole) reapplyReasoning() {
-	rc := llm.ReasoningFrom(c.set.Settings().Reasoning, c.st.Model)
+	rc := reasoningFor(c.set.Settings().Reasoning, c.st.Model)
+	hide := c.set.Settings().Reasoning.Hide
 	c.queueState("reasoning", func() {
 		c.st.Reasoning = rc
+		c.st.HideThinking = hide
 		c.ui.SetStatusSegment(segment(segReasoning, levelOrEmpty(rc), ""))
 	})
 }
 
-// applyCompactThreshold re-defaults the registry and refreshes the live model,
-// so a /settings edit moves the trigger, context bar and compaction tail at once
+// SetThinkingHidden gates whether thinking streams to the UI. The command
+// package's editors record the reasoning.hide session setting themselves; this
+// applies the live half.
+func (c *uiConsole) SetThinkingHidden(hide bool) {
+	c.queueState("reasoning", func() { c.st.HideThinking = hide })
+}
+
+// applyCompactThreshold re-resolves the live model's compaction point, so a
+// /settings edit moves the trigger, context bar and compaction tail at once
 // instead of waiting for a restart.
 func (c *uiConsole) applyCompactThreshold(value any) {
 	f, ok := value.(float64)
 	if !ok {
 		return
 	}
-	c.reg.SetCompactDefault(f)
 	m, err := c.reg.Resolve(c.st.Model.Key())
 	if err != nil {
 		return
 	}
-	c.st.Model = m // compactor.run reads the threshold from here
+	c.st.Model = m
+	// the edit names the new default; a model declaring its own keeps it
+	th, ok := c.thresholds[m.Key()]
+	if !ok {
+		th = f
+	}
+	at := tokens.CompactAt(m.ContextWindow, th)
 	t := c.st.Tokens
-	t.SetWindow(m) // keeps every context term, SetModel would blank the bar
+	t.SetWindow(m, at) // keeps every context term, SetModel would blank the bar
 	c.ui.SetContext(tuisink.ContextInfo(t.Context()))
 }
 
@@ -407,16 +424,16 @@ func (c *uiConsole) applyModel(m llm.Model) {
 	}
 	showReasoningIndicator(c.ui, c.set, c.st)
 
-	// rebase the ledger's window and reserve onto the new model so a mid-session
-	// /model rescales the bar immediately rather than on the next turn.
+	// rebase the ledger onto the new model, dropping every context term for its
+	// window and reserve, so a mid-session /model rescales the bar immediately.
 	t := c.st.Tokens
-	t.SetModel(m) // drops every context term for the new window/reserve
-	c.ui.SetModelOf(m)
+	t.SetModel(c.st.Model, compactFor(c.thresholds, compactionDefault(c.set), c.st.Model))
+	c.ui.SetModelOf(c.st.Model)
 	// SetModel zeroed the ledger, so Used would read empty regardless of real
 	// occupancy. Remeasure against the actual in-memory messages: a switch to a
 	// smaller window must reflect that it now overflows, or threshold auto-compaction
 	// could never fire on this model.
-	t.Reseed(tokens.EstimateFor(m, c.st.Reasoning.Retain, c.st.Messages))
+	t.Reseed(llmtokens.EstimateFor(c.st.Model, c.st.Reasoning.Retain, c.st.Messages))
 	c.ui.SetContext(tuisink.ContextInfo(t.Context()))
 }
 

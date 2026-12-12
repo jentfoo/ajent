@@ -1,6 +1,3 @@
-// Package projinit surveys a repository and assembles the prompt that writes its
-// AGENTS.md. The survey runs the real read and agent_* tools, so its findings
-// reach the model as ordinary tool calls rather than a pasted report.
 package projinit
 
 import (
@@ -13,8 +10,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/tools"
 )
 
@@ -153,7 +151,7 @@ func (r *Runner) readDocs(ctx context.Context, tool agent.Tool, run int64) ([]ll
 		return out, existing, err
 	}
 	if existing && agentsRes.IsError {
-		if reason := llm.JoinText(agentsRes.Content); reason != "" {
+		if reason := llmtext.JoinText(agentsRes.Content); reason != "" {
 			return out, existing, fmt.Errorf("%w: %s", ErrAgentsUnreadable, reason)
 		}
 		return out, existing, ErrAgentsUnreadable
@@ -179,7 +177,7 @@ func (r *Runner) startAll(ctx context.Context, tool agent.Tool, tasks []surveyTa
 			ids = append(ids, id)
 			r.opts.Started(id)
 		default: // a refused spawn (denied, bad child model) is not a missing tool
-			refused := llm.JoinText(res.Content)
+			refused := llmtext.JoinText(res.Content)
 			if refused == "" {
 				refused = "no id returned"
 			}

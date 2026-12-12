@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/go-analyze/bulk"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/tools"
 )
@@ -49,7 +49,7 @@ func advertisedCommands(settings config.Settings, lookPath func(string) (string,
 // runs, surfacing shellCommands entries missing from PATH through warn. The
 // registry backs read's live vision gate, so both must be the same object.
 // backgrounds observes the live background-bash count; nil skips it (headless).
-func builtinTools(set *config.Set, reg *llm.Registry, ask tools.AskFunc, warn func(string),
+func builtinTools(set *config.Set, reg *registry.Registry, ask tools.AskFunc, warn func(string),
 	backgrounds func(int)) (*tools.Registry, error) {
 	cmds, missing := advertisedCommands(set.Settings(), exec.LookPath)
 	if len(missing) > 0 && warn != nil {

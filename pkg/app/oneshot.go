@@ -12,9 +12,11 @@ import (
 
 	"github.com/go-analyze/bulk"
 
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/mcp"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/refs"
@@ -59,12 +61,14 @@ func RunHeadless(o HeadlessOptions) int {
 
 	providerFor := o.Provider
 	if providerFor == nil {
-		providerFor = llm.NewProviders(o.Reg).ProviderFor
+		providerFor = registry.NewProviders(o.Reg).ProviderFor
 	}
+	active := o.Active
 	st := &agent.State{
-		Model:     o.Active,
-		Reasoning: llm.ReasoningFrom(o.Set.Settings().Reasoning, o.Active),
-		Tokens:    tokens.New(o.Active),
+		Model:        active,
+		Reasoning:    reasoningFor(o.Set.Settings().Reasoning, active),
+		HideThinking: o.Set.Settings().Reasoning.Hide,
+		Tokens:       tokens.New(active, compactFor(o.Thresholds, compactionDefault(o.Set), active)),
 	}
 
 	// recording keeps -p composable: a follow-up --continue rejoins this transcript
@@ -324,7 +328,7 @@ func RunHeadless(o HeadlessOptions) int {
 	})
 	toolsReg.Close() // kill background commands so none outlives the run
 	ctl.close()
-	answer := llm.FinalAnswer(st.Messages)
+	answer := llmtext.FinalAnswer(st.Messages)
 	res := drain.result()
 	status, code := headlessOutcome(err, res, answer)
 	if status != statusOK {

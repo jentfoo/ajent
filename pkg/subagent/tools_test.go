@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -410,7 +410,7 @@ func TestStartIDOrder(t *testing.T) {
 		Model: llm.Model{ID: "parent", ContextWindow: 8000,
 			Caps: llm.Capabilities{ParallelTools: true}},
 		Tokens: tokens.New(llm.Model{ID: "parent", ContextWindow: 8000,
-			Caps: llm.Capabilities{ParallelTools: true}}),
+			Caps: llm.Capabilities{ParallelTools: true}}, 0),
 	}
 	resolved := m.Tools()
 	a := agent.New(st, agent.Options{

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jentfoo/ajent/pkg/agent"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 )
 
 func TestBridge(t *testing.T) {
@@ -23,7 +24,7 @@ func TestBridge(t *testing.T) {
 		res, err := b.Execute(t.Context(), agent.ToolCall{ID: "1", Name: b.Name()}, agent.NewOutput(agent.NopSink{}, "c"))
 		require.NoError(t, err)
 		assert.False(t, res.IsError)
-		text, ok := res.Content.AsText()
+		text, ok := llmtext.AsText(res.Content)
 		require.True(t, ok)
 		assert.Contains(t, text, "tool_00: ok")
 	})
@@ -69,7 +70,7 @@ func TestBridge(t *testing.T) {
 		res, err := b.Execute(t.Context(), agent.ToolCall{ID: "x"}, agent.NewOutput(agent.NopSink{}, "c"))
 		require.NoError(t, err) // transport failure is a result, not a Go error
 		assert.True(t, res.IsError)
-		text, ok := res.Content.AsText()
+		text, ok := llmtext.AsText(res.Content)
 		require.True(t, ok)
 		assert.Contains(t, text, "mcp fake") // the bridge names the server once
 		assert.Equal(t, text, res.Display)   // history renders the same one-line failure

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tui"
 )
 
@@ -193,14 +193,14 @@ func (c *helpController) answer(ctx context.Context, model llm.Model, question s
 	}
 	req.Reasoning = llm.ReasoningConfig{Level: llm.ClampLevel(model, llm.LevelOff)}
 
-	text, usage, err := llm.RunSummary(ctx, provider, req)
+	text, usage, err := llm.CompleteText(ctx, provider, req)
 	// bill-only, as compaction does: a failed call still spent what arrived
 	c.deps.st.Tokens.Spend(model.Key(), usage)
 	switch {
 	case errors.Is(err, context.Canceled):
 		c.deps.ui.Notify("help cancelled", tui.LevelWarn)
 	case errors.Is(err, llm.ErrTruncated):
-		// RunSummary discards partial text on a cap stop, so the ask has to be retried narrower
+		// CompleteText discards partial text on a cap stop, so the ask has to be retried narrower
 		c.deps.ui.Notify("help answer hit its length cap; try a narrower question", tui.LevelWarn)
 	case err != nil:
 		c.deps.ui.Notify("help failed: "+err.Error(), tui.LevelWarn)

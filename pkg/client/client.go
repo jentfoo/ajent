@@ -1,7 +1,3 @@
-// Package client connects to a running ajent session's control socket: dial,
-// discover live sessions, send requests and receive the event stream. It is
-// the out-of-process half of the protocol in pkg/ctl, kept free of terminal
-// and agent dependencies so an external controller can import it directly.
 package client
 
 import (

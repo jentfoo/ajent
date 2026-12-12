@@ -11,10 +11,11 @@ import (
 
 	"github.com/go-analyze/bulk"
 
+	"github.com/jentfoo/ajent/llm"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/strutil"
-	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
 )
 
@@ -89,7 +90,7 @@ func (s *Stager) reportStaged() {
 	}
 	s.mu.Unlock()
 	if fn != nil {
-		fn(tokens.EstimateMessages(msgs))
+		fn(llmtokens.EstimateMessages(msgs))
 	}
 }
 
@@ -277,7 +278,7 @@ func shellUserMessage(cmd string, res agent.ToolResult) agent.MessageInfo {
 	sb.WriteString("User Ran: ")
 	sb.WriteString(cmd)
 	sb.WriteString("\n\nOutput:\n")
-	text := llm.JoinText(res.Content)
+	text := llmtext.JoinText(res.Content)
 	if text == "" {
 		text = "(no output)"
 	}

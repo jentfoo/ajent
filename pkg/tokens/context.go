@@ -1,7 +1,5 @@
 package tokens
 
-import "github.com/jentfoo/ajent/pkg/llm"
-
 // defaultCompactFraction is where an automatic compaction fires as a fraction of
 // the raw window when no compactThreshold configures it.
 const defaultCompactFraction = 0.8
@@ -16,21 +14,21 @@ type ContextState struct {
 	Estimated bool
 }
 
-// CompactAt returns where an automatic compaction fires for m: >= 1 is an
-// absolute token count, a value in (0,1) a fraction of the window, anything else
-// uses defaultCompactFraction. Never triggers on a zero or negative window.
-func CompactAt(m llm.Model) int {
-	window := m.ContextWindow
+// CompactAt returns where an automatic compaction fires for a window: threshold
+// >= 1 is an absolute token count clamped to the window, a value in (0,1) a
+// fraction of it, anything else uses defaultCompactFraction. Never triggers on a
+// zero or negative window.
+func CompactAt(window int, threshold float64) int {
 	if window <= 0 {
 		return 0
 	}
 	switch {
-	case m.CompactThreshold >= 1: // absolute token count, clamped to the window
-		return min(int(m.CompactThreshold), window)
+	case threshold >= 1: // absolute token count, clamped to the window
+		return min(int(threshold), window)
 	default:
 		fraction := defaultCompactFraction
-		if m.CompactThreshold > 0 && m.CompactThreshold < 1 { // fraction of the window
-			fraction = m.CompactThreshold
+		if threshold > 0 && threshold < 1 { // fraction of the window
+			fraction = threshold
 		}
 		return int(float64(window) * fraction)
 	}

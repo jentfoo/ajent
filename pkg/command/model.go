@@ -6,7 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tui"
 )
@@ -32,7 +33,7 @@ func modelCommand(ctx context.Context, arg string, c Console) error {
 // when the switch is queued behind a running turn.
 func applyModel(ctx context.Context, arg string, c Console) (llm.Model, bool, error) {
 	if len(c.Models().Models()) == 0 {
-		c.Notify("no models configured; add some to ~/.ajent/"+llm.ModelsFileName, levelWarn)
+		c.Notify("no models configured; add some to ~/.ajent/"+config.ModelsFileName, levelWarn)
 		return llm.Model{}, false, nil
 	}
 	var m llm.Model
@@ -72,7 +73,7 @@ func PickModel(ctx context.Context, c Console, title, current string, opts tui.P
 	models := c.Models().Models()
 	var m llm.Model
 	if len(models) == 0 {
-		return m, errors.New("no models configured; add some to ~/.ajent/" + llm.ModelsFileName)
+		return m, errors.New("no models configured; add some to ~/.ajent/" + config.ModelsFileName)
 	}
 	items := make([]tui.PickItem, len(models))
 	activeKey := current
@@ -127,7 +128,7 @@ func modelDetail(m llm.Model) string {
 // the current choice. With a level it sets it and persists through the console.
 func reasoningCommand(ctx context.Context, arg string, c Console) error {
 	active := c.Models().Active()
-	supported := llm.LevelsFor(active)
+	supported := active.Features().Levels
 	var lvl llm.Level
 
 	if strings.TrimSpace(arg) == "" {

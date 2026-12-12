@@ -24,7 +24,7 @@ prompt.
 
 The dependency edge is load-bearing:
 **`pkg/subagent ↛ pkg/tools`, `pkg/tui`, `pkg/command`, `pkg/session`, `pkg/permit`.**
-It imports only `agent`, `llm`, `strutil` and `tokens`.
+It imports only `agent`, `llm`, `llmtext`, `strutil` and `pkg/tokens`.
 
 - The parent tool registry arrives as a narrow interface (`ToolSource`) declared
   here, so the package never imports `pkg/tools`. `Options` fields are supplied by
@@ -117,11 +117,14 @@ until shutdown).
 
 Each job builds a fresh agent:
 
-- **State:** `agent.State{Model, Reasoning, Tokens}`. Model is `subagent.model`
-  resolved through the registry when set (at spawn, so `/settings` applies to
-  the next job), else inherited from the session, and reasoning is likewise
-  inherited verbatim, because a user who dialled it down meant it. Tokens is a
-  fresh child ledger (`Accounting.Child()`).
+- **State:** `agent.State{Model, Reasoning, HideThinking, Tokens}`. Model is
+  `subagent.model` resolved through the registry when set (at spawn, so
+  `/settings` applies to the next job), else inherited from the session.
+  Reasoning and the thinking-visibility gate are likewise inherited verbatim,
+  because a user who dialled them down meant it. The child ledger's compaction
+  point resolves through `Options.CompactAt`, the same per-model-plus-default
+  rule the parent's ledger rebases with. Tokens is a fresh child ledger
+  (`Accounting.Child()`).
 - **Tools**: the structural filter below over the wiring-time source, with the
   child contract added through `agent.Options.SystemSnippets`. The session has
   no recorder and no resume.

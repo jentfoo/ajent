@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -10,8 +11,8 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tools"
 	"github.com/jentfoo/ajent/pkg/tui"
 	"github.com/jentfoo/ajent/pkg/version"
@@ -87,7 +88,7 @@ func Run(o RunOptions) int {
 
 	// the registry is built once and shared by model resolution, a headless run
 	// and the interactive driver, so every path reads one models file.
-	reg, wregs, rerr := registryFor(set)
+	reg, thresholds, wregs, rerr := registryFor(set)
 	if rerr != nil {
 		_, _ = fmt.Fprintln(os.Stderr, "ajent:", rerr)
 		return ExitUsage
@@ -104,7 +105,7 @@ func Run(o RunOptions) int {
 	// no prompt source at all, which is useless rather than safer.
 	if o.Serve {
 		return RunServe(ServeOptions{
-			Set: set, Reg: reg, Active: active,
+			Set: set, Reg: reg, Thresholds: thresholds, Active: active,
 			SessMode:        o.SessMode,
 			SessTarget:      o.SessTarget,
 			SessResolved:    o.SessResolved,
@@ -127,7 +128,7 @@ func Run(o RunOptions) int {
 	}
 	if route == routeHeadless {
 		return RunHeadless(HeadlessOptions{
-			Set: set, Reg: reg, Active: active,
+			Set: set, Reg: reg, Thresholds: thresholds, Active: active,
 			SessMode:        o.SessMode,
 			SessTarget:      o.SessTarget,
 			SessResolved:    o.SessResolved,
@@ -166,12 +167,14 @@ func Run(o RunOptions) int {
 		ui.Notify(w, tui.LevelWarn)
 	}
 
+	// a fire-and-forget probe that outlives this function, so it roots nowhere:
+	// refreshModelCache bounds itself by DiscoverTimeout
 	go func() {
 		if len(reg.ProviderNames()) == 0 {
 			return // nothing configured yet, the setup wizard owns the first provider
 		}
 		notify := func(msg string, warn bool) { ui.Notify(msg, levelOf(warn)) }
-		if added := reg.RefreshModels(notify, false); added > 0 {
+		if added := refreshModelCache(context.Background(), reg, false, notify); added > 0 {
 			ui.NotifyKeyed("models", "discovered "+strconv.Itoa(added)+" more models", tui.LevelInfo)
 		}
 	}()
@@ -180,7 +183,7 @@ func Run(o RunOptions) int {
 		go version.CheckForUpdate(func(msg string) { ui.Notify(msg, tui.LevelInfo) })
 	}
 
-	resumeLabel, derr := Driver(ui, set, reg, active, o.SessMode, o.SessTarget, o.SessResolved, o.Args, o.Scope, o.BlockAutoDenied, o.HelpDocs)
+	resumeLabel, derr := Driver(ui, set, reg, thresholds, active, o.SessMode, o.SessTarget, o.SessResolved, o.Args, o.Scope, o.BlockAutoDenied, o.HelpDocs)
 	if derr != nil {
 		_, _ = fmt.Fprintln(os.Stderr, "ajent:", derr)
 		return ExitUsage
@@ -202,7 +205,7 @@ func RunServe(o ServeOptions) int {
 	for _, w := range o.Warnings {
 		_, _ = fmt.Fprintln(os.Stderr, w)
 	}
-	label, err := Driver(nil, o.Set, o.Reg, o.Active, o.SessMode, o.SessTarget, o.SessResolved, nil, o.Scope, o.BlockAutoDenied, o.HelpDocs)
+	label, err := Driver(nil, o.Set, o.Reg, o.Thresholds, o.Active, o.SessMode, o.SessTarget, o.SessResolved, nil, o.Scope, o.BlockAutoDenied, o.HelpDocs)
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, "ajent:", err)
 		return ExitUsage
@@ -271,20 +274,22 @@ func isTerminal(f *os.File) bool {
 }
 
 // registryFor loads the user models file and builds a Registry over it. It
-// returns load warnings plus an error when the models file cannot be read.
-func registryFor(set *config.Set) (*llm.Registry, []string, error) {
-	file, w, err := llm.LoadUserFile()
+// returns the per-model compaction triggers lifted from the same file, load
+// warnings plus an error when the models file cannot be read.
+func registryFor(set *config.Set) (*registry.Registry, config.ModelThresholds, []string, error) {
+	wireModelsFiles()
+	loaded, w, err := config.LoadUserModelsFile()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	warnings := slices.Clone(w)
+	file := loaded.File
 	if m := set.Settings().Model; m != "" {
 		file.DefaultModel = m
 	}
-	reg, rw := llm.NewRegistry(file, llm.LoadUserCache(), llm.RegistryOptions{})
-	warnings = append(warnings, rw...)
-	// models declaring no compactThreshold of their own follow the config setting,
-	// so the trigger, the context bar and the compaction tail all read one number.
-	reg.SetCompactDefault(set.Settings().Compaction.Threshold)
-	return reg, warnings, nil
+	reg, rw := registry.NewRegistry(file, loadUserModelsCache(), registry.RegistryOptions{UserAgent: version.UserAgent()})
+	for _, w := range rw {
+		warnings = append(warnings, w.String())
+	}
+	return reg, loaded.Thresholds, warnings, nil
 }

@@ -14,7 +14,8 @@ import (
 
 	"github.com/go-analyze/bulk"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/paths"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tools"
@@ -465,7 +466,7 @@ func readRow(path string) (Info, string, bool) {
 			if err := e.Decode(&md); err != nil || md.Message.Role != llm.RoleUser {
 				continue
 			}
-			if text := llm.FirstBlockText(md.Message.Content); text != "" {
+			if text := llmtext.FirstBlockText(md.Message.Content); text != "" {
 				info.First = strutil.Clip(strings.TrimSpace(text), maxFirstLen)
 			}
 		}

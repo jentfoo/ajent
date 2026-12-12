@@ -12,9 +12,11 @@ import (
 
 	"github.com/go-analyze/bulk"
 
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/llm/registry"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
@@ -36,6 +38,10 @@ type sessRec struct {
 	store *session.Store
 	w     *session.Writer
 	rec   *session.Recorder
+	// thresholds carries the per-model compaction triggers lifted from models.json,
+	// consulted wherever a model enters state and its ledger rebases. Wired by the
+	// driver alongside set; nil reads as no declarations.
+	thresholds config.ModelThresholds
 	// note is a startup caveat from session selection (--continue skipping
 	// newer-format sessions), surfaced once by whichever front end opened it.
 	note string
@@ -70,6 +76,9 @@ type sessRec struct {
 	// resumeAuto re-arms automatic compaction: a shorter branch may reduce where
 	// the one it left could not. Nil until main wires it.
 	resumeAuto func()
+	// set is the live settings, read for the compaction threshold a switch or
+	// fork stamps onto the model it restores. Nil until main wires it.
+	set *config.Set
 
 	// pickMu guards pickStop, the cancel of the rewind picker the keyboard
 	// holds open: a rewind from the other surface fires it, so a tree-dependent
@@ -588,7 +597,7 @@ func pickSessionRoot(dialogs *interactionBroker, list []session.Info) (int, erro
 // seeding set with recorded session overrides. It returns that branch, for
 // replay, plus resume warnings; a failed read warns through those rather than
 // resuming as an unannounced empty conversation.
-func (r *sessRec) restoreState(set *config.Set, reg *llm.Registry, st *agent.State, toolsReg *tools.Registry) ([]session.Entry, []string) {
+func (r *sessRec) restoreState(set *config.Set, reg *registry.Registry, st *agent.State, toolsReg *tools.Registry) ([]session.Entry, []string) {
 	var entries []session.Entry
 	var rwarns []string
 	snap := r.snapshot
@@ -621,7 +630,6 @@ func (r *sessRec) restoreState(set *config.Set, reg *llm.Registry, st *agent.Sta
 	rwarns = append(rwarns, set.SeedSession(overrides)...)
 	applyImagesBlock(set) // a session saved with images blocked resumes blocked
 	resumed := set.Settings()
-	reg.SetCompactDefault(resumed.Compaction.Threshold) // models declaring none pick up the session default
 
 	rebuilt, warns := session.State(branch, modelResolver(reg))
 	if len(rebuilt.Messages) == 0 && rebuilt.Model.ID == "" {
@@ -630,7 +638,7 @@ func (r *sessRec) restoreState(set *config.Set, reg *llm.Registry, st *agent.Sta
 	if rebuilt.Model.ID == "" && st.Model.ID != "" {
 		// a branch written before its lead model_change: frame the ledger against
 		// the live one rather than leaving a zero window, the rule a switch applies
-		rebuilt.Tokens.SetWindow(st.Model)
+		rebuilt.Tokens.SetWindow(st.Model, compactFor(r.thresholds, compactionDefault(set), st.Model))
 	}
 	st.Messages = rebuilt.Messages
 	if rebuilt.Model.ID != "" {
@@ -640,7 +648,8 @@ func (r *sessRec) restoreState(set *config.Set, reg *llm.Registry, st *agent.Sta
 	// manager's connect-time restore, so the resumed frame's tools survive
 	st.Tools = rebuilt.Tools
 	if _, ok := llm.ParseLevel(resumed.Reasoning.Level); ok || resumed.Reasoning.Retain != "" {
-		st.Reasoning = llm.ReasoningFrom(resumed.Reasoning, st.Model)
+		st.Reasoning = reasoningFor(resumed.Reasoning, st.Model)
+		st.HideThinking = resumed.Reasoning.Hide
 	}
 	// a recorded empty set disables everything registered; unrecorded keeps the
 	// config default. Tri-state survives the transcript: JSON [] unmarshals non-nil.
@@ -648,10 +657,16 @@ func (r *sessRec) restoreState(set *config.Set, reg *llm.Registry, st *agent.Sta
 		toolsReg.SetEnabled(resumed.Tools.Enabled)
 	}
 	st.Tokens = rebuilt.Tokens // a resumed ledger reflects the branch's recorded usage
+	if rebuilt.Model.ID != "" {
+		// the rebuild bound its ledger to the unstamped model, so rebase it onto
+		// st.Model; SetWindow keeps the recorded terms while the compact term reads
+		// the resolved trigger
+		st.Tokens.SetWindow(st.Model, compactFor(r.thresholds, compactionDefault(set), st.Model))
+	}
 	return branch, append(rwarns, warns...)
 }
 
-func (r *sessRec) rebuild(set *config.Set, ui *hubUI, reg *llm.Registry, st *agent.State, toolsReg *tools.Registry) {
+func (r *sessRec) rebuild(set *config.Set, ui *hubUI, reg *registry.Registry, st *agent.State, toolsReg *tools.Registry) {
 	branch, warns := r.restoreState(set, reg, st, toolsReg)
 	for _, wmsg := range warns {
 		ui.Notify("resume: "+wmsg, tui.LevelWarn)
@@ -682,7 +697,7 @@ var errTurnRunning = errors.New("a turn is running")
 // names the move for the branch.changed event. It reports errTurnRunning when a
 // turn claims the loop first, with nothing moved. Callers hold the state lane
 // (rewindTo, forkTo), so the swap cannot interleave with another transaction.
-func (r *sessRec) switchState(ui *hubUI, ag *agent.Agent, reg *llm.Registry, head, cause, prefix string) error {
+func (r *sessRec) switchState(ui *hubUI, ag *agent.Agent, reg *registry.Registry, head, cause, prefix string) error {
 	var rebuilt agent.State
 	if head != "" {
 		// rebuild before moving HEAD, so a failed read leaves writer and state in step
@@ -702,17 +717,21 @@ func (r *sessRec) switchState(ui *hubUI, ag *agent.Agent, reg *llm.Registry, hea
 	// sees the restored context. The swap runs before the head move and callbacks:
 	// a refused swap must leave all of them in step with the untouched state.
 	var live llm.Model
+	var switched llm.Model // what the swap assigned, for the ledger rebase below
+	var at int             // the resolved compaction point riding it
 	var ledger *tokens.Accounting
 	if !ag.WithState(func(st *agent.State) {
 		live = st.Model // read before the overwrite below, for a branch that names no model
 		st.Messages = rebuilt.Messages
 		if rebuilt.Model.ID != "" {
-			st.Model = rebuilt.Model
+			switched = rebuilt.Model
+			at = compactFor(r.thresholds, compactionDefault(r.set), switched)
+			st.Model = switched
 		}
 		if rebuilt.Tokens != nil {
 			st.Tokens = rebuilt.Tokens // ledger rebuilt for exactly this branch point
 		} else {
-			st.Tokens = tokens.New(st.Model) // a new root starts an empty ledger
+			st.Tokens = tokens.New(st.Model, at) // a new root starts an empty ledger
 		}
 		ledger = st.Tokens
 	}) {
@@ -728,11 +747,15 @@ func (r *sessRec) switchState(ui *hubUI, ag *agent.Agent, reg *llm.Registry, hea
 	}
 	// both of these need the agent lock WithState holds, so they run after it, not
 	// inside the closure.
-	if rebuilt.Model.ID == "" && live.ID != "" {
+	if switched.ID != "" {
+		// the rebuild bound its ledger to the unstamped model, so rebase it onto
+		// the copy the swap assigned, with the resolved compaction point
+		ledger.SetWindow(switched, at)
+	} else if live.ID != "" {
 		// the branch named no model of its own: frame what the rebuild measured
 		// against the live one rather than leaving a zero window, which would
 		// rescale the bar off the compaction threshold onto the raw context size
-		ledger.SetWindow(live)
+		ledger.SetWindow(live, r.compactAt(live))
 	}
 	ledger.SetBase(r.baseEstimate(ag))
 	pushSwitchedContext(ui, ledger)
@@ -745,6 +768,14 @@ func (r *sessRec) baseEstimate(ag *agent.Agent) int {
 		committed = r.starts.committed.marked()
 	}
 	return ag.BaseEstimate(committed)
+}
+
+// compactAt resolves where automatic compaction fires for m: the models.json
+// per-model declaration when present, else the configured default. Zero on an
+// unknown window; before the driver wires settings, the built-in default
+// fraction applies.
+func (r *sessRec) compactAt(m llm.Model) int {
+	return compactFor(r.thresholds, compactionDefault(r.set), m)
 }
 
 func pushSwitchedContext(ui *hubUI, t *tokens.Accounting) {
@@ -767,7 +798,7 @@ func (r *sessRec) liveModel(ag *agent.Agent) (llm.Model, bool) {
 	return save, true
 }
 
-func syncModelUI(ui *hubUI, reg *llm.Registry, m llm.Model) {
+func syncModelUI(ui *hubUI, reg *registry.Registry, m llm.Model) {
 	reg.SetActive(m)
 	if ui == nil {
 		return
@@ -791,15 +822,15 @@ func replaySink(ui *hubUI) agent.Sink {
 // reseeding the ledger against it. It reports errTurnRunning when a turn claims
 // the loop first, leaving the model as the switch left it. The caller owns the
 // refusal notice.
-func (r *sessRec) restoreForkModel(ui *hubUI, ag *agent.Agent, reg *llm.Registry, m llm.Model) error {
+func (r *sessRec) restoreForkModel(ui *hubUI, ag *agent.Agent, reg *registry.Registry, m llm.Model) error {
 	if m.ID == "" || ag == nil {
 		return nil
 	}
 	var ledger *tokens.Accounting
 	if !ag.WithState(func(st *agent.State) {
 		st.Model = m
-		st.Tokens.SetModel(m)
-		st.Tokens.Reseed(tokens.EstimateFor(m, st.Reasoning.Retain, st.Messages))
+		st.Tokens.SetModel(st.Model, r.compactAt(m))
+		st.Tokens.Reseed(llmtokens.EstimateFor(m, st.Reasoning.Retain, st.Messages))
 		ledger = st.Tokens
 	}) {
 		return errTurnRunning
@@ -822,7 +853,7 @@ func resumeHead(live string, entries []session.Entry) string {
 	return session.Head(entries)
 }
 
-func modelResolver(reg *llm.Registry) func(string) (llm.Model, error) {
+func modelResolver(reg *registry.Registry) func(string) (llm.Model, error) {
 	return reg.Resolve
 }
 
@@ -964,7 +995,7 @@ const (
 // redraw. It reports the new head entry id. Notifications for mid-operation
 // failures stay inside (they render locally and reach observers as notice
 // events); the returned error is the caller's machine-readable copy.
-func (r *sessRec) rewindTo(ui *hubUI, ag *agent.Agent, reg *llm.Registry, head, cause string) (string, error) {
+func (r *sessRec) rewindTo(ui *hubUI, ag *agent.Agent, reg *registry.Registry, head, cause string) (string, error) {
 	r.lane.lock()
 	defer r.lane.unlock()
 

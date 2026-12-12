@@ -15,7 +15,7 @@ const themeKey = "ui.theme"
 // persists the result so later starts skip it. Callers skip it in plain mode,
 // which has no live block to preview a palette in.
 func ThemeSetup(ctx context.Context, c Console) error {
-	if c.Settings().Source(themeKey) != "default" {
+	if c.Settings().Source(themeKey) != sourceDefault {
 		return nil // already chosen, or pinned by config, env or flag
 	}
 	tone := c.DetectTone()

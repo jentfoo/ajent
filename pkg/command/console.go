@@ -3,9 +3,10 @@ package command
 import (
 	"context"
 
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tools"
 	"github.com/jentfoo/ajent/pkg/tui"
 )
@@ -61,7 +62,7 @@ type Console interface {
 	SetTheme(pal tui.Palette)
 
 	// Models returns the live model registry, the single source of truth for the active model.
-	Models() *llm.Registry
+	Models() *registry.Registry
 	// State returns the live agent state, always carrying a token ledger.
 	// Handlers read and mutate it directly.
 	State() *agent.State
@@ -105,6 +106,10 @@ type Console interface {
 	SetModel(m llm.Model)
 	// SetReasoning sets the session reasoning level and persists it.
 	SetReasoning(c llm.ReasoningConfig)
+
+	// SetThinkingHidden applies the live half of a reasoning.hide change; the
+	// editor records the session setting itself.
+	SetThinkingHidden(hide bool)
 	// ToolsChanged persists the enabled set to the session so a resume keeps it.
 	ToolsChanged()
 

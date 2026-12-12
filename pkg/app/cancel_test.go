@@ -16,9 +16,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
@@ -79,7 +79,7 @@ func TestInterruptCancelsRunningBashEndToEnd(t *testing.T) {
 		{Events: devBashCallTurn("c1", "bash", args)},
 	}}
 	rec := &turnRecorder{}
-	st := &agent.State{Model: llm.Model{ID: "test", Provider: "scripted"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test", Provider: "scripted"})}
+	st := &agent.State{Model: llm.Model{ID: "test", Provider: "scripted"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test", Provider: "scripted"}, 0)}
 	ag := agent.New(st, agent.Options{
 		Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
 		Tools:    reg,
@@ -321,7 +321,7 @@ func TestControlInterruptCancelsStagedShell(t *testing.T) {
 			release := make(chan struct{})
 			entered := make(chan struct{})
 			p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: mainToolTurn()}}}
-			st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"})}
+			st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 			ag := agent.New(st, agent.Options{
 				Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
 				Tools:    singleToolSet{tool: holdBash{release: release, entered: entered}},
@@ -380,7 +380,7 @@ func TestControlAbortReleasesHeldReserve(t *testing.T) {
 			release := make(chan struct{})
 			entered := make(chan struct{})
 			p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: []llm.Event{{Type: llm.EventDone}}}}}
-			st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"})}
+			st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 			ag := agent.New(st, agent.Options{
 				Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
 				// the typing gate's boundary hold, pinned like a user mid-message
@@ -501,7 +501,7 @@ func TestControlAbortKeepsStagedOutput(t *testing.T) {
 	release := make(chan struct{})
 	entered := make(chan struct{})
 	p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: mainToolTurn()}}}
-	st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"})}
+	st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 	ag := agent.New(st, agent.Options{
 		Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
 		Tools:    singleToolSet{tool: holdBash{release: release, entered: entered}},

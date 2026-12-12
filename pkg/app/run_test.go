@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 )
 
 func TestIsTerminal(t *testing.T) {
@@ -40,7 +39,7 @@ func withModelsHome(t *testing.T) {
 	    "beta": {"models": [{"id": "b1"}]}
 	  }
 	}`
-	require.NoError(t, os.WriteFile(filepath.Join(home, llm.ModelsFileName), []byte(models), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, config.ModelsFileName), []byte(models), 0o600))
 }
 
 // flagSet mirrors run.go's flag layer: -m injects into config key model, which
@@ -69,14 +68,14 @@ func TestRegistryForModelFlag(t *testing.T) {
 	withModelsHome(t) // not parallel: AJENT_HOME is process state
 
 	t.Run("valid_model_activates", func(t *testing.T) {
-		reg, warnings, err := registryFor(flagSet(t, "beta/b1"))
+		reg, _, warnings, err := registryFor(flagSet(t, "beta/b1"))
 		require.NoError(t, err)
 		assert.Empty(t, warnings)
 		assert.Equal(t, "beta/b1", reg.Active().Key())
 	})
 
 	t.Run("garbage_warns_once_then_falls_back", func(t *testing.T) {
-		reg, warnings, err := registryFor(flagSet(t, "no-such-model"))
+		reg, _, warnings, err := registryFor(flagSet(t, "no-such-model"))
 		require.NoError(t, err)
 		require.Len(t, warnings, 1)
 		assert.Equal(t, "defaultModel no-such-model not found", warnings[0])
@@ -84,7 +83,7 @@ func TestRegistryForModelFlag(t *testing.T) {
 	})
 
 	t.Run("no_flag_takes_the_first_model", func(t *testing.T) {
-		reg, warnings, err := registryFor(flagSet(t, ""))
+		reg, _, warnings, err := registryFor(flagSet(t, ""))
 		require.NoError(t, err)
 		assert.Empty(t, warnings)
 		assert.Equal(t, "alpha/a1", reg.Active().Key())

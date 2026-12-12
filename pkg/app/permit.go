@@ -4,9 +4,9 @@ import (
 	"context"
 	"os"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/subagent"
 	"github.com/jentfoo/ajent/pkg/tools"
@@ -150,7 +150,7 @@ func (a classifierAdapter) Classify(ctx context.Context, s permit.Subject) permi
 		SessionID: a.session,
 	}
 	req.Reasoning = llm.ReasoningConfig{Level: llm.ClampLevel(m, llm.LevelOff)}
-	out, _, serr := llm.RunSummary(ctx, p, req)
+	out, _, serr := llm.CompleteText(ctx, p, req)
 	if serr != nil {
 		return permit.ClassUnsure
 	}

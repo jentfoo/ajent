@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -204,9 +204,10 @@ func TestRunInheritsModel(t *testing.T) {
 	_, sp := scripted([]llm.ScriptedTurn{{Events: summaryTurn("s", llm.Usage{Input: 100, Output: 10})}})
 	p := func(llm.Model) (llm.Provider, error) { return sp, nil }
 	m := New(wired(t, Options{
-		Provider: p,
-		Model:    func() llm.Model { return child },
-		Parent:   func() *tokens.Accounting { return tokens.New(llm.Model{ContextWindow: 200000}) },
+		Provider:  p,
+		Model:     func() llm.Model { return child },
+		CompactAt: func(m llm.Model) int { return tokens.CompactAt(m.ContextWindow, 0) }, // the driver's resolver seam
+		Parent:    func() *tokens.Accounting { return tokens.New(llm.Model{ContextWindow: 200000}, 0) },
 	}))
 	t.Cleanup(m.Close)
 
@@ -222,7 +223,7 @@ func TestRunInheritsModel(t *testing.T) {
 	c := lj.tokens.Context()
 	assert.Equal(t, child.ContextWindow, c.Window)
 	assert.Equal(t, child.Reserve(), c.Reserve)
-	assert.Equal(t, tokens.CompactAt(child), c.Compact)
+	assert.Equal(t, tokens.CompactAt(child.ContextWindow, 0), c.Compact)
 }
 
 func TestGitInWorkTree(t *testing.T) {

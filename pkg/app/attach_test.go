@@ -22,10 +22,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/client"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/paths"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tokens"
@@ -1040,11 +1042,11 @@ func ptyUI(t *testing.T) (*tui.UI, func(string), func() string) {
 func wireAttachRewind(t *testing.T, rig *controlRig) {
 	t.Helper()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{"p": {Models: []llm.ModelConfig{{ID: "a"}}}},
-	}, nil, llm.RegistryOptions{})
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}}},
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
-	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active())}
+	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active(), 0)}
 	ag := agent.New(st, agent.Options{
 		Provider: func(llm.Model) (llm.Provider, error) { return &llm.ScriptedProvider{}, nil },
 		Sinks:    []agent.Sink{rig.rec.rec.Sink(rig.hub.sink())},

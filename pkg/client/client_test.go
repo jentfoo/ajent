@@ -15,8 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/paths"
 	"github.com/jentfoo/ajent/pkg/session"
 )
@@ -323,7 +324,7 @@ func TestSubmitCarriesLine(t *testing.T) {
 	require.NoError(t, ev.Decode(&d))
 	var md session.MessageData
 	require.NoError(t, json.Unmarshal(d.Entry.Data, &md))
-	assert.Equal(t, "hello session", llm.FirstBlockText(md.Message.Content))
+	assert.Equal(t, "hello session", llmtext.FirstBlockText(md.Message.Content))
 }
 
 func TestCloseWakesCallers(t *testing.T) {

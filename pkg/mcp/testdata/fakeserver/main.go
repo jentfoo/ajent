@@ -1,6 +1,3 @@
-// Command fakeserver is a scripted MCP server for pkg/mcp tests, built with
-// mcp-go's own server package so the client is validated against an independent
-// implementation. It serves over stdio by default or HTTP when given -http.
 package main
 
 import (

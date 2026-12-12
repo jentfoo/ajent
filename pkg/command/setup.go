@@ -8,20 +8,30 @@ import (
 	"os"
 	"strings"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tui"
 )
 
-// probeProvider is the wizard's discovery step, a variable so tests stub it.
-var probeProvider = llm.ProbeProvider
+// probeProvider and probeAll are the wizard's discovery steps through the live
+// registry, variables so tests stub them.
+var (
+	probeProvider = (*registry.Registry).Probe
+	probeAll      = (*registry.Registry).ProbeAll
+)
 
-// probeAll is the custom-URL discovery step, a variable so tests stub it.
-var probeAll = llm.ProbeAll
-
-// saveUserFile persists the models file, a variable so tests stub it.
-var saveUserFile = llm.SaveUserFile
+// The wizard reads and writes the models file and discovery cache through these
+// seams. command cannot import app, so app assigns them at startup. Tests stub
+// them directly.
+var (
+	LoadUserFile  func() (llmconfig.File, []string, error)
+	SaveUserFile  func(f llmconfig.File) ([]string, error)
+	LoadUserCache func() map[string]llmconfig.CacheEntry
+	SaveUserCache func(entries map[string]llmconfig.CacheEntry) error
+)
 
 // setupChoice is one wizard row: a provider the registry already understands.
 type setupChoice struct {
@@ -103,11 +113,11 @@ func ProviderSetup(ctx context.Context, c Console) error {
 	if err != nil {
 		return err
 	}
-	warns, err := saveUserFile(file)
+	warns, err := SaveUserFile(file)
 	if err != nil {
-		path, perr := config.UserPath(llm.ModelsFileName) // the user models file path for messages
+		path, perr := config.UserPath(config.ModelsFileName) // the user models file path for messages
 		if perr != nil {
-			path = "~/.ajent/" + llm.ModelsFileName
+			path = "~/.ajent/" + config.ModelsFileName
 		}
 		return fmt.Errorf("could not write %s: %w", path, err)
 	}
@@ -115,36 +125,36 @@ func ProviderSetup(ctx context.Context, c Console) error {
 		c.Notify(w, levelWarn)
 	}
 
-	cache := llm.LoadUserCache()
+	cache := LoadUserCache()
 	if cache == nil {
-		cache = make(map[string]llm.CacheEntry)
+		cache = make(map[string]llmconfig.CacheEntry)
 	}
 	if len(entry.Models) > 0 {
 		cache[choice.name] = entry // the probe result stands in for the first refresh
-		if err := llm.SaveUserCache(cache); err != nil {
+		if err := SaveUserCache(cache); err != nil {
 			c.Notify("could not save the model cache: "+err.Error(), levelWarn)
 		}
 	}
 	for _, w := range c.Models().Load(file, cache) {
-		c.Notify(w, levelWarn)
+		c.Notify(w.String(), levelWarn)
 	}
 
 	c.Print(fmt.Sprintf(
 		"Provider **%s** is ready in `~/.ajent/%s`.\n\n- `/model` switches models\n- `/help` lists commands\n",
-		choice.name, llm.ModelsFileName))
+		choice.name, config.ModelsFileName))
 	return nil
 }
 
 // mergeUserFile lays the wizard's provider and default model over the
 // existing user file, so an earlier configuration never loses a provider.
-func mergeUserFile(file llm.File) (llm.File, error) {
-	base, _, err := llm.LoadUserFile()
+func mergeUserFile(file llmconfig.File) (llmconfig.File, error) {
+	base, _, err := LoadUserFile()
 	if err != nil {
 		return file, err
 	}
 	for name, cfg := range file.Providers {
 		if base.Providers == nil {
-			base.Providers = make(map[string]llm.ProviderConfig, 1)
+			base.Providers = make(map[string]llmconfig.ProviderConfig, 1)
 		}
 		base.Providers[name] = cfg
 	}
@@ -158,8 +168,8 @@ func mergeUserFile(file llm.File) (llm.File, error) {
 // variable when already set, a pasted key for hosted providers, or a server
 // URL for local ones. An empty hosted key is accepted, leaving the flavor's
 // conventional variable to resolve at request time.
-func setupCredentials(ctx context.Context, c Console, choice setupChoice) (llm.ProviderConfig, error) {
-	var cfg llm.ProviderConfig
+func setupCredentials(ctx context.Context, c Console, choice setupChoice) (llmconfig.ProviderConfig, error) {
+	var cfg llmconfig.ProviderConfig
 	if choice.name == customProviderName {
 		cfg.Flavor = llm.FlavorGeneric
 		url, err := c.Input(ctx, "Server URL", "http://localhost:8080/v1")
@@ -175,7 +185,7 @@ func setupCredentials(ctx context.Context, c Console, choice setupChoice) (llm.P
 		cfg.Discover = &discover
 		return cfg, nil
 	}
-	prof, ok := llm.LookupFlavor(choice.name)
+	prof, ok := registry.LookupFlavor(choice.name)
 	if !ok {
 		return cfg, fmt.Errorf("unknown provider flavor %q", choice.name)
 	}
@@ -216,25 +226,25 @@ func setupCredentials(ctx context.Context, c Console, choice setupChoice) (llm.P
 // result returns with the file so the caller can seed the discovery cache.
 // Dismissing the model step keeps the entry, with any discovered model one
 // /model away.
-func setupModels(ctx context.Context, c Console, choice setupChoice, cfg llm.ProviderConfig) (llm.File, llm.CacheEntry, error) {
-	var file llm.File
-	var entry llm.CacheEntry
+func setupModels(ctx context.Context, c Console, choice setupChoice, cfg llmconfig.ProviderConfig) (llmconfig.File, llmconfig.CacheEntry, error) {
+	var file llmconfig.File
+	var entry llmconfig.CacheEntry
 
 	// the custom row always probes; hosted flavors per their catalogue entry
 	mayProbe := choice.name == customProviderName
 	if !mayProbe {
-		prof, ok := llm.LookupFlavor(choice.name)
+		prof, ok := registry.LookupFlavor(choice.name)
 		mayProbe = ok && prof.Discover
 	}
 	if mayProbe {
 		c.Notify("discovering models…", levelInfo)
-		pctx, cancel := context.WithTimeout(ctx, llm.DiscoverTimeout)
+		pctx, cancel := context.WithTimeout(ctx, registry.DiscoverTimeout)
 		defer cancel()
 		var perr error
 		if choice.name == customProviderName {
-			entry, perr = probeAll(pctx, cfg, llm.DiscoverOptions{})
+			entry, perr = probeAll(c.Models(), pctx, cfg, registry.DiscoverOptions{})
 		} else {
-			entry, perr = probeProvider(pctx, choice.name, cfg, llm.DiscoverOptions{})
+			entry, perr = probeProvider(c.Models(), pctx, choice.name, cfg, registry.DiscoverOptions{})
 		}
 		if perr != nil {
 			c.Notify("discovery failed: "+perr.Error(), levelWarn)
@@ -256,7 +266,7 @@ func setupModels(ctx context.Context, c Console, choice setupChoice, cfg llm.Pro
 			return file, entry, err
 		}
 		if id = strings.TrimSpace(id); id != "" {
-			cfg.Models = []llm.ModelConfig{{ID: id}}
+			cfg.Models = []llmconfig.ModelConfig{{ID: id}}
 			defaultModel = id
 		}
 	default:
@@ -264,13 +274,13 @@ func setupModels(ctx context.Context, c Console, choice setupChoice, cfg llm.Pro
 		c.Notify("models are discovered once the server is reachable", levelInfo)
 	}
 
-	file = llm.File{Providers: map[string]llm.ProviderConfig{choice.name: cfg}}
+	file = llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{choice.name: cfg}}
 	file.DefaultModel = defaultModel
 	return file, entry, nil
 }
 
 // pickDiscoveredModel shows the probed list and returns the chosen model id.
-func pickDiscoveredModel(ctx context.Context, c Console, models []llm.ModelConfig) (string, error) {
+func pickDiscoveredModel(ctx context.Context, c Console, models []llmconfig.ModelConfig) (string, error) {
 	items := make([]tui.PickItem, len(models))
 	for i, m := range models {
 		items[i] = tui.PickItem{Label: m.ID, Detail: discoveredModelDetail(m)}
@@ -283,7 +293,7 @@ func pickDiscoveredModel(ctx context.Context, c Console, models []llm.ModelConfi
 }
 
 // discoveredModelDetail names a discovered model's display name and window.
-func discoveredModelDetail(m llm.ModelConfig) string {
+func discoveredModelDetail(m llmconfig.ModelConfig) string {
 	parts := make([]string, 0, 2)
 	if m.Name != "" && m.Name != m.ID {
 		parts = append(parts, m.Name)

@@ -3,8 +3,9 @@ package session
 import (
 	"strings"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 )
 
 // ReplayOptions controls how a resume is condensed onto the sink.
@@ -211,7 +212,7 @@ func joinText(content llm.BlockList, sep string) string {
 			if sb.Len() > 0 {
 				sb.WriteString(sep)
 			}
-			sb.WriteString(llm.ImagePlaceholder(blk.Data, ""))
+			sb.WriteString(llmtext.ImagePlaceholder(blk.Data, ""))
 		}
 	}
 	return sb.String()
