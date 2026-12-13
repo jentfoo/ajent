@@ -4,8 +4,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tui"
@@ -92,7 +93,7 @@ func (s *Sink) ToolStart(call agent.ToolCall, label string, full bool) func(agen
 		var result string
 		if res.IsError {
 			s.ui.Notify("tool "+call.Name+" failed", tui.LevelWarn)
-			result = llm.FirstBlockText(res.Content)
+			result = llmtext.FirstBlockText(res.Content)
 		} else if strings.TrimSpace(res.Display) != "" {
 			// commit what history shows when it differs from the streamed output
 			result = res.Display

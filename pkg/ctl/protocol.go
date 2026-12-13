@@ -1,8 +1,3 @@
-// Package ctl holds the wire types and line codec of the ajent control
-// socket: newline-delimited JSON over a unix socket, one request per line from
-// the controller, replies and events back. Both sides (the server in pkg/app
-// and any client) import this package, so it depends on nothing internal and
-// every shape here is the versioned wire contract.
 package ctl
 
 import (

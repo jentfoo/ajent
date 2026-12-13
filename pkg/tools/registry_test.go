@@ -12,8 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 )
 
 // newEditRegistry builds a registry holding an edit tool bound to dir.
@@ -631,7 +632,7 @@ func TestRegistryGenericOutputBound(t *testing.T) {
 			Content: llm.BlockList{llm.TextBlock{Text: "one"}, llm.TextBlock{Text: "two"}},
 		})
 		require.Len(t, res.Content, 2)
-		joined, ok := res.Content.AsText()
+		joined, ok := llmtext.AsText(res.Content)
 		require.True(t, ok)
 		assert.Equal(t, "one\ntwo", joined)
 	})
@@ -655,7 +656,7 @@ func TestRegistryGenericOutputBound(t *testing.T) {
 
 		out, err := tool.Execute(t.Context(), callWith([]byte(`{}`)), agent.NewOutput(agent.NopSink{}, "c"))
 		require.NoError(t, err)
-		got, ok := out.Content.AsText()
+		got, ok := llmtext.AsText(out.Content)
 		require.True(t, ok)
 		assert.Equal(t, b.String(), got) // every line passes through, no spill footer
 	})
@@ -666,7 +667,7 @@ func TestRegistryGenericOutputBound(t *testing.T) {
 		res := exec(agent.ToolResult{
 			Content: llm.BlockList{llm.ImageBlock{Data: []byte{1}}},
 		})
-		_, ok := res.Content.AsText()
+		_, ok := llmtext.AsText(res.Content)
 		assert.False(t, ok)
 		require.Len(t, res.Content, 2)
 		assert.IsType(t, llm.ImageBlock{}, res.Content[0]) // image block preserved, not rewritten

@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/jentfoo/ajent/llm"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -16,7 +17,9 @@ import (
 func State(branch []Entry, resolve func(key string) (llm.Model, error)) (agent.State, []string) {
 	var st agent.State
 	var warns []string
-	st.Tokens = tokens.New(llm.Model{})
+	// the compaction point is harness policy the replay cannot know; every caller
+	// rebases the ledger onto a resolved model right after this returns
+	st.Tokens = tokens.New(llm.Model{}, 0)
 
 	cd, _, _, cerr := NewestCompaction(branch)
 	if cerr != nil {
@@ -60,7 +63,7 @@ func State(branch []Entry, resolve func(key string) (llm.Model, error)) (agent.S
 				warns = append(warns, fmt.Sprintf("unresolved model key %q", m.Model))
 				continue // keep the previous model on failure
 			}
-			st.Tokens.SetModel(resolved)
+			st.Tokens.SetModel(resolved, 0)
 			st.Model = resolved
 		case TypeSession:
 			// seed the active model from session start, overridable later by model_change
@@ -73,7 +76,7 @@ func State(branch []Entry, resolve func(key string) (llm.Model, error)) (agent.S
 				warns = append(warns, fmt.Sprintf("unresolved session model key %q", sd.Model))
 				continue
 			}
-			st.Tokens.SetModel(resolved)
+			st.Tokens.SetModel(resolved, 0)
 			st.Model = resolved
 		case TypeSettingChange:
 			var sd SettingData
@@ -90,7 +93,7 @@ func State(branch []Entry, resolve func(key string) (llm.Model, error)) (agent.S
 	if rewritten {
 		// the summary message assembly prepends is not an entry, so measuring the
 		// assembled list is also what accounts for it
-		st.Tokens.Reseed(tokens.EstimateFor(st.Model, st.Reasoning.Retain, st.Messages))
+		st.Tokens.Reseed(llmtokens.EstimateFor(st.Model, st.Reasoning.Retain, st.Messages))
 	}
 
 	if !wellFormed(st.Messages) {
@@ -123,7 +126,7 @@ func NewestCompaction(branch []Entry) (cd CompactionData, idx int, found bool, e
 // request will carry.
 func rebuildUsage(t *tokens.Accounting, key string, md MessageData) {
 	if tokens.Zero(md.Usage) { // unreported provider: estimate the message instead of exact terms
-		t.Add(tokens.EstimateMessages([]llm.Message{md.Message}))
+		t.Add(llmtokens.EstimateMessages([]llm.Message{md.Message}))
 		return
 	}
 	// prediction unknown on rebuild, so calibration stays unseeded. keepThink is

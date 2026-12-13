@@ -4,9 +4,12 @@ import (
 	"context"
 	"testing"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
 	"github.com/stretchr/testify/assert"
@@ -16,8 +19,8 @@ import (
 func TestRegisterCommands(t *testing.T) {
 	t.Parallel()
 
-	reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
-	console := &uiConsole{reg: reg, st: &agent.State{Tokens: tokens.New(llm.Model{})}, tools: tools.New()}
+	reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
+	console := &uiConsole{reg: reg, st: &agent.State{Tokens: tokens.New(llm.Model{}, 0)}, tools: tools.New()}
 	baseline := command.NewRegistry()
 	command.RegisterBuiltins(baseline, console)
 	require.NotEmpty(t, cmdNames(baseline))
@@ -85,22 +88,22 @@ func TestLastAssistantText(t *testing.T) {
 			llm.Text(llm.RoleUser, "more"),
 			assistant("second"),
 		}
-		assert.Equal(t, "second", llm.LastAssistantText(msgs))
+		assert.Equal(t, "second", llmtext.LastAssistantText(msgs))
 	})
 
 	t.Run("skips_empty_replies", func(t *testing.T) {
 		msgs := []llm.Message{assistant("real answer"), assistant("   ")}
-		assert.Equal(t, "real answer", llm.LastAssistantText(msgs))
+		assert.Equal(t, "real answer", llmtext.LastAssistantText(msgs))
 	})
 
 	t.Run("joins_text_blocks", func(t *testing.T) {
 		msgs := []llm.Message{{Role: llm.RoleAssistant, Content: llm.BlockList{
 			llm.TextBlock{Text: "one "}, llm.TextBlock{Text: "two"}}}}
-		assert.Equal(t, "one two", llm.LastAssistantText(msgs))
+		assert.Equal(t, "one two", llmtext.LastAssistantText(msgs))
 	})
 
 	t.Run("no_assistant_is_empty", func(t *testing.T) {
-		assert.Empty(t, llm.LastAssistantText([]llm.Message{llm.Text(llm.RoleUser, "hi")}))
-		assert.Empty(t, llm.LastAssistantText(nil))
+		assert.Empty(t, llmtext.LastAssistantText([]llm.Message{llm.Text(llm.RoleUser, "hi")}))
+		assert.Empty(t, llmtext.LastAssistantText(nil))
 	})
 }

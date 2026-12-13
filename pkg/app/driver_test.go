@@ -17,11 +17,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/mcp"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/session"
@@ -125,7 +127,7 @@ func TestControlLoop(t *testing.T) {
 		controls = make(chan tui.Control, 4)
 		quit = make(chan struct{})
 		cycled = make(chan permit.Mode, 4)
-		ag := agent.New(&agent.State{Tokens: tokens.New(llm.Model{})}, agent.Options{})
+		ag := agent.New(&agent.State{Tokens: tokens.New(llm.Model{}, 0)}, agent.Options{})
 		stager := command.NewStager(t.Context(), nil, nil)
 		hub = newTestHub(ui)
 		hub.ag = ag
@@ -225,7 +227,7 @@ func TestAbortRunning(t *testing.T) {
 		return newSteerQueue(fake, func(int) {}, waitReady, takeReady, noopDrop)
 	}
 	idleAgent := func() *agent.Agent {
-		return agent.New(&agent.State{Tokens: tokens.New(llm.Model{})}, agent.Options{})
+		return agent.New(&agent.State{Tokens: tokens.New(llm.Model{}, 0)}, agent.Options{})
 	}
 	stager := func() *command.Stager {
 		return command.NewStager(t.Context(), nil, agent.NopSink{})
@@ -287,12 +289,12 @@ func TestResolveSubAgentModel(t *testing.T) {
 	t.Parallel()
 
 	win := 100000
-	reg, _ := llm.NewRegistry(llm.File{Providers: map[string]llm.ProviderConfig{
-		"p": {Models: []llm.ModelConfig{{ID: "child", ContextWindow: &win}}},
-	}}, nil, llm.RegistryOptions{})
+	reg, _ := registry.NewRegistry(llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{
+		"p": {Models: []llmconfig.ModelConfig{{ID: "child", ContextWindow: &win}}},
+	}}, nil, registry.RegistryOptions{})
 	set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
 	require.NoError(t, err)
-	st := &agent.State{Model: llm.Model{Provider: "p", ID: "session"}, Tokens: tokens.New(llm.Model{Provider: "p", ID: "session"})}
+	st := &agent.State{Model: llm.Model{Provider: "p", ID: "session"}, Tokens: tokens.New(llm.Model{Provider: "p", ID: "session"}, 0)}
 
 	// configured child model resolves through the registry
 	t.Run("configured_model_resolves", func(t *testing.T) {
@@ -366,7 +368,7 @@ func TestSubagentSinkTurnEnd(t *testing.T) {
 			},
 			Model:     func() llm.Model { return llm.Model{} },
 			Reasoning: func() llm.ReasoningConfig { return llm.ReasoningConfig{} },
-			Parent:    func() *tokens.Accounting { return tokens.New(llm.Model{}) },
+			Parent:    func() *tokens.Accounting { return tokens.New(llm.Model{}, 0) },
 			Notice:    func(string) {},
 			Deliver:   func(agent.Input) bool { delivered.Add(1); return true },
 		})

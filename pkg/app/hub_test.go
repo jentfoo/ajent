@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tokens"
@@ -29,7 +29,7 @@ import (
 // tests that drive the control loop or submit paths.
 func newTestHub(ui *tui.UI) *sessionHub {
 	b := newInteractionBroker(ui, nil, nil)
-	return newSessionHub(hubDeps{ui: ui, dialogs: b, acct: tokens.New(llm.Model{})})
+	return newSessionHub(hubDeps{ui: ui, dialogs: b, acct: tokens.New(llm.Model{}, 0)})
 }
 
 // hubRig is one submit-and-observe harness: a hub wired to a real router,
@@ -191,7 +191,7 @@ func TestHubRegisterFanout(t *testing.T) {
 	t.Parallel()
 
 	rig := newHubRig(t)
-	st := &agent.State{Model: llm.Model{ID: "m"}, Tokens: tokens.New(llm.Model{ID: "m"})}
+	st := &agent.State{Model: llm.Model{ID: "m"}, Tokens: tokens.New(llm.Model{ID: "m"}, 0)}
 	ag := agent.New(st, agent.Options{
 		Provider: func(llm.Model) (llm.Provider, error) {
 			return &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textTurn("hi")}}}, nil
@@ -237,7 +237,7 @@ func TestHubFanoutAfterRecorder(t *testing.T) {
 	var mu sync.Mutex
 	hub.Register(orderSink{n: "hub", mu: &mu, out: &order})
 
-	st := &agent.State{Model: llm.Model{ID: "m"}, Tokens: tokens.New(llm.Model{ID: "m"})}
+	st := &agent.State{Model: llm.Model{ID: "m"}, Tokens: tokens.New(llm.Model{ID: "m"}, 0)}
 	ag := agent.New(st, agent.Options{
 		Provider: func(llm.Model) (llm.Provider, error) {
 			return &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textTurn("hi")}}}, nil
@@ -278,7 +278,7 @@ func TestHubInterruptMatchesKeypress(t *testing.T) {
 
 	term, _ := pipeUI(t)
 	hub := newTestHub(term)
-	st := &agent.State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"})}
+	st := &agent.State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	ag := agent.New(st, agent.Options{
@@ -351,7 +351,7 @@ func TestHubSnapshot(t *testing.T) {
 		term, _ := pipeUI(t)
 		hub := newTestHub(term)
 		st := &agent.State{Model: llm.Model{ID: "m", Provider: "p"},
-			Tokens: tokens.New(llm.Model{ID: "m", Provider: "p"})}
+			Tokens: tokens.New(llm.Model{ID: "m", Provider: "p"}, 0)}
 		hub.ag = agent.New(st, agent.Options{})
 
 		reg := tools.New()
@@ -400,7 +400,7 @@ func TestHubSnapshot(t *testing.T) {
 	t.Run("while_streaming", func(t *testing.T) {
 		term, _ := pipeUI(t)
 		hub := newTestHub(term)
-		st := &agent.State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"})}
+		st := &agent.State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 		entered := make(chan struct{})
 		release := make(chan struct{})
 		ag := agent.New(st, agent.Options{
@@ -425,14 +425,14 @@ func TestHubSnapshot(t *testing.T) {
 	t.Run("ledger_swap", func(t *testing.T) {
 		term, _ := pipeUI(t)
 		hub := newTestHub(term)
-		st := &agent.State{Model: llm.Model{ID: "m"}, Tokens: tokens.New(llm.Model{ID: "m"})}
+		st := &agent.State{Model: llm.Model{ID: "m"}, Tokens: tokens.New(llm.Model{ID: "m"}, 0)}
 		ag := agent.New(st, agent.Options{})
 		hub.ag = ag
 
 		st.Tokens.RecordSpend("m", llm.Usage{Input: 10})
 		require.Equal(t, 10, hub.Snapshot().Usage.Total.Input)
 
-		fresh := tokens.New(llm.Model{ID: "m"})
+		fresh := tokens.New(llm.Model{ID: "m"}, 0)
 		fresh.RecordSpend("m", llm.Usage{Input: 99})
 		require.True(t, ag.WithState(func(s *agent.State) { s.Tokens = fresh }))
 		hub.syncLedger()
@@ -458,7 +458,7 @@ func TestHubHeadTracks(t *testing.T) {
 		term, _ := pipeUI(t)
 		log := &emitLog{}
 		hub := newSessionHub(hubDeps{ui: term, dialogs: newInteractionBroker(term, nil, nil),
-			acct: tokens.New(llm.Model{})})
+			acct: tokens.New(llm.Model{}, 0)})
 		log.attach(hub)
 		hub.bindSession(rec)
 		assert.Equal(t, w.Head(), hub.Snapshot().Head)
@@ -493,7 +493,7 @@ func TestHubHeadTracks(t *testing.T) {
 		term, _ := pipeUI(t)
 		log := &emitLog{}
 		hub := newSessionHub(hubDeps{ui: term, dialogs: newInteractionBroker(term, nil, nil),
-			acct: tokens.New(llm.Model{})})
+			acct: tokens.New(llm.Model{}, 0)})
 		log.attach(hub)
 		hub.bindSession(rec) // binds the root, before any append
 
@@ -543,7 +543,7 @@ func TestHubQueueRowsRedactSecrets(t *testing.T) {
 	term, _ := pipeUI(t)
 	log := &emitLog{}
 	hub := newSessionHub(hubDeps{ui: term, dialogs: newInteractionBroker(term, nil, nil),
-		acct: tokens.New(llm.Model{})})
+		acct: tokens.New(llm.Model{}, 0)})
 	log.attach(hub)
 	ui := hub.ui
 

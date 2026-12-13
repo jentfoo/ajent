@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 )
 
 // siblingServer names the standalone scripted server binary, expected next to
@@ -92,7 +91,7 @@ func writeDemoConfig(home, url string) {
     }
   }
 }`, url)
-	if err := os.WriteFile(filepath.Join(home, llm.ModelsFileName), []byte(models), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, config.ModelsFileName), []byte(models), 0o600); err != nil {
 		fmt.Fprintf(os.Stderr, "demo: %v\n", err)
 		os.Exit(1)
 	}

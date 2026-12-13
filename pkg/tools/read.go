@@ -6,8 +6,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 )
 
 // readParams is the model-facing parameter block for read.

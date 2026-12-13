@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -78,7 +78,7 @@ func benchState() *State {
 				Content: llm.BlockList{llm.TextBlock{Text: strings.Repeat("reduce.go: panic recovered\n", 6)}}},
 		}})
 	}
-	return &State{Messages: msgs, Model: m, Tokens: tokens.New(m)}
+	return &State{Messages: msgs, Model: m, Tokens: tokens.New(m, 0)}
 }
 
 const benchStateTurns = 48 // turn pairs, ~100 messages

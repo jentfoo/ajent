@@ -8,10 +8,11 @@ import (
 	"strings"
 
 	"github.com/go-analyze/bulk"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/strutil"
-	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
 // Summariser prompts, from docs/prompt-design.md. They are the exact-format spec
@@ -157,7 +158,7 @@ func summariseRegion(ctx context.Context, v *branchView, start, end int, prev st
 	merge := prev
 	for from := start; from < end; {
 		span := v.spanTokens(from, end)
-		maxOut := summarizeBudget(model, span, tokens.EstimateText(merge, tokens.KindProse))
+		maxOut := summarizeBudget(model, opts.CompactAt, span, llmtokens.EstimateText(merge, llmtokens.KindProse))
 		plan, err := v.fitPrompt(from, end, merge, opts.Instructions, stubs, model, maxOut)
 		if err != nil {
 			return "", 0, err
@@ -261,14 +262,14 @@ func serialise(b *strings.Builder, v *branchView, start, end int, stubs map[stri
 		case llm.RoleUser:
 			for _, blk := range m.Content {
 				if tr, ok := blk.(llm.ToolResultBlock); ok {
-					text := llm.FirstBlockText(tr.Content)
+					text := llmtext.FirstBlockText(tr.Content)
 					if s, ok := stubs[tr.CallID]; ok && s.Text != "" {
 						text = s.Text // the plan's stub replaces the raw result
 					}
 					_, _ = fmt.Fprintf(b, "[Tool result]: %s\n", strutil.Clip(text, clip))
 				}
 			}
-			if t := llm.JoinText(m.Content); t != "" {
+			if t := llmtext.JoinText(m.Content); t != "" {
 				b.WriteString("[User]: " + t + "\n")
 			}
 		case llm.RoleAssistant:
@@ -310,7 +311,7 @@ type fitPlan struct {
 func (v *branchView) fitPrompt(spanStart, end int, prev, instructions string, stubs []session.Stub, model llm.Model, maxOut int) (fitPlan, error) {
 	avail := promptBudget(model, maxOut)
 	fits := func(p string) bool {
-		return avail <= 0 || tokens.EstimateText(p, tokens.KindCode) <= avail
+		return avail <= 0 || llmtokens.EstimateText(p, llmtokens.KindCode) <= avail
 	}
 
 	for _, clip := range clipLadder { // the first rung keeps output whole
@@ -358,7 +359,7 @@ func promptBudget(model llm.Model, maxOut int) int {
 	if model.ContextWindow <= 0 {
 		return 0
 	}
-	system := tokens.EstimateText(summarizerSystem, tokens.KindProse)
+	system := llmtokens.EstimateText(summarizerSystem, llmtokens.KindProse)
 	margin := max(512, model.ContextWindow/64)
 	return model.ContextWindow - maxOut - system - margin
 }
@@ -367,12 +368,12 @@ func promptBudget(model llm.Model, maxOut int) int {
 // capped by what the model can emit and by everything the call replaces (the prior
 // summary folded in), and at least minSummaryTokens so a merged checkpoint is never
 // amputated, floored against a quarter of the compaction point.
-func summarizeBudget(model llm.Model, span, prev int) int {
+func summarizeBudget(model llm.Model, compactAt, span, prev int) int {
 	emitCap := model.MaxOutput
 	if emitCap <= 0 {
 		emitCap = model.Reserve()
 	}
 	return min(emitCap,
-		max(minSummaryTokens, tokens.CompactAt(model)/4),
+		max(minSummaryTokens, compactAt/4),
 		max(minSummaryTokens, span+prev))
 }

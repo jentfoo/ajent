@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 )
 
 // Errors SetSetting reports, mapped by the control server onto wire codes.
@@ -91,8 +91,12 @@ func noToolsRegistered(c Console) string {
 // /settings row offers.
 var permissionModes = []string{"allow-all", "allow-read", "auto", "auto+write", "block-all"}
 
-// retainPolicies is the accepted reasoning.retain vocabulary.
-var retainPolicies = []string{"none", "lastTurn", "wholeTurn", "all"}
+// sourceDefault names the layer a value with no override reads as.
+const sourceDefault = "default"
+
+// retainPolicies is the accepted reasoning.retain vocabulary. "default" follows
+// the model or flavor default, which is what a zero policy means.
+var retainPolicies = []string{sourceDefault, "none", "lastTurn", "wholeTurn", "all"}
 
 // settingSpecs lists every wire-editable row in /settings menu order. Theme
 // has no config key and Reset overrides is an action, so neither carries a
@@ -211,7 +215,7 @@ func settingApply(c Console, key string, v any) error {
 // applyModelSetting switches the session onto one model, live effects and the
 // model-change entry included. Persistence to a file layer is the caller's.
 func applyModelSetting(c Console, name string) error {
-	m, err := c.Models().Resolve(name)
+	m, err := c.Models().ResolveExact(name)
 	if err != nil {
 		return err
 	}
@@ -223,7 +227,7 @@ func applyModelSetting(c Console, name string) error {
 // spawn. The key must resolve so a typo cannot silently fall back to the
 // session model.
 func applySubagentModel(c Console, name string) error {
-	if _, err := c.Models().Resolve(name); err != nil {
+	if _, err := c.Models().ResolveExact(name); err != nil {
 		return err
 	}
 	return c.SetSessionSetting("subagent.model", name)
@@ -232,7 +236,7 @@ func applySubagentModel(c Console, name string) error {
 // applyReasoningLevel sets the live reasoning level and records the override.
 // Only a level the active model offers is accepted, matching the picker.
 func applyReasoningLevel(c Console, name string) error {
-	supported := llm.LevelsFor(c.Models().Active())
+	supported := c.Models().Active().Features().Levels
 	lvl, ok := llm.ParseLevel(name)
 	if !ok || !slices.Contains(supported, lvl) {
 		return fmt.Errorf("reasoning level must be one of %s", levelsList(supported))
@@ -253,7 +257,7 @@ func applyReasoningRetain(c Console, name string) error {
 
 // applyReasoningHide flips whether thinking streams, keeping every other field.
 func applyReasoningHide(c Console, hide bool) error {
-	setReasoningField(c, func(rc *llm.ReasoningConfig) { rc.Hide = hide })
+	c.SetThinkingHidden(hide)
 	return c.SetSessionSetting("reasoning.hide", hide)
 }
 
@@ -340,7 +344,7 @@ func settingRowFor(c Console, spec settingSpec) SettingRow {
 	// unset bools carry their typed zero, so a controller renders the
 	// effective default rather than nothing; other shapes report absence
 	if spec.kind == settingKindBool {
-		row.Value, row.Source = json.RawMessage("false"), "default"
+		row.Value, row.Source = json.RawMessage("false"), sourceDefault
 	}
 	return row
 }

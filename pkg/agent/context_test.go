@@ -9,7 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -70,7 +71,7 @@ func TestMultiStepTurnDoesNotMultiplyContext(t *testing.T) {
 	st := &State{
 		Model:     llm.Model{ID: "test", ContextWindow: 100000},
 		Reasoning: llm.ReasoningConfig{},
-		Tokens:    tokens.New(llm.Model{ID: "test", ContextWindow: 20000}),
+		Tokens:    tokens.New(llm.Model{ID: "test", ContextWindow: 20000}, 0),
 	}
 	a := newTestAgent(st, p, catch)
 	a.opts.Tools = &mapSet{tools: map[string]Tool{"read": &stubTool{name: "read"}}}
@@ -95,7 +96,7 @@ func TestFirstTurnContextIncludesSystemAndTools(t *testing.T) {
 	st := &State{
 		Model:     llm.Model{ID: "test", ContextWindow: 100000},
 		Reasoning: llm.ReasoningConfig{},
-		Tokens:    tokens.New(llm.Model{ID: "test", ContextWindow: 20000}),
+		Tokens:    tokens.New(llm.Model{ID: "test", ContextWindow: 20000}, 0),
 	}
 	a := newTestAgent(st, p, catch)
 	set := &mapSet{tools: map[string]Tool{"read": &stubTool{name: "read"}}}
@@ -107,7 +108,7 @@ func TestFirstTurnContextIncludesSystemAndTools(t *testing.T) {
 	require.NoError(t, a.Prompt(t.Context(), Input{Text: "x"}))
 
 	// what the request owes beyond its messages: system prompt + tool schemas
-	fixed := tokens.EstimateFixed(llm.Request{
+	fixed := llmtokens.EstimateFixed(llm.Request{
 		System: buildSystem(testEnv, a.opts.ProjectInstructions, nil, ""),
 		Tools:  set.Schemas(),
 	})
@@ -140,7 +141,7 @@ func TestStreamingEmitsProgressiveContext(t *testing.T) {
 	st := &State{
 		Model:     llm.Model{ID: "test", ContextWindow: 100000},
 		Reasoning: llm.ReasoningConfig{},
-		Tokens:    tokens.New(llm.Model{ID: "test", ContextWindow: 20000}),
+		Tokens:    tokens.New(llm.Model{ID: "test", ContextWindow: 20000}, 0),
 	}
 	a := newTestAgent(st, p, catch)
 	a.opts.Tools = &mapSet{tools: map[string]Tool{}}

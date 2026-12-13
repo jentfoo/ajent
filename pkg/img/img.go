@@ -1,10 +1,3 @@
-// Package img fits user-supplied images to what vision providers accept: it
-// decodes png, jpeg, gif, webp, bmp and tiff, downscales to the inline limits
-// rather than rejecting, and re-encodes to png or jpeg. It is the only place
-// the x/image dependencies are imported, so callers deal in bytes and results.
-// The webp registration mirrors the one in pkg/llm, which reads image headers
-// without decoding. Decode, EXIF orientation and resampling use stdlib plus
-// golang.org/x/image/draw only.
 package img
 
 import (

@@ -1,0 +1,161 @@
+package wire
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/llm/httputil"
+)
+
+// overflowPhrases are the substrings any vendor uses to say the input did not
+// fit. The set is merged rather than keyed on flavor, so a local server behind
+// an unnamed proxy reports in its own vocabulary. Matching prose is fragile, so
+// a harness that acts on the verdict pairs it with its own token estimate.
+var overflowPhrases = []string{
+	"prompt is too long", // anthropic
+	"exceed context limit",
+	"exceeds the maximum",
+	"maximum context length", // openai
+	"context_length_exceeded",
+	"reduce the length",
+	"context length", // openrouter, lmstudio, generic
+	"n_ctx",          // llama.cpp
+	"exceeds the available context size",
+	"context shift is disabled",
+	"token limit",
+	"exceeds the context",
+}
+
+// llamacppOverflowPhrases are the substrings only llama.cpp pairs with a 500,
+// the one server family that reports an overflow as a server error. Keeping
+// other 5xx retryable stops a body echoing a prompt from becoming a stop.
+var llamacppOverflowPhrases = []string{
+	"n_ctx",
+	"exceeds the available context size",
+	"context shift is disabled",
+}
+
+// engineFailurePhrases are the substrings LM Studio reports for an upstream
+// engine failure served as a 4xx body (lmstudio-bug-tracker #2257).
+var engineFailurePhrases = []string{"engine protocol", "fetch failed"}
+
+// matchesEngineFailure reports whether text carries LM Studio's upstream engine
+// failure signature rather than a genuine validation error.
+func matchesEngineFailure(text string) bool {
+	return containsAnyPhrase(text, engineFailurePhrases)
+}
+
+// compatClassifier returns the error classifier for a chat-completions flavor.
+func compatClassifier(provider string, flavor llm.Flavor) func(int, []byte) error {
+	return func(status int, body []byte) error {
+		var wire compatErrBody
+		_ = json.Unmarshal(body, &wire)
+
+		msg := strings.TrimSpace(string(body))
+		var code string
+		if wire.Error != nil {
+			if wire.Error.Message != "" {
+				msg = wire.Error.Message
+			}
+			code = wire.Error.codeString()
+			if len(wire.Error.Metadata) > 0 {
+				msg += " " + string(wire.Error.Metadata) // openrouter hides the upstream text here
+			}
+		}
+
+		err := &llm.APIError{
+			Provider: provider, Status: status, Code: code, Message: msg, Body: body,
+		}
+		text := msg + " " + code
+		if isOverflowStatus(status, text) && matchesOverflow(text) {
+			return err.Overflow()
+		}
+		// an upstream engine failure answers as a 400 but rides the retry ladder
+		if status == http.StatusBadRequest && flavor == llm.FlavorLMStudio && matchesEngineFailure(msg) {
+			err.Retryable = true
+		}
+		return err
+	}
+}
+
+// isOverflowStatus reports whether status can carry an overflow: a 400 from
+// anyone, or a 500 only when the text names llama.cpp's wording, the one server
+// that reports it as a server error. Other 5xx stay retryable even when a body
+// echoes a prompt.
+func isOverflowStatus(status int, text string) bool {
+	if status == http.StatusBadRequest {
+		return true
+	}
+	return status == http.StatusInternalServerError && matchesLlamaCppOverflow(text)
+}
+
+// matchesOverflow reports whether text carries any vendor's overflow wording.
+func matchesOverflow(text string) bool {
+	return containsAnyPhrase(text, overflowPhrases)
+}
+
+// matchesLlamaCppOverflow reports whether text carries llama.cpp's overflow
+// wording specifically.
+func matchesLlamaCppOverflow(text string) bool {
+	return containsAnyPhrase(text, llamacppOverflowPhrases)
+}
+
+// containsAnyPhrase reports whether text carries any phrase, case-insensitively.
+func containsAnyPhrase(text string, phrases []string) bool {
+	lower := strings.ToLower(text)
+	return slices.ContainsFunc(phrases, func(phrase string) bool {
+		return strings.Contains(lower, phrase)
+	})
+}
+
+// frameStatuses maps in-band error codes onto the status the same condition
+// carries pre-stream, so a mid-stream frame retries like the response it
+// mirrors. Anthropic type names plus the two openai responses codes.
+var frameStatuses = map[string]int{
+	"invalid_request_error": http.StatusBadRequest,
+	"authentication_error":  http.StatusUnauthorized,
+	"billing_error":         http.StatusBadRequest,
+	"permission_error":      http.StatusForbidden,
+	"not_found_error":       http.StatusNotFound,
+	"request_too_large":     http.StatusRequestEntityTooLarge,
+	"rate_limit_error":      http.StatusTooManyRequests,
+	"timeout_error":         http.StatusRequestTimeout,
+	"api_error":             http.StatusInternalServerError,
+	"overloaded_error":      httputil.StatusOverloaded,
+	"server_error":          http.StatusInternalServerError,
+	"rate_limit_exceeded":   http.StatusTooManyRequests,
+}
+
+// frameStatus parses a mid-stream frame's code into an HTTP status. Vendor app
+// codes outside 4xx/5xx do not parse, keeping the frame unrecoverable.
+func frameStatus(code string) (int, bool) {
+	if status, ok := frameStatuses[code]; ok {
+		return status, true
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(code))
+	if err != nil || n < 400 || n > 599 {
+		return 0, false
+	}
+	return n, true
+}
+
+// frameAPIError builds a mid-stream error frame's error, verdicted like a
+// pre-stream response when the code parses to a status.
+func frameAPIError(provider, code, message string) *llm.APIError {
+	e := &llm.APIError{Provider: provider, Code: code, Message: message}
+	status, ok := frameStatus(code)
+	if !ok {
+		return e
+	}
+	e.Status = status
+	text := message + " " + code
+	if isOverflowStatus(status, text) && matchesOverflow(text) {
+		return e.Overflow()
+	}
+	e.Retryable = httputil.ShouldRetryStatus(status, false)
+	return e
+}

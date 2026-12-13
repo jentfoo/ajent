@@ -7,7 +7,8 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/strutil"
 )
 
@@ -112,7 +113,7 @@ func displayOf(r Result) string {
 		case llm.TextBlock:
 			sb.WriteString(v.Text)
 		case llm.ImageBlock:
-			sb.WriteString(llm.ImagePlaceholder(v.Data, ""))
+			sb.WriteString(llmtext.ImagePlaceholder(v.Data, ""))
 		default:
 			sb.WriteString("[content]")
 		}

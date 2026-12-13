@@ -7,9 +7,10 @@ import (
 
 	"github.com/go-analyze/bulk"
 
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/plan"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tools"
@@ -62,7 +63,7 @@ func (t *turnRecorder) last() agent.TurnResult {
 type planDeps struct {
 	rec      *sessRec
 	ag       *agent.Agent
-	reg      *llm.Registry
+	reg      *registry.Registry
 	st       *agent.State
 	ui       *hubUI
 	console  *uiConsole
@@ -146,7 +147,12 @@ func newPlanController(d planDeps) *plan.Controller {
 		},
 		ResolveModel: func(key string) (llm.Model, bool) {
 			m, err := d.reg.Resolve(key)
-			return m, err == nil
+			if err != nil {
+				return llm.Model{}, false
+			}
+			// bare model: the compaction point resolves where it enters state and
+			// its ledger rebases (forkTo), never here
+			return m, true
 		},
 
 		Messages: func() []llm.Message { return d.st.Messages },
@@ -234,7 +240,7 @@ func planCommands(ctl *plan.Controller) []command.Command {
 // change so a resumed branch can resolve it. The whole switch runs under the
 // state lane, the rewind transaction's rule, so a rewind or dispatch can never
 // interleave with it.
-func (r *sessRec) forkTo(ui *hubUI, ag *agent.Agent, reg *llm.Registry, head string, m llm.Model) error {
+func (r *sessRec) forkTo(ui *hubUI, ag *agent.Agent, reg *registry.Registry, head string, m llm.Model) error {
 	r.lane.lock()
 	defer r.lane.unlock()
 

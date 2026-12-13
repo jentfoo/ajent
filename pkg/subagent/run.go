@@ -10,8 +10,9 @@ import (
 
 	osexec "os/exec"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/strutil"
 )
 
@@ -57,16 +58,26 @@ func gitInWorkTree(ctx context.Context, cwd string) bool {
 func (m *Manager) run(ctx context.Context, j *job) (string, error) {
 	model := m.opts.Model() // resolved at spawn so /settings applies to the next job
 	ledger := j.tokens      // child ledger created at Start, reused here and by poll payloads
-	// Child() pins the parent's model; rebase so window/reserve follow the child's own
-	ledger.SetWindow(model)
+	// Child() pins the parent's model; rebase so window/reserve follow the child's own.
+	// The compaction point resolves through the host, which owns per-model policy.
+	var at int
+	if f := m.opts.CompactAt; f != nil {
+		at = f(model)
+	}
+	ledger.SetWindow(model, at)
 
 	// rows flow through publishActivity so nothing a child emits lands after Close's clears
 	sink := newChildSink(j.id, j.num, m.publishActivity)
 
+	var hide bool
+	if f := m.opts.HideThinking; f != nil {
+		hide = f() // the parent's presentation gate, inherited like Reasoning
+	}
 	state := &agent.State{
-		Model:     model,
-		Reasoning: m.opts.Reasoning(), // inherited verbatim from the parent
-		Tokens:    ledger,
+		Model:        model,
+		Reasoning:    m.opts.Reasoning(), // inherited verbatim from the parent
+		HideThinking: hide,
+		Tokens:       ledger,
 	}
 
 	inRepo := gitInWorkTree(ctx, m.opts.Env.Cwd)
@@ -94,10 +105,10 @@ func (m *Manager) run(ctx context.Context, j *job) (string, error) {
 		return "", ctx.Err()
 	}
 
-	last := llm.LastAssistantMessage(state.Messages)
+	last := llmtext.LastAssistantMessage(state.Messages)
 	var sum string
 	if last != nil {
-		sum = llm.JoinText(last.Content)
+		sum = llmtext.JoinText(last.Content)
 	}
 	for attempt := 0; needsNudge(sum, last) && attempt < maxContinueAttempts; attempt++ {
 		wrap := continueNudge // a cut-off message gets the truncation variant instead
@@ -110,10 +121,10 @@ func (m *Manager) run(ctx context.Context, j *job) (string, error) {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		last = llm.LastAssistantMessage(state.Messages)
+		last = llmtext.LastAssistantMessage(state.Messages)
 		sum = ""
 		if last != nil {
-			sum = llm.JoinText(last.Content)
+			sum = llmtext.JoinText(last.Content)
 		}
 	}
 

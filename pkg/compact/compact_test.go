@@ -11,7 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/session"
 )
 
@@ -173,7 +174,7 @@ func TestCompactVerbatimBand(t *testing.T) {
 		for _, m := range msgs[1:] { // msgs[0] is the summary
 			for _, b := range m.Content {
 				if tr, ok := b.(llm.ToolResultBlock); ok {
-					assert.Equal(t, body, llm.FirstBlockText(tr.Content))
+					assert.Equal(t, body, llmtext.FirstBlockText(tr.Content))
 				}
 			}
 		}
@@ -403,27 +404,25 @@ func TestCompactRecompaction(t *testing.T) {
 func TestResolveVerbatim(t *testing.T) {
 	t.Parallel()
 
-	model := llm.Model{Provider: "test", ID: "m", ContextWindow: 200000} // compacts at 160k
-
 	t.Run("defaults_to_two_steps_and_a_tenth", func(t *testing.T) {
-		steps, tok := resolveVerbatim(model, Options{})
+		steps, tok := resolveVerbatim(Options{CompactAt: 160000})
 		assert.Equal(t, 2, steps)
 		assert.Equal(t, 16000, tok)
 	})
 
 	t.Run("unknown_window_still_bounds", func(t *testing.T) {
-		_, tok := resolveVerbatim(llm.Model{Provider: "test", ID: "m"}, Options{})
+		_, tok := resolveVerbatim(Options{})
 		assert.Equal(t, minVerbatimTokens, tok)
 	})
 
 	t.Run("options_win", func(t *testing.T) {
-		steps, tok := resolveVerbatim(model, Options{MinSteps: 5, VerbatimTokens: 99})
+		steps, tok := resolveVerbatim(Options{CompactAt: 160000, MinSteps: 5, VerbatimTokens: 99})
 		assert.Equal(t, 5, steps)
 		assert.Equal(t, 99, tok)
 	})
 
 	t.Run("min_steps_clamped_to_eight", func(t *testing.T) {
-		steps, _ := resolveVerbatim(model, Options{MinSteps: 100})
+		steps, _ := resolveVerbatim(Options{CompactAt: 160000, MinSteps: 100})
 		assert.Equal(t, maxVerbatimSteps, steps)
 	})
 }

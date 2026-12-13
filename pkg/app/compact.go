@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"sync/atomic"
 
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/compact"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/strutil"
-	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
 // compactor runs compaction over the live session: it reads the current branch,
@@ -21,7 +21,7 @@ type compactor struct {
 	rec  *sessRec
 	st   *agent.State
 	ag   *agent.Agent
-	reg  *llm.Registry
+	reg  *registry.Registry
 	sink agent.Sink
 	// notify and busy are the front end's seams: headless writes notices to
 	// stderr and has no working glyph to light.
@@ -62,10 +62,12 @@ func (c *compactor) used() int {
 	return c.st.Tokens.Context().Used
 }
 
-// overPoint reports whether context has crossed m's compaction point.
-func (c *compactor) overPoint(m llm.Model) bool {
-	at := tokens.CompactAt(m)
-	return at > 0 && c.used() >= at
+// overPoint reports whether context has crossed the live model's compaction
+// point. The ledger carries it resolved, so every reader (bar, trigger, band
+// sizing) sees one number.
+func (c *compactor) overPoint() bool {
+	ctx := c.st.Tokens.Context()
+	return ctx.Compact > 0 && ctx.Used >= ctx.Compact
 }
 
 // resumeAuto re-arms the automatic triggers, for a model switch or a context-tree jump.
@@ -112,7 +114,7 @@ func (c *compactor) run(ctx context.Context, reason agent.CompactReason, instruc
 		if reason == agent.CompactThreshold { // a real turn boundary re-arms the step hold
 			c.endTurn()
 		}
-		if !c.overPoint(model) {
+		if !c.overPoint() {
 			return false, nil // not at the compaction point yet
 		}
 		if c.stalled.Load() {
@@ -159,7 +161,7 @@ func (c *compactor) run(ctx context.Context, reason agent.CompactReason, instruc
 		// the summariser call is the slow part, and a step run stalls a turn the user
 		// is watching, and a free decline never reaches here, so this cannot cry wolf
 		c.notify("compacting "+strutil.FormatTokens(c.used())+"…", agent.LevelInfo)
-		text, usage, serr := llm.RunSummary(ctx, provider, req)
+		text, usage, serr := llm.CompleteText(ctx, provider, req)
 		// spend-only: the summariser's prompt is not this session's context, so a
 		// failed compaction must not leave the bar at its (much larger) size. A
 		// failed call still bills what arrived and Spend ignores zero.
@@ -175,10 +177,12 @@ func (c *compactor) run(ctx context.Context, reason agent.CompactReason, instruc
 	if instructions == "" && reason != agent.CompactManual && c.focus != nil {
 		instructions = c.focus()
 	}
-	// a fraction outside (0,1) defers to pkg/compact's own default bound
+	// a fraction outside (0,1) defers to pkg/compact's own default bound; the
+	// resolved point is one read, shared with the trigger and the bar
+	at := c.st.Tokens.Context().Compact
 	vt := 0
 	if f := cfg.VerbatimFraction; f > 0 && f < 1 {
-		vt = int(float64(tokens.CompactAt(model)) * f)
+		vt = int(float64(at) * f)
 	}
 	opts := compact.Options{
 		Cwd:            config.Cwd(),
@@ -188,6 +192,7 @@ func (c *compactor) run(ctx context.Context, reason agent.CompactReason, instruc
 		Resolve:        c.reg.Resolve,
 		MinSteps:       cfg.MinSteps,
 		VerbatimTokens: vt,
+		CompactAt:      at,
 	}
 	res, cerr := compact.Compact(ctx, branch, model, run, opts)
 	if cerr != nil {
@@ -276,7 +281,7 @@ func (c *compactor) run(ctx context.Context, reason agent.CompactReason, instruc
 	c.sink.Context(t.Context())
 	c.sink.Notice(reportLine(res), agent.LevelInfo)
 	c.resumeAuto() // this session still reduces
-	if autoReason(reason) && c.overPoint(model) {
+	if autoReason(reason) && c.overPoint() {
 		// the best cut available did not clear the point, so the next step would fold
 		// one more step for another whole summariser call, wait for the turn boundary
 		c.stalled.Store(true)

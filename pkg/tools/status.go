@@ -3,8 +3,8 @@ package tools
 import (
 	"context"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 )
 
 // gitStatusParams is the model-facing parameter block for git_status.

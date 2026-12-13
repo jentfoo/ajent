@@ -3,8 +3,8 @@ package plan
 import (
 	"slices"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 )
 
 // persisted is the workflow state written as a latest-wins session entry and read back on resume.

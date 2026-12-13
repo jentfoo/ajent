@@ -162,14 +162,14 @@ document it was handed. The refusal names the file and position like every load
 failure. Such content can only appear by editing while ajent runs.
 
 A save is a whole-file replacement, so without coordination two concurrent
-sessions compose last-writer-wins over every key. User-layer saves and
-`llm.SaveUserFile` therefore hold a cross-process advisory lock across the
-entire read-modify-write through `config.LockSave`, a single exclusive flock
-on one lock file in the config directory shared by every locked writer.
-One file suffices because every locked target lives there and each write
-takes milliseconds. A leftover lockfile after a crash is inert, since the
-kernel releases flock on process death. Where flock does not exist the file
-is never created.
+sessions compose last-writer-wins over every key. User-layer saves and the
+models-file save (`SaveModelsFile`) therefore hold a cross-process advisory lock
+across the entire read-modify-write through `config.LockSave`, a single
+exclusive flock on one lock file in the config directory shared by every
+locked writer. One file suffices because every locked target lives there and
+each write takes milliseconds. A leftover lockfile after a crash is inert,
+since the kernel releases flock on process death. Where flock does not exist
+the file is never created.
 
 Acquisition must never block dispatch, because command handlers run inline on
 the prompt pump. `LockSave` polls briefly and then proceeds
@@ -212,5 +212,11 @@ nothing to restart into.
 
 ## The rule
 
-`pkg/config ↛ pkg/llm`, always. Cross-schema folding happens in `pkg/llm`
-(`overrides.go`) and the typed surface stays stdlib-only here.
+`llm ↛ pkg/config`, always: the llm module is a separate module and cannot import
+the root, and a boundary test in `llm/` fails the build that tries.
+`pkg/config` reaches the other way for the models file only: `models.go`
+imports `llm/config` for the shapes it decodes and saves, and the settings
+schema and the writer stay free of llm types. Keys ajent owns but the llm schema
+does not declare (per-model compaction policy) are lifted by a shadow decode at
+load, so they never ride an llm type upward. Cross-schema folding happens in
+`pkg/app` (`run.go` at startup, `reload.go` on `/reload`), above both.
