@@ -78,7 +78,7 @@ func newControlRigUI(t *testing.T, pre func(rec *sessRec), term *tui.UI) *contro
 
 	store, err := session.NewStore()
 	require.NoError(t, err)
-	w, err := store.Create(config.Cwd(), session.SessionData{Version: session.Version(), Workspace: "/repo"})
+	w, err := store.Create(config.Cwd(), session.SessionData{Version: session.Version(), Workspace: config.Cwd()})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = w.Close() })
 	rec := &sessRec{store: store, w: w, rec: session.NewRecorder(w), lane: newStateLane()}
@@ -118,7 +118,7 @@ func finishControlRig(t *testing.T, hub *sessionHub, broker *interactionBroker, 
 
 	store, err := session.NewStore()
 	require.NoError(t, err)
-	w, err := store.Create(config.Cwd(), session.SessionData{Version: session.Version(), Workspace: "/repo"})
+	w, err := store.Create(config.Cwd(), session.SessionData{Version: session.Version(), Workspace: config.Cwd()})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = w.Close() })
 	rec := &sessRec{store: store, w: w, rec: session.NewRecorder(w), lane: newStateLane()}

@@ -201,7 +201,9 @@ The store:
   transcript that holds no session entry is not a session and never lists, so
   an id-less file can never surface as a resumable row. Nor does one whose
   every `session` line fails to decode: that marks the file `Damaged`, and
-  listing drops the row.
+  listing drops the row. Nor does one recorded for another workspace, even
+  when copied into this directory: the recording, not the location, is the
+  identity.
 - **Find** resolves `--resume`/`--delete` targets: exact name first (case
   insensitive), then full id, then a unique id prefix. Ambiguity at either step
   fails with a clear error naming the target (see "Resume modes"). A target matching

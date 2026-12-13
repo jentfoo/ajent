@@ -261,6 +261,42 @@ func TestStoreList(t *testing.T) {
 		_, ferr := s.Find(ws, phantom) // invisible to Find too, not just unlisted
 		assert.ErrorIs(t, ferr, ErrNotFound)
 	})
+
+	// a transcript recorded for another workspace lists nowhere here, even when a
+	// copy sits in this workspace's directory: the file's own identity wins over
+	// the directory that happens to hold it
+	t.Run("foreign_transcript_hidden", func(t *testing.T) {
+		s := StoreAt(filepath.Join(t.TempDir(), "sessions"))
+		ws, foreign := t.TempDir(), t.TempDir()
+
+		seed, err := s.Create(foreign, SessionData{Version: sessionVersion, Workspace: foreign})
+		require.NoError(t, err)
+		id := seed.Head()
+		_, aerr := seed.Append(TypeMessage, MessageData{Message: llm.Text(llm.RoleUser, "foreign")})
+		require.NoError(t, aerr)
+		require.NoError(t, seed.Close())
+
+		own, cerr := s.Create(ws, SessionData{Version: sessionVersion, Workspace: ws})
+		require.NoError(t, cerr)
+		ownID := own.Head()
+		_, aerr = own.Append(TypeMessage, MessageData{Message: llm.Text(llm.RoleUser, "own")})
+		require.NoError(t, aerr)
+		require.NoError(t, own.Close())
+
+		dir, derr := s.Dir(ws)
+		require.NoError(t, derr)
+		data, rerr := os.ReadFile(seed.Path())
+		require.NoError(t, rerr)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, filepath.Base(seed.Path())), data, 0o600))
+
+		list, lerr := s.List(ws)
+		require.NoError(t, lerr)
+		require.Len(t, list, 1)
+		assert.Equal(t, ownID, list[0].ID)
+
+		_, ferr := s.Find(ws, id)
+		assert.ErrorIs(t, ferr, ErrNotFound)
+	})
 }
 
 func TestStoreFind(t *testing.T) {

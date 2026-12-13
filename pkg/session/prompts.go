@@ -46,6 +46,10 @@ func (s *Store) Prompts(workspace string) ([]Prompt, error) {
 	if err != nil {
 		return nil, err
 	}
+	abs, err := filepath.Abs(workspace)
+	if err != nil {
+		return nil, err
+	}
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -74,7 +78,7 @@ func (s *Store) Prompts(workspace string) ([]Prompt, error) {
 		for i, name := range chunk {
 			paths[i] = filepath.Join(dir, name)
 		}
-		results := scanEach(paths, func(p string) []Prompt { return filePrompts(p) })
+		results := scanEach(paths, func(p string) []Prompt { return filePrompts(p, workspace, abs) })
 		for _, prompts := range results { // file order within the batch is name order
 			for i := 0; i < len(prompts) && len(out) < promptLimit; i++ { // keep most recent occurrence
 				if _, dup := seen[prompts[i].Text]; dup {
@@ -117,9 +121,15 @@ func PromptsOf(entries []Entry) []Prompt {
 }
 
 // filePrompts returns one transcript's recorded user prompts, newest first.
-func filePrompts(path string) []Prompt {
+// workspace and abs filter out a transcript recorded for another workspace;
+// both empty reads whatever the file holds, for a transcript that is its own
+// scope (the open session's).
+func filePrompts(path, workspace, abs string) []Prompt {
 	entries, _, err := Read(path)
 	if err != nil {
+		return nil
+	}
+	if !sameWorkspace(factsOf(entries).workspace, workspace, abs) {
 		return nil
 	}
 	return PromptsOf(entries)
@@ -194,7 +204,7 @@ func (p *TranscriptIndex) Prompts() []Prompt {
 		return p.prompts
 	}
 	if !p.scanned || fi.Size() != p.size || !fi.ModTime().Equal(p.mod) {
-		p.prompts = dropSecretPrompts(p.secretPrefix, filePrompts(p.path))
+		p.prompts = dropSecretPrompts(p.secretPrefix, filePrompts(p.path, "", ""))
 		p.scanned, p.size, p.mod = true, fi.Size(), fi.ModTime()
 	}
 	return p.prompts

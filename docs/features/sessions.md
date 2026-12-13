@@ -11,8 +11,10 @@ context-reduction recorded into the transcript).
 Sessions are scoped to the workspace they started in. Transcripts sit under
 `~/.ajent/sessions/<workspace>/` as one `<timestamp>-<id>.jsonl` file per
 session, so renaming a project directory never orphans its history and
-resuming from a different directory sees nothing (it starts fresh). The same
-directory holds each workspace's prompt recall file.
+resuming from a different directory sees nothing (it starts fresh). A
+directory lists only the transcripts recorded for it, so a copied or
+misplaced one never surfaces in another directory's picker or prompt search.
+The same directory holds each workspace's prompt recall file.
 
 Nothing is ever deleted from inside a transcript: rewinds, forks and
 compaction only append. An abandoned branch stays reachable from the rewind

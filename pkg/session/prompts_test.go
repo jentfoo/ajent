@@ -18,6 +18,35 @@ import (
 func TestStorePrompts(t *testing.T) {
 	// several cases pin the package clock via setClock, so this cannot run in parallel
 
+	// a transcript recorded for another workspace never feeds this workspace's
+	// recall, even when a copy sits in its directory
+	t.Run("foreign_transcript_hidden", func(t *testing.T) {
+		s := StoreAt(filepath.Join(t.TempDir(), "sessions"))
+		ws, foreign := t.TempDir(), t.TempDir()
+
+		seed, err := s.Create(foreign, SessionData{Version: sessionVersion, Workspace: foreign})
+		require.NoError(t, err)
+		_, aerr := seed.Append(TypeMessage, MessageData{Message: llm.Text(llm.RoleUser, "foreign prompt")})
+		require.NoError(t, aerr)
+		require.NoError(t, seed.Close())
+
+		dir, derr := s.Dir(ws)
+		require.NoError(t, derr)
+		data, rerr := os.ReadFile(seed.Path())
+		require.NoError(t, rerr)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, filepath.Base(seed.Path())), data, 0o600))
+
+		own, cerr := s.Create(ws, SessionData{Version: sessionVersion, Workspace: ws})
+		require.NoError(t, cerr)
+		_, aerr = own.Append(TypeMessage, MessageData{Message: llm.Text(llm.RoleUser, "own prompt")})
+		require.NoError(t, aerr)
+		require.NoError(t, own.Close())
+
+		prompts, perr := s.Prompts(ws)
+		require.NoError(t, perr)
+		assert.Equal(t, []string{"own prompt"}, PromptTexts(prompts))
+	})
+
 	t.Run("recalls_newest_first_with_forks", func(t *testing.T) {
 		s := StoreAt(filepath.Join(t.TempDir(), "sessions"))
 		ws := t.TempDir()
@@ -359,7 +388,7 @@ func TestStorePromptsMatchesSerial(t *testing.T) {
 	var serial []Prompt
 	seen := make(map[string]struct{})
 	for _, name := range names {
-		for _, p := range filePrompts(filepath.Join(dir, name)) {
+		for _, p := range filePrompts(filepath.Join(dir, name), "", "") {
 			if _, dup := seen[p.Text]; dup {
 				continue
 			}

@@ -348,14 +348,23 @@ func (s *Store) Stale(workspace string, cutoff time.Time) ([]Info, error) {
 // order, returning two views of that one scan: listed holds the rows that list
 // as sessions, ordered most recently used first with start time only breaking
 // ties; damaged holds the rows Find's miss hint names. Files nothing could ever
-// classify land in neither view.
+// classify land in neither view, and neither does a transcript recorded for
+// another workspace: the directory is where a session lives, not what makes it
+// one.
 func (s *Store) scanInfos(workspace string) ([]Info, []Info, error) {
 	paths, err := s.transcriptPaths(workspace)
 	if err != nil {
 		return nil, nil, err
 	}
+	abs, err := filepath.Abs(workspace)
+	if err != nil {
+		return nil, nil, err
+	}
 	rows := scanEach(paths, func(p string) Info {
-		info, _, _ := readRow(p)
+		info, recorded, _ := readRow(p)
+		if info.Path != "" && !sameWorkspace(recorded, workspace, abs) {
+			return Info{} // a foreign transcript never lists in this workspace
+		}
 		return info
 	})
 	// newer-format rows still list (Blocked is not Damaged), unclassifiable ones
@@ -427,6 +436,21 @@ func (i Info) Label() string {
 		return i.Name
 	}
 	return i.ID
+}
+
+// sameWorkspace reports whether a transcript recorded for recorded belongs to the
+// workspace being listed. A transcript that names no workspace predates the
+// field or was never stamped, and a relative recording cannot be checked
+// against an absolute listing, so both stay with the directory holding them.
+func sameWorkspace(recorded, workspace, abs string) bool {
+	if workspace == "" && abs == "" {
+		return true // no filter: the transcript is its own scope
+	}
+	if recorded == "" || !filepath.IsAbs(recorded) {
+		return true
+	}
+	return filepath.Clean(recorded) == filepath.Clean(abs) ||
+		filepath.Clean(recorded) == filepath.Clean(workspace)
 }
 
 // readRow classifies one transcript into its listing row beside the workspace
