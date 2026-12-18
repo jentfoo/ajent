@@ -120,7 +120,7 @@ Precedence: `--session` beats `--resume`, and either beats `--continue`.
 |---|---|---|
 | `--continue` | off | resume the most recent session automatically |
 | `--session <name>` | unset | resume the named session, creating it when new. A fresh name makes this run start a transcript that later runs can find by name |
-| `--resume [id\|name]` | off | with a target: reopen that exact saved transcript. Bare `--resume`: interactive picker of saved sessions |
+| `--resume [id\|name]` | off | with a target: reopen that exact saved transcript. An id matching nothing in this workspace falls back to searching every workspace; names never do. Bare `--resume`: interactive picker of saved sessions |
 
 ### Permission scope
 
@@ -154,7 +154,7 @@ cannot set them (see Scripting recipes for the workaround).
 |---|---|
 | `--serve` | run with no terminal, the control socket as the only front end (implies `"control": {"enabled": true}` whatever config says). Prompts and dialogs hold until a controller answers. Ends when a controller ends the session or on signal, exiting 0 with the resume hint on stderr |
 | `--attach [name\|id\|socket]` | attach this terminal to a running session and mirror it live, interacting from either side. Bare `--attach` opens a picker of live sessions. Claims the control seat (`--force` takes it from its holder). Needs no models file and opens no transcript. Every flag configuring a local run (`-m`, `--system`, permission scope flags, all one-shot flags) is refused |
-| `--delete <id\|name>` | delete that saved session in the current workspace, then exit. The target resolves like `--resume`. A live session refuses unless `--force` is given |
+| `--delete <id\|name>` | delete that saved session in the current workspace, then exit. The target resolves within this workspace's sessions. A live session refuses unless `--force` is given |
 | `--delete-old [days]` | delete every *unnamed* session in the workspace unused for 28 days (or the given count), listing them and asking to confirm on stdin first. Live sessions are skipped, never forced. Mutually exclusive with `--delete` |
 
 ### Validation

@@ -494,6 +494,133 @@ func TestStoreFind(t *testing.T) {
 	})
 }
 
+func TestStoreFindGlobal(t *testing.T) {
+	// pinClock cases are sequential: the package clock is process-wide
+
+	t.Run("id_across_workspaces", func(t *testing.T) {
+		s := StoreAt(filepath.Join(t.TempDir(), "sessions"))
+		ws1, ws2 := t.TempDir(), t.TempDir()
+
+		restore := pinClock(time.UnixMilli(1_700_000_001).UTC())
+		wa, err := s.Create(ws1, SessionData{Version: sessionVersion, Workspace: ws1})
+		require.NoError(t, err)
+		aID := wa.Head() // the session entry id
+		require.NoError(t, wa.Close())
+		restore()
+
+		wb, err := s.Create(ws2, SessionData{Version: sessionVersion, Workspace: ws2})
+		require.NoError(t, err)
+		require.NoError(t, wb.Close())
+
+		found, ok, err := s.FindGlobal(aID)
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, aID, found.ID)
+		assert.Equal(t, ws1, found.Workspace) // provenance for the resumed-from note
+	})
+
+	t.Run("unique_prefix", func(t *testing.T) {
+		s := StoreAt(filepath.Join(t.TempDir(), "sessions"))
+		ws1, ws2 := t.TempDir(), t.TempDir()
+
+		restore := pinClock(time.UnixMilli(1_700_000_001).UTC())
+		wa, err := s.Create(ws1, SessionData{Version: sessionVersion, Workspace: ws1})
+		require.NoError(t, err)
+		aID := wa.Head()
+		require.NoError(t, wa.Close())
+		restore()
+
+		far := pinClock(time.UnixMilli(9_999_000_002).UTC())
+		wb, err := s.Create(ws2, SessionData{Version: sessionVersion, Workspace: ws2})
+		require.NoError(t, err)
+		bID := wb.Head()
+		require.NoError(t, wb.Close())
+		far()
+
+		// far-apart seconds differ in the id's high bits, so six characters are unique
+		found, ok, err := s.FindGlobal(aID[:6])
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, aID, found.ID)
+		assert.NotEqual(t, bID, found.ID)
+	})
+
+	t.Run("ambiguous_prefix", func(t *testing.T) {
+		s := StoreAt(filepath.Join(t.TempDir(), "sessions"))
+		ws1, ws2 := t.TempDir(), t.TempDir()
+
+		restore := pinClock(time.UnixMilli(1_700_000_001).UTC())
+		wa, err := s.Create(ws1, SessionData{Version: sessionVersion, Workspace: ws1})
+		require.NoError(t, err)
+		a := wa.Head()
+		require.NoError(t, wa.Close())
+		wb, err := s.Create(ws2, SessionData{Version: sessionVersion, Workspace: ws2})
+		require.NoError(t, err)
+		b := wb.Head()
+		require.NoError(t, wb.Close())
+		restore()
+
+		// same-second ids share every character up to their tails, so any common
+		// prefix answers to both
+		i := 0
+		for i < len(a) && a[i] == b[i] {
+			i++
+		}
+		require.Positive(t, i)
+		_, _, err = s.FindGlobal(a[:i])
+		require.ErrorContains(t, err, "ambiguous session id")
+	})
+
+	t.Run("miss_is_quiet", func(t *testing.T) {
+		s := StoreAt(filepath.Join(t.TempDir(), "sessions"))
+
+		found, ok, err := s.FindGlobal("zzzzzzzzzzzz")
+		require.NoError(t, err)
+		assert.False(t, ok)
+		assert.Empty(t, found)
+
+		// an empty prefix would reach every id at once, so it misses too
+		_, ok, err = s.FindGlobal("")
+		require.NoError(t, err)
+		assert.False(t, ok)
+	})
+
+	t.Run("names_stay_local", func(t *testing.T) {
+		s := StoreAt(filepath.Join(t.TempDir(), "sessions"))
+		ws1, ws2 := t.TempDir(), t.TempDir()
+
+		restore := pinClock(time.UnixMilli(1_700_000_001).UTC())
+		wa, err := s.Create(ws1, SessionData{Version: sessionVersion, Workspace: ws1})
+		require.NoError(t, err)
+		require.NoError(t, wa.Close())
+		restore()
+
+		wb, err := s.Create(ws2, SessionData{Version: sessionVersion, Name: "over-there"})
+		require.NoError(t, err)
+		require.NoError(t, wb.Close())
+
+		_, ferr := s.Find(ws1, "over-there") // the local scan filters it out
+		require.ErrorIs(t, ferr, ErrNotFound)
+		_, ok, gerr := s.FindGlobal("over-there") // and the global fallback matches ids only
+		require.NoError(t, gerr)
+		assert.False(t, ok)
+
+		named, nerr := s.Find(ws2, "over-there") // inside its own workspace it resolves
+		require.NoError(t, nerr)
+		assert.Equal(t, "over-there", named.Name)
+	})
+
+	t.Run("newer_format_resolves", func(t *testing.T) {
+		s := StoreAt(filepath.Join(t.TempDir(), "sessions"))
+		blocked := writeNewer(t, s, t.TempDir(), "")
+
+		found, ok, err := s.FindGlobal(blocked.ID)
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.True(t, found.Blocked)
+	})
+}
+
 func TestStoreRemoveDeletesOneSession(t *testing.T) {
 	t.Parallel()
 

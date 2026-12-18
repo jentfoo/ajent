@@ -53,6 +53,14 @@ Ambiguity at either step is an error naming the target rather than a guess.
 A target matching no row names any damaged transcripts present, so nothing
 reads as silently absent.
 
+`--resume <id>` is the one handle that crosses workspaces: when its id or
+prefix matches nothing here, ajent searches every session on the system and
+resumes the hit where it lives (a note names the workspace it came from).
+Names never take that fallback, so two projects can safely reuse one, and
+bare `--resume`, `--continue` and `--delete` stay inside this workspace. A
+session resumed from elsewhere keeps recording into its original project,
+where its own picker and `--continue` still find it.
+
 - `--session <name>` resolves by name only: a value that reaches a session by
   id errors instead of resuming something you never named. A new name creates
   the session and carries it for every later run with the same flag

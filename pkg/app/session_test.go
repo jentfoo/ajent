@@ -565,6 +565,47 @@ func TestResumeByID(t *testing.T) {
 	assert.ErrorIs(t, err, session.ErrNotFound)
 }
 
+func TestOpenSessionResumesForeignID(t *testing.T) {
+	t.Parallel()
+
+	wsA, wsB := t.TempDir(), t.TempDir()
+	store := session.StoreAt(filepath.Join(wsB, "root"))
+
+	// the session lives in another workspace's directory and names it there
+	foreign, err := store.Create(wsA, session.SessionData{Version: session.Version(), Workspace: wsA})
+	require.NoError(t, err)
+	id := foreign.Head() // the session entry id, before any append advances the head
+	_, aerr := foreign.Append(session.TypeMessage,
+		session.MessageData{Message: llm.Text(llm.RoleUser, "from over there")})
+	require.NoError(t, aerr)
+	require.NoError(t, foreign.Close())
+
+	// only --resume <id> crosses the boundary; this workspace never lists it
+	list, lerr := store.List(wsB)
+	require.NoError(t, lerr)
+	assert.Empty(t, list)
+
+	w, _, note, err := openSession(store, ResumeID, wsB, id, "", nil, session.Info{})
+	require.NoError(t, err)
+	assert.Equal(t, foreign.Path(), w.Path()) // appends keep landing in the original directory
+	assert.Contains(t, note, "recorded for")
+	require.NoError(t, w.Close())
+
+	// a check-time resolution from another workspace's directory adopts as-is
+	pre := session.Info{Path: foreign.Path(), ID: id}
+	w2, _, _, err := openSession(store, ResumeID, wsB, id, "", nil, pre)
+	require.NoError(t, err)
+	assert.Equal(t, foreign.Path(), w2.Path())
+	require.NoError(t, w2.Close())
+
+	// a name stays workspace-local even though the session exists elsewhere
+	named, err := store.Create(wsA, session.SessionData{Version: session.Version(), Workspace: wsA, Name: "far-away"})
+	require.NoError(t, err)
+	require.NoError(t, named.Close())
+	_, _, _, nerr := openSession(store, ResumeID, wsB, "far-away", "", nil, session.Info{})
+	assert.ErrorContains(t, nerr, `no session matches "far-away"`)
+}
+
 func TestResumeSyncsActiveModel(t *testing.T) {
 	t.Parallel()
 
@@ -966,6 +1007,27 @@ func TestCheckSessionTargetErrorMapping(t *testing.T) {
 		require.ErrorContains(t, err, dir) // Find's failure passes through verbatim
 		assert.NotContains(t, err.Error(), "no session matches")
 	})
+}
+
+func TestCheckSessionTargetGlobalID(t *testing.T) {
+	// not parallel: t.Chdir and AJENT_HOME pin process state
+	store, ws := deleteWorkspace(t)
+
+	// the sessions are recorded for another workspace, so they never list here
+	foreign := t.TempDir()
+	id := writeDeletableSession(t, store, foreign, "")
+	list, lerr := store.List(ws)
+	require.NoError(t, lerr)
+	assert.Empty(t, list)
+
+	info, err := CheckSessionTarget(ResumeID, id)
+	require.NoError(t, err)
+	assert.Equal(t, id, info.ID)
+
+	// a name stays workspace-local even though the session exists elsewhere
+	writeDeletableSession(t, store, foreign, "far-away")
+	_, err = CheckSessionTarget(ResumeID, "far-away")
+	require.ErrorContains(t, err, `no session matches "far-away"`)
 }
 
 // sessionLabel names a transcript the way --resume takes it back.

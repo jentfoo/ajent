@@ -211,6 +211,11 @@ The store:
   session directory, which is how a damaged transcript stays reachable:
   deletion needs no decode, and a miss names any damaged files present so
   hidden never reads as absent.
+- **FindGlobal** is `--resume <id>`'s one cross-workspace fallback: an id or
+  unique prefix (never a name) matched against every workspace directory the
+  store holds, with the same ambiguity rule. Callers reach it only after the
+  local scan misses and keep Find's miss wording on a double miss, so its
+  damaged-transcript hints survive.
 - **NameConflict** is naming's one rule: a name is usable iff `Find` reaches
   nothing, or reaches the session being named. Names are kept narrower than the
   printable set so the exit hint's resume command is never refused at the door.
@@ -237,8 +242,9 @@ pool while results keep the serial walk's order and a per-file failure still
 degrades to a skipped row. `Prompts` scans newest files first and stops at its
 quota, so files beyond the quota are never parsed.
 
-Sessions are scoped to the workspace they started in, so resuming from elsewhere
-sees nothing and starts fresh (see "Resume modes").
+Sessions are scoped to the workspace they started in, so resuming from
+elsewhere sees nothing and starts fresh; `--resume <id>` is the single
+exception, falling back to a store-wide search (see "Resume modes").
 
 ## Editor history
 
@@ -395,12 +401,14 @@ transcript by name or id (`--resume <id|name>`), or create-or-resume by name
 | *(no flag)* | always a brand-new transcript. The previous one is untouched and stays resumable by id or picker |
 | `--continue` | auto-resumes the most recent session this build can open, no prompt, and starts fresh if none exists. A newer-format session is skipped with a loud notice naming it, never silently traded for an older conversation. The "just get back to work" path |
 | `--resume` | lists saved sessions (newest first) in a picker showing the first user prompt, last-used time, model and message count, then resumes the chosen root's leaf. Newer-format rows render disabled as "newer session format". Cancelling or an empty list falls back to fresh |
-| `--resume <id\|name>` | reopens that exact saved transcript directly. Fails fast with a clear error if nothing matches, and with the version hint when the match is blocked behind a newer format |
+| `--resume <id\|name>` | reopens that exact saved transcript directly. Fails fast with a clear error if nothing matches, and with the version hint when the match is blocked behind a newer format. An id that misses this workspace falls back to FindGlobal across every workspace directory (names never leave theirs), naming the recorded workspace in a startup note |
 | `--session <name>` | resumes the session with that name, or creates one carrying it when the name is new. The repeatable path: the same command starts the work and returns to it. A held name on a newer-format transcript refuses instead of re-minting it, which would make a future upgrade's `--resume` ambiguous |
 
 `--resume` overrides `--continue`, and combining `--session` with either is a
 usage error. A requested id or name resolves *before* the TUI opens, so a bad one
-fails with a clear message instead of silently starting fresh. For `--session`
+fails with a clear message instead of silently starting fresh; an id miss falls
+back to FindGlobal, and the open adopts a check-time resolution from any
+workspace directory inside the live store. For `--session`
 that check also rejects a name reaching a session by *id*, which would resume one
 the user never named. Flag parsing follows `features/cli.md`.
 

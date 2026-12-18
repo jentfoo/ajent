@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -175,6 +176,20 @@ func skipNewerNote(skipped int, newest session.Info) string {
 	return fmt.Sprintf("skipping %d sessions (newest %s): newer session format", skipped, newest.Label())
 }
 
+// foreignNote names the workspace a resumed transcript was recorded for, so
+// --resume <id> landing outside this directory reads as explained. Empty when
+// the recording cannot be checked or still names this workspace.
+func foreignNote(cwd string, entries []session.Entry) string {
+	recorded := session.WorkspaceOf(entries)
+	if recorded == "" || !filepath.IsAbs(recorded) {
+		return "" // predates the field: it stays with its directory either way
+	}
+	if filepath.Clean(recorded) == filepath.Clean(cwd) {
+		return ""
+	}
+	return "session recorded for " + recorded
+}
+
 // stderrNote carries a store warning on stderr; the CLI paths printing it run
 // before any front end exists.
 func stderrNote(w string) {
@@ -214,6 +229,17 @@ func CheckSessionTarget(mode ResumeMode, target string) (session.Info, error) {
 		return info, nil
 	}
 	info, ferr := store.Find(cwd, target)
+	if errors.Is(ferr, session.ErrNotFound) {
+		// the one handle that reaches across workspaces; a double miss keeps
+		// Find's wording so its damaged-transcript hints survive
+		listed, found, gerr := store.FindGlobal(target)
+		if gerr != nil { // ambiguity or a listing failure says so verbatim
+			return session.Info{}, gerr
+		} else if found {
+			info = listed.Info
+			ferr = nil
+		}
+	}
 	if ferr != nil { // ambiguity, listing failures and the miss wording all pass through verbatim
 		return session.Info{}, ferr
 	} else if info.Blocked {
@@ -316,10 +342,21 @@ func openSession(store *session.Store, mode ResumeMode, cwd string, target, mode
 	case ResumeID:
 		var info session.Info
 		var ferr error
-		if preAdoptable(store, cwd, pre) {
+		if preAdoptable(store, pre) {
 			info = pre // adopt the live-store hit so the workspace parses once
 		} else {
 			info, ferr = store.Find(cwd, target)
+		}
+		if errors.Is(ferr, session.ErrNotFound) {
+			// --resume <id> reaches across workspaces when this one has no match;
+			// a double miss keeps Find's wording, damaged hints included
+			listed, found, gerr := store.FindGlobal(target)
+			if gerr != nil {
+				return nil, snapshot{}, "", gerr
+			} else if found {
+				info = listed.Info
+				ferr = nil
+			}
 		}
 		if ferr != nil {
 			return nil, snapshot{}, "", ferr
@@ -329,12 +366,12 @@ func openSession(store *session.Store, mode ResumeMode, cwd string, target, mode
 			return nil, snapshot{}, "", refuseDamaged(info)
 		}
 		w, snap, err := openSnapshot(info.Path) // resume that exact transcript's leaf
-		return w, snap, "", err
+		return w, snap, foreignNote(cwd, snap.entries), err
 	case ResumeSessionName:
 		var info session.Info
 		var found bool
 		var ferr error
-		if preAdoptable(store, cwd, pre) {
+		if preAdoptable(store, pre) {
 			info, found = pre, true // the check found it; content still parses fresh
 		} else {
 			info, found, ferr = store.FindNamed(cwd, target)
@@ -492,18 +529,20 @@ func freeNameSuffix(name string, listed []session.Info) (string, bool) {
 }
 
 // preAdoptable reports whether pre may serve as the open's locator: resolved,
-// openable here (not blocked or damaged), and inside the workspace's live
-// session directory (the demo build redirects the config home after the check,
-// so a foreign path is dropped).
-func preAdoptable(store *session.Store, cwd string, pre session.Info) bool {
+// openable here (not blocked or damaged), and inside the live store (the demo
+// build redirects the config home after the check, so a foreign path is
+// dropped). A hit in another workspace's directory adopts too, since
+// --resume <id> reaches across workspaces once the local scan misses.
+func preAdoptable(store *session.Store, pre session.Info) bool {
 	if pre.Path == "" || pre.Blocked || pre.Damaged {
 		return false
 	}
-	dir, err := store.Dir(cwd)
-	if err != nil {
+	root := store.Root()
+	if root == "" {
 		return false
 	}
-	return strings.HasPrefix(pre.Path, dir+string(os.PathSeparator))
+	rel, ok := tools.WithinRoot(root, pre.Path)
+	return ok && rel != "."
 }
 
 func promptStore(rec *sessRec) *session.Store {

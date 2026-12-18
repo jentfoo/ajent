@@ -72,6 +72,10 @@ func StoreAt(root string) *Store { return &Store{root: root} }
 // when the directory was clean or newly created.
 func (s *Store) Note() string { return s.note }
 
+// Root returns the sessions root directory every workspace's session
+// directory sits under.
+func (s *Store) Root() string { return s.root }
+
 // Dir resolves the directory holding one workspace's sessions, creating it.
 func (s *Store) Dir(workspace string) (string, error) {
 	abs, err := filepath.Abs(workspace)
@@ -298,6 +302,31 @@ func (s *Store) findByPath(workspace, target string) (Info, bool) {
 	}
 	info, _, ok := readRow(p)
 	return info, ok // a damaged classification is exactly what this resolves
+}
+
+// FindGlobal resolves target as a session id or unique prefix across every
+// workspace directory the store holds, the fallback --resume <id> takes when
+// the workspace-local Find misses. Names never resolve here: they stay
+// workspace-local. found is false, with no error, when nothing answers.
+func (s *Store) FindGlobal(target string) (Listed, bool, error) {
+	if target == "" { // an empty prefix would reach every id at once
+		return Listed{}, false, nil
+	}
+	rows, err := s.ListAll()
+	if err != nil {
+		return Listed{}, false, err
+	}
+	matches := bulk.SliceFilter(func(in Listed) bool {
+		return in.ID == target || strings.HasPrefix(in.ID, target)
+	}, rows)
+	switch len(matches) {
+	case 1:
+		return matches[0], true, nil
+	case 0:
+		return Listed{}, false, nil
+	default:
+		return Listed{}, false, fmt.Errorf("ambiguous session id %q", target)
+	}
 }
 
 // FindNamed resolves a name the way --resume does, returning whether it exists.
@@ -605,6 +634,12 @@ func NameOf(entries []Entry) string {
 	// file order so a rename left on an abandoned fork must not un-name the
 	// session while the entry is still on disk.
 	return factsOf(entries).name
+}
+
+// WorkspaceOf returns the workspace a transcript's session entry recorded,
+// empty when it names none.
+func WorkspaceOf(entries []Entry) string {
+	return factsOf(entries).workspace
 }
 
 // ValidateName returns the canonical form of a session name, or an error when it
