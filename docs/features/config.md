@@ -167,7 +167,8 @@ of the model's window (or an absolute token count, when given as one).
 `auto: false` stops the automatic trigger only: `/compact` still works, and an
 overflow still recovers. A model that sets its own `compactThreshold` in
 `models.json` keeps it, and this `threshold` is the default for those that do
-not.
+not. Changing the threshold also re-arms automatic compaction after an earlier
+attempt could not reduce the session.
 
 ## Sub-agents
 

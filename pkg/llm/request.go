@@ -222,6 +222,9 @@ func reasoningOn(caps Capabilities, l Level) bool {
 	return caps.Reasoning && clampLevel(caps, l) != LevelOff
 }
 
+// ReasoningRequired reports whether m declares that reasoning cannot be disabled.
+func ReasoningRequired(m Model) bool { return offSuppressed(m.Caps) }
+
 // ClampLevel snaps a requested level onto one m actually supports.
 func ClampLevel(m Model, l Level) Level { return clampLevel(m.Caps, l) }
 

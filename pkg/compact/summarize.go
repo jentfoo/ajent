@@ -174,11 +174,20 @@ func summariseRegion(ctx context.Context, v *branchView, start, end int, prev st
 		}
 
 		prompt := buildPrompt(v, from, end, plan.prev, opts.Instructions, stubs, plan.clip, from > start)
+		reasoning := opts.Reasoning
+		if reasoning.Level == llm.LevelOff && model.Caps.Reasoning &&
+			(model.Caps.Thinking == llm.ThinkingOpenRouter || llm.ReasoningRequired(model)) {
+			// a zero-value config also means unset: OpenRouter endpoints may require
+			// thinking in every request, and an off:null map says the same explicitly
+			reasoning.Level = llm.LevelMedium
+		}
+		reasoning.Level = llm.ClampLevel(model, reasoning.Level)
 		req := llm.Request{
 			Model:     model,
 			System:    llm.BlockList{llm.TextBlock{Text: summarizerSystem}},
 			Messages:  []llm.Message{{Role: llm.RoleUser, Content: llm.BlockList{llm.TextBlock{Text: prompt}}}},
 			MaxTokens: maxOut,
+			Reasoning: reasoning,
 		}
 		out, err := run(ctx, req)
 		if err != nil {

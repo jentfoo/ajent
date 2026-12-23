@@ -390,12 +390,19 @@ func TestUIConsoleSetSessionSettingAppliesCompactThreshold(t *testing.T) {
 
 	set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
 	require.NoError(t, err)
-	c := &uiConsole{ui: wrapUI(t, ui), set: set, reg: reg, st: st, lane: newStateLane(), q: &steerQueue{}}
+	comp := &compactor{}
+	comp.autoDisabled.Store(true)
+	comp.stalled.Store(true)
+	comp.warned.Store(true)
+	c := &uiConsole{ui: wrapUI(t, ui), set: set, reg: reg, st: st, comp: comp, lane: newStateLane(), q: &steerQueue{}}
 	require.NoError(t, c.SetSessionSetting("compaction.threshold", 0.5))
 
 	assert.InDelta(t, 0.5, c.st.Model.CompactThreshold, 1e-09)
 	assert.Equal(t, 100000, tk.Context().Compact)
 	assert.Equal(t, used, tk.Context().Used)
+	assert.False(t, comp.autoDisabled.Load())
+	assert.False(t, comp.stalled.Load())
+	assert.False(t, comp.warned.Load())
 }
 
 func TestUIConsoleImagesBlock(t *testing.T) {

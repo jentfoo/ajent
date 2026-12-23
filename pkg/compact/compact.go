@@ -16,6 +16,7 @@ type Options struct {
 	Cwd          string                          // canonical path base for superseded read/edit detection
 	Instructions string                          // /compact <instructions>, appended to the summary prompt
 	Retain       llm.RetainPolicy                // session retention policy, for measurement
+	Reasoning    llm.ReasoningConfig             // session reasoning settings for the summariser call
 	Base         int                             // fixed request overhead (system block + tool schemas), added to every measure
 	Resolve      func(string) (llm.Model, error) // model-key lookup for origin stamps, always wired
 	MinSteps     int                             // recent steps kept verbatim however large, 0 uses defaultMinSteps

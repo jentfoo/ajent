@@ -131,6 +131,56 @@ func TestSummariserPrompt(t *testing.T) {
 	})
 }
 
+func TestSummariserReasoning(t *testing.T) {
+	t.Parallel()
+
+	model := llm.Model{Provider: "test", ID: "m", ContextWindow: 200000, MaxOutput: 4000,
+		Caps: llm.Capabilities{Reasoning: true}}
+
+	summaryRequest := func(t *testing.T, m llm.Model, reasoning llm.ReasoningConfig) llm.Request {
+		t.Helper()
+
+		var got llm.Request
+		run := func(_ context.Context, req llm.Request) (string, error) {
+			got = req
+			return sectionedGoal("reasoning settings"), nil
+		}
+		res, err := Compact(t.Context(), toolBranch(t, 8, 400), m, run,
+			Options{VerbatimTokens: 1, Reasoning: reasoning})
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		return got
+	}
+
+	t.Run("inherits_session_settings", func(t *testing.T) {
+		got := summaryRequest(t, model, llm.ReasoningConfig{
+			Level: llm.LevelHigh, Budget: 2048, Retain: llm.RetainLastTurn,
+		})
+		assert.Equal(t, llm.LevelHigh, got.Reasoning.Level)
+		assert.Equal(t, 2048, got.Reasoning.Budget)
+		assert.Equal(t, llm.RetainLastTurn, got.Reasoning.Retain)
+	})
+
+	t.Run("openrouter_off_uses_reasoning", func(t *testing.T) {
+		m := model
+		m.Caps.Thinking = llm.ThinkingOpenRouter
+		got := summaryRequest(t, m, llm.ReasoningConfig{Level: llm.LevelOff})
+		assert.Equal(t, llm.LevelMedium, got.Reasoning.Level)
+	})
+
+	t.Run("mandatory_reasoning_off_uses_reasoning", func(t *testing.T) {
+		m := model
+		m.Caps.LevelMap = map[llm.Level]*string{llm.LevelOff: nil}
+		got := summaryRequest(t, m, llm.ReasoningConfig{Level: llm.LevelOff})
+		assert.Equal(t, llm.LevelMedium, got.Reasoning.Level)
+	})
+
+	t.Run("other_models_keep_off", func(t *testing.T) {
+		got := summaryRequest(t, model, llm.ReasoningConfig{Level: llm.LevelOff})
+		assert.Equal(t, llm.LevelOff, got.Reasoning.Level)
+	})
+}
+
 func TestMissingSections(t *testing.T) {
 	t.Parallel()
 

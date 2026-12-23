@@ -1249,6 +1249,25 @@ func TestCompactorFocus(t *testing.T) {
 	})
 }
 
+func TestCompactorSummaryReasoning(t *testing.T) {
+	t.Parallel()
+
+	model := llm.Model{Provider: "test", ID: "m", ContextWindow: 8000, MaxOutput: 1000,
+		Caps: llm.Capabilities{Reasoning: true}}
+	sp := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textStream(fullSummary)}}}
+	c, st, w := testCompactor(t, model, sp)
+	st.Reasoning = llm.ReasoningConfig{Level: llm.LevelHigh, Budget: 2048, Retain: llm.RetainLastTurn}
+
+	appendText(t, w, llm.RoleUser, "read me a short story")
+	appendSteps(t, w, 6)
+
+	did, err := c.run(t.Context(), agent.CompactManual, "")
+	require.NoError(t, err)
+	require.True(t, did)
+	require.Len(t, sp.Requests(), 1)
+	assert.Equal(t, st.Reasoning, sp.Requests()[0].Reasoning)
+}
+
 func TestCompactorProviderError(t *testing.T) {
 	model := llm.Model{Provider: "test", ID: "m", ContextWindow: 8000, MaxOutput: 1000}
 

@@ -352,7 +352,8 @@ func (c *uiConsole) reapplyReasoning() {
 
 // applyCompactThreshold re-defaults the registry and refreshes the live model,
 // so a /settings edit moves the trigger, context bar and compaction tail at once
-// instead of waiting for a restart.
+// instead of waiting for a restart. A new point also re-arms automatic retries
+// after an earlier fold could not reduce the session.
 func (c *uiConsole) applyCompactThreshold(value any) {
 	f, ok := value.(float64)
 	if !ok {
@@ -364,6 +365,9 @@ func (c *uiConsole) applyCompactThreshold(value any) {
 		return
 	}
 	c.st.Model = m // compactor.run reads the threshold from here
+	if c.comp != nil {
+		c.comp.resumeAuto()
+	}
 	t := c.st.Tokens
 	t.SetWindow(m) // keeps every context term, SetModel would blank the bar
 	c.ui.SetContext(tuisink.ContextInfo(t.Context()))

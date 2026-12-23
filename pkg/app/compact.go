@@ -184,6 +184,7 @@ func (c *compactor) run(ctx context.Context, reason agent.CompactReason, instruc
 		Cwd:            config.Cwd(),
 		Instructions:   instructions,
 		Retain:         c.st.Reasoning.Retain,
+		Reasoning:      c.st.Reasoning,
 		Base:           base,
 		Resolve:        c.reg.Resolve,
 		MinSteps:       cfg.MinSteps,
