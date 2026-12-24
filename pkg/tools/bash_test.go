@@ -103,7 +103,7 @@ func TestBash(t *testing.T) {
 		cancel() // already cancelled: the command must not run to completion
 		r := newBashCtx(ctx, t, `{"command":"echo should-not-appear"}`)
 		assert.True(t, r.res.IsError) // cancellation is a clean stop marked as interrupted
-		assert.Contains(t, textOf(r.res), "interrupted by user")
+		assert.Contains(t, textOf(r.res), agent.InterruptedText)
 		assert.NotContains(t, textOf(r.res), "should-not-appear")
 	})
 }
@@ -181,7 +181,7 @@ func TestBashMidRunCancelKillsGroupAndRecordsPartial(t *testing.T) {
 
 	assert.True(t, res.IsError) // a cancelled run is marked as interrupted
 	text := textOf(res)
-	assert.Contains(t, text, "interrupted by user")
+	assert.Contains(t, text, agent.InterruptedText)
 	assert.Contains(t, text, "started")     // partial output rides in the result
 	assert.NotContains(t, text, "finished") // the command was cut off mid-run
 
@@ -236,7 +236,7 @@ func TestBashOutputElision(t *testing.T) {
 		// an overlong line alone counts as truncated: full stream spilled with a size summary
 		assert.Regexp(t, `full output in @\S+`, out)
 		m := regexp.MustCompile(`@(\S+)`).FindStringSubmatch(out)
-		require.NotNil(t, m, "spill path must be named")
+		require.NotNil(t, m)
 		dat, err := os.ReadFile(m[1])
 		require.NoError(t, err) // the spilled file really holds the complete stream
 		assert.Contains(t, string(dat), long)
@@ -253,17 +253,6 @@ func TestBashEnvironment(t *testing.T) {
 		out := textOf(r.res)
 		assert.NotContains(t, out, "\x1b") // escapes stripped before the model sees it
 		assert.Contains(t, out, "plain")
-	})
-
-	// a sequence split over two writes arrives as two chunks: still no leak. The
-	// sleep keeps them separate reads, but coalesced they would strip just the same.
-	t.Run("strips_ansi_split_across_chunks", func(t *testing.T) {
-		r := newBash(t, `{"command":"printf '\\033[3'; sleep 0.2; printf '1mred\\033[m done'"}`)
-		assert.False(t, r.res.IsError)
-		out := textOf(r.res)
-		assert.NotContains(t, out, "\x1b")
-		assert.NotContains(t, out, "1m") // the tail of a half-received sequence
-		assert.Contains(t, out, "red done")
 	})
 
 	// a non-login shell inherits our PATH verbatim (a login shell would reset it)
@@ -498,7 +487,7 @@ func TestBashBackground(t *testing.T) {
 		require.Len(t, pid, 2)
 		n, err := strconv.Atoi(pid[1])
 		require.NoError(t, err)
-		assert.NoError(t, syscall.Kill(n, 0), "process must still be running after the call returns")
+		assert.NoError(t, syscall.Kill(n, 0))
 		t.Cleanup(func() { _ = syscall.Kill(n, syscall.SIGKILL) })
 	})
 

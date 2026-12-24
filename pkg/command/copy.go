@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 )
 
 // copyCommand puts the last agent response on the clipboard: text plus every
@@ -13,7 +13,7 @@ import (
 // writer. A streaming turn copies the last settled response, never a partial.
 // No agent messages yet is a notice, not an error.
 func copyCommand(ctx context.Context, _ string, c Console) error {
-	text := llm.CopyTurn(c.SettledMessages())
+	text := llmtext.CopyTurn(c.SettledMessages())
 	if text == "" {
 		c.Notify("No agent messages to copy", levelWarn)
 		return nil

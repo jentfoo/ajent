@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 )
 
 func TestCompactionResumeRebuildsReducedContext(t *testing.T) {
@@ -127,4 +127,39 @@ func toolResultTextOf(m llm.Message) string {
 		}
 	}
 	return ""
+}
+
+func TestCompactionRecordedHeadReplays(t *testing.T) {
+	t.Parallel()
+
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	w, err := Create(p, SessionData{Version: sessionVersion})
+	require.NoError(t, err)
+
+	appendMsg := func(m llm.Message) {
+		_, aerr := w.Append(TypeMessage, MessageData{Message: m})
+		require.NoError(t, aerr)
+	}
+	appendMsg(llm.Text(llm.RoleUser, "the one ask"))
+	appendMsg(llm.Text(llm.RoleAssistant, "the reply"))
+
+	// a post-Head checkpoint records the exact head the model saw
+	head := llm.Text(llm.RoleUser, "the one ask\n\n<summary>\nfolded\n</summary>")
+	_, err = w.Append(TypeCompaction, CompactionData{Summary: "folded", Head: head})
+	require.NoError(t, err)
+
+	appendMsg(llm.Text(llm.RoleUser, "next ask"))
+	require.NoError(t, w.Sync())
+	require.NoError(t, w.Close())
+
+	entries, _, rerr := Read(p)
+	require.NoError(t, rerr)
+	branch := Branch(entries, Head(entries))
+	resolve := func(key string) (llm.Model, error) { return llm.Model{ID: "test"}, nil }
+	st, warns := State(branch, resolve)
+	assert.Empty(t, warns)
+
+	require.Len(t, st.Messages, 2)
+	assert.Equal(t, head.Text(), st.Messages[0].Text())
+	assert.Equal(t, "next ask", userText(st.Messages[1]))
 }

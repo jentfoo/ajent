@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -27,7 +27,7 @@ func TestForkResumeAcrossBranches(t *testing.T) {
 	a := agent.New(&agent.State{
 		Model:  llm.Model{ID: "test"},
 		Tools:  []string{"bash"},
-		Tokens: tokens.New(llm.Model{ID: "test"}),
+		Tokens: tokens.New(llm.Model{ID: "test"}, 0),
 	}, agent.Options{
 		Provider: func(llm.Model) (llm.Provider, error) {
 			return &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textTurn("first reply")}}}, nil

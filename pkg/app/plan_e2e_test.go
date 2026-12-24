@@ -15,8 +15,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/plan"
 	"github.com/jentfoo/ajent/pkg/refs"
 	"github.com/jentfoo/ajent/pkg/session"
@@ -63,7 +65,7 @@ type planHarness struct {
 	expander *refs.Expander
 	ui       *tui.UI
 	wrap     *hubUI // the wrapped surface forkTo drives
-	reg      *llm.Registry
+	reg      *registry.Registry
 	dir      string
 	planner  *llm.ScriptedProvider
 	impl     *llm.ScriptedProvider
@@ -74,9 +76,9 @@ type planHarness struct {
 func TestForkTo(t *testing.T) {
 	t.Run("refused_mid_turn", func(t *testing.T) {
 		ui, _, out := plainUI(t)
-		reg, warnings := llm.NewRegistry(llm.File{
-			Providers: map[string]llm.ProviderConfig{"p": {Models: []llm.ModelConfig{{ID: "a"}}}},
-		}, nil, llm.RegistryOptions{})
+		reg, warnings := registry.NewRegistry(llmconfig.File{
+			Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}}},
+		}, nil, registry.RegistryOptions{})
 		require.Empty(t, warnings)
 
 		p := filepath.Join(t.TempDir(), "2026-01-02T03-04-05Z-plan.jsonl")
@@ -105,9 +107,9 @@ func TestForkTo(t *testing.T) {
 	})
 
 	t.Run("serve_mode_survives_divider", func(t *testing.T) {
-		reg, warnings := llm.NewRegistry(llm.File{
-			Providers: map[string]llm.ProviderConfig{"p": {Models: []llm.ModelConfig{{ID: "a"}}}},
-		}, nil, llm.RegistryOptions{})
+		reg, warnings := registry.NewRegistry(llmconfig.File{
+			Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}}},
+		}, nil, registry.RegistryOptions{})
 		require.Empty(t, warnings)
 
 		p := filepath.Join(t.TempDir(), "2026-01-02T03-04-05Z-serve.jsonl")
@@ -125,7 +127,7 @@ func TestForkTo(t *testing.T) {
 
 		m, err := reg.Resolve("p/a")
 		require.NoError(t, err)
-		ag := agent.New(&agent.State{Model: m, Tokens: tokens.New(m)}, agent.Options{})
+		ag := agent.New(&agent.State{Model: m, Tokens: tokens.New(m, 0)}, agent.Options{})
 		serveUI := newSessionHub(hubDeps{}).ui // no terminal: the serve-mode shape
 
 		require.NotPanics(t, func() {
@@ -145,9 +147,9 @@ func TestForkTo(t *testing.T) {
 
 	t.Run("refused_after_switch", func(t *testing.T) {
 		ui, _, out := plainUI(t)
-		reg, warnings := llm.NewRegistry(llm.File{
-			Providers: map[string]llm.ProviderConfig{"p": {Models: []llm.ModelConfig{{ID: "a"}}}},
-		}, nil, llm.RegistryOptions{})
+		reg, warnings := registry.NewRegistry(llmconfig.File{
+			Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}}},
+		}, nil, registry.RegistryOptions{})
 		require.Empty(t, warnings)
 
 		p := filepath.Join(t.TempDir(), "2026-01-02T03-04-05Z-plan.jsonl")
@@ -214,9 +216,9 @@ func newPlanHarness(t *testing.T, plannerTurns, implTurns []llm.ScriptedTurn) *p
 	toolsReg, err := tools.Builtins(tools.Options{Cwd: dir})
 	require.NoError(t, err)
 
-	reg, warns := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+	reg, warns := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 	assert.Empty(t, warns)
-	st := &agent.State{Model: e2eImplementor, Tokens: tokens.New(e2eImplementor)}
+	st := &agent.State{Model: e2eImplementor, Tokens: tokens.New(e2eImplementor, 0)}
 
 	h := &planHarness{
 		st: st, rec: rec, toolsReg: toolsReg, dir: dir, ui: ui, wrap: wrapUI(t, ui), reg: reg,

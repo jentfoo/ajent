@@ -3,19 +3,16 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"math/rand/v2"
 	"runtime"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/jentfoo/ajent/pkg/httputil"
-	"github.com/jentfoo/ajent/pkg/llm"
-	"github.com/jentfoo/ajent/pkg/strutil"
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/llm/loop"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -122,16 +119,6 @@ func (a *Agent) drive(ctx context.Context) error {
 			return nil // both queues drained and no turn in flight
 		}
 		err := a.runTurn(ctx, head, leads)
-		// a real turn boundary: the compact hook decides whether an automatic fold
-		// fires. Step boundaries fire it too, mid-turn. The per-turn state reset runs
-		// unconditionally so an errored turn cannot leave stalled/warned armed for the
-		// next one, but only the summariser call stays gated on a clean end.
-		if a.opts.TurnBoundary != nil {
-			a.opts.TurnBoundary()
-		}
-		if err == nil && a.opts.Compact != nil {
-			_, _ = a.opts.Compact(ctx, CompactThreshold)
-		}
 		if err != nil {
 			return err // observers are not told about errored turns
 		}
@@ -162,9 +149,9 @@ func (a *Agent) drive(ctx context.Context) error {
 	}
 }
 
-// runTurn drives one user turn: stream, dispatch tools, repeat until the model
-// stops, the context ends, or the step limit is hit. head is the turn's
-// prompt, leads are framing-only inputs that land ahead of it.
+// runTurn drives one user turn: BeforeStep and OccasionTurn before step one, then
+// steps until the model stops, the context ends, or the step limit is hit. head is
+// the turn's prompt, leads are framing-only inputs that land ahead of it.
 func (a *Agent) runTurn(ctx context.Context, head Input, leads []Input) error {
 	a.mu.Lock()
 	a.running = true
@@ -198,10 +185,6 @@ func (a *Agent) runTurn(ctx context.Context, head Input, leads []Input) error {
 	} else {
 		a.state.Tools = nil
 	}
-	maxSteps := a.opts.MaxSteps
-
-	var overflowRetried bool // at most one compaction retry per turn
-	result := TurnResult{Stop: llm.StopUnknown}
 
 	// normalize before TurnStart so the sink sees the input as it will land
 	promptInputs = a.normalizeInputs(promptInputs)
@@ -209,14 +192,76 @@ func (a *Agent) runTurn(ctx context.Context, head Input, leads []Input) error {
 	// the head is the prompt, leads only frame it
 	sink.TurnStart(TurnInfo{Model: a.state.Model, Input: promptInputs[len(leads)]})
 
-	// the increment lives at the body's end so a recovery retry reruns the same step
-	for step := 1; ; {
-		// AwaitInput may hold this boundary while the user finishes a message, so input
-		// arriving during the wait lands at this same step.
-		if a.opts.AwaitInput != nil {
-			a.opts.AwaitInput(turnCtx)
+	if turnCtx.Err() != nil {
+		// interrupt released the hold: nothing appends, so dropped inputs resolve
+		// their own pending rows instead of waiting on a boundary that never comes
+		for _, in := range promptInputs {
+			if in.Dropped != nil {
+				in.Dropped()
+			}
 		}
-		if turnCtx.Err() != nil {
+		sink.Notice(interruptNotice, LevelInfo)
+		sink.TurnEnd(TurnResult{Stop: llm.StopAborted})
+		return nil
+	}
+
+	var open openBlocks
+	var prog toolProgress
+	var keepThink bool
+	dones := newHeaderDones()
+	a.dones = dones
+	defer func() { a.dones = nil }()
+	opts := a.loopOptions(sink, &open, &prog, &keepThink, dones, promptInputs)
+
+	summary, _ := loop.Run(turnCtx, a.transcript(), opts)
+	// spend-only folds: these tokens were billed but nothing they produced entered
+	// the context. A step whose reply never landed reports only through the
+	// summary, and its retried-away attempts ride only TurnSummary.RetryUsage.
+	a.state.Tokens.Wasted(a.state.Model.Key(), summary.Unlanded)
+	a.state.Tokens.Wasted(a.state.Model.Key(), summary.RetryUsage)
+	// a failed or aborted stream may end without EventDone, so clear any row the
+	// event path left open before the turn reports its outcome
+	a.clearProgress(sink, &prog)
+	result := a.turnResult(summary, sink)
+	sink.TurnEnd(result)
+	return result.Err
+}
+
+// loopOptions builds the kernel Options for one turn, mapping every agent hook
+// onto its kernel seam.
+func (a *Agent) loopOptions(sink Sink, open *openBlocks, prog *toolProgress,
+	keepThink *bool, dones *headerDones, promptInputs []Input) loop.Options {
+	opts := loop.Options{
+		Provider: func(context.Context) (llm.Provider, llm.Model, error) {
+			p, err := a.opts.Provider(a.state.Model)
+			return p, a.state.Model, err
+		},
+		System:         buildSystem(a.opts.Env, a.opts.ProjectInstructions, a.opts.SystemSnippets, a.opts.SystemPrompt),
+		MaxSteps:       a.opts.MaxSteps,
+		Retries:        turnRetries(a.opts.TurnRetries),
+		Dispatch:       loop.DispatchAllOrNothing,
+		MaxConcurrency: runtime.NumCPU(),
+		Sleep:          a.retrySleep,
+	}
+	if a.opts.Tools != nil {
+		opts.Tools = func(context.Context) []loop.Tool { return LoopTools(a.opts.Tools, sink, dones) }
+	}
+	opts.Serialize = func(calls []loop.Call) bool {
+		return !a.state.Model.Caps.ParallelTools || a.mustSerialize(calls)
+	}
+	opts.Decorate = func(_ context.Context, req *llm.Request) {
+		a.decorateRequest(req)
+		// the system prompt and tool schemas are built into every request, so they
+		// must occupy context from the very first turn, not just after an exact report
+		a.state.Tokens.SetBase(llmtokens.EstimateFixed(*req))
+	}
+	opts.BeforeStep = func(ctx context.Context, _ loop.Transcript) {
+		// AwaitInput may hold this boundary while the user finishes a message, so
+		// input arriving during the wait lands at this same step.
+		if a.opts.AwaitInput != nil {
+			a.opts.AwaitInput(ctx)
+		}
+		if ctx.Err() != nil {
 			// interrupt released the hold: nothing appends, so dropped inputs resolve
 			// their own pending rows instead of waiting on a boundary that never comes
 			for _, in := range promptInputs {
@@ -224,121 +269,160 @@ func (a *Agent) runTurn(ctx context.Context, head Input, leads []Input) error {
 					in.Dropped()
 				}
 			}
-			sink.Notice(InterruptedText, LevelInfo)
-			result.Stop = llm.StopAborted
-			break
+			return
 		}
 		// the turn's own prompt lands once, before any stream
 		if len(promptInputs) > 0 {
-			a.appendSteer(turnCtx, promptInputs)
+			a.appendSteer(ctx, promptInputs)
 			promptInputs = nil
 		}
 		// steering submitted while running drains here at this step boundary
-		a.drainSteer(turnCtx)
-
-		// the turn's own context, so an interrupt stops the summariser call
-		if a.opts.Compact != nil {
-			_, _ = a.opts.Compact(turnCtx, CompactStep)
+		a.drainSteer(ctx)
+		*prog = toolProgress{}
+		*keepThink = llm.ResolveRetain(a.state.Reasoning.Retain, a.state.Model.Caps) != llm.RetainNone
+	}
+	opts.PlanBatch = func(ctx context.Context, batch []loop.Call) (map[string]loop.Planned, error) {
+		if fn := a.opts.OnToolBatch; fn != nil {
+			// the last point the batch is still in message order, the parallel path
+			// below scrambles the order the calls reach any shared state in. ctx
+			// cancels on abort, so anything launched here stops with the turn.
+			fn(ctx, batch)
 		}
-		if turnCtx.Err() != nil {
-			// interrupt during the summariser hold: abort before the stream instead
-			// of appending a reply to a boundary that never ran
-			sink.Notice(InterruptedText, LevelInfo)
-			result.Stop = llm.StopAborted
-			break
-		}
-
-		msg, usage, stop, err := a.stream(turnCtx, sink)
-		result.Usage.Add(usage)
-
-		if err != nil {
-			// an oversized request: compact aggressively and retry the same step once,
-			// without consuming it. Nothing was appended for the failed call, so state
-			// stays in agreement. The turn's own context drives the retry so an interrupt
-			// stops its model call.
-			if turnCtx.Err() == nil && llm.IsOverflow(err) && !overflowRetried && a.opts.Compact != nil {
-				did, cerr := a.opts.Compact(turnCtx, CompactOverflow)
-				if did && cerr == nil {
-					overflowRetried = true
-					continue // retry with the reduced context
-				}
+		return nil, nil
+	}
+	opts.OnDispatch = func(_ context.Context, s loop.Schedule) {
+		// every call that will race paints its header here, in message order and
+		// before any launch; serial calls paint at execution time inside the Handler
+		for i := 0; i < s.Len(); i++ {
+			if s.Concurrent(i) {
+				a.paintHeader(sink, s.Call(i), dones)
 			}
-			if turnCtx.Err() != nil {
-				// interrupted mid-call or during the overflow retry: a clean abort, not a failure
-				sink.Notice(InterruptedText, LevelInfo)
-				result.Stop = llm.StopAborted
-				break
+		}
+	}
+	if a.opts.Compact != nil {
+		opts.ShouldCompact = func(_ context.Context, _ loop.Transcript, o loop.Occasion) bool {
+			if o == loop.OccasionTurn && a.opts.TurnBoundary != nil {
+				a.opts.TurnBoundary() // per-turn trigger state re-arms before the gate
 			}
-			sink.Notice("turn failed: "+err.Error(), LevelError)
-			result.Err = err
-			break
+			return true // ajent's compactor keeps its own gate inside run
 		}
-		// a provider that sent duplicate or absent ids, or reused one an earlier
-		// turn already spent, gets them repaired before the message lands, so the
-		// transcript, dispatch, the abort fill and every later request pair by id
-		if fixed, changed := llm.RepairToolCallIDs(msg, a.state.Messages); changed {
-			msg = fixed
-			sink.Notice("repaired duplicate, missing or reused tool-call ids from the stream", LevelWarn)
+		opts.Compact = func(ctx context.Context, t loop.Transcript, o loop.Occasion) (bool, error) {
+			return a.opts.Compact(ctx, t, o)
 		}
-		// usage rides with the assistant message it came from so a session records
-		// per-message token accounting (user echoes and tool results carry none).
-		recount := needsRecount(a.state.Model.Caps, usage)
-		a.append(MessageInfo{Message: msg, Stop: stop, Usage: usage})
-		if recount {
+	}
+	opts.OnEvent = func(_ context.Context, ev llm.Event) {
+		switch ev.Type {
+		case llm.EventThinkingStart:
+			// hidden reasoning never reaches the sink, so it is not an open block
+			open.thinking = !a.state.HideThinking
+		case llm.EventThinkingEnd:
+			open.thinking = false
+		case llm.EventTextStart:
+			open.text = true
+		case llm.EventTextEnd:
+			open.text = false
+		case llm.EventDone:
+			a.clearProgress(sink, prog)
+		}
+		a.forward(sink, *keepThink, prog, ev)
+	}
+	opts.OnRetry = func(_ context.Context, err error, delay time.Duration) {
+		if open.thinking {
+			sink.EndThinking()
+		}
+		if open.text {
+			sink.EndText()
+		}
+		a.clearProgress(sink, prog)
+		sink.Notice(fmt.Sprintf("stream failed, retrying in %s: %s",
+			delay.Round(100*time.Millisecond), err), LevelWarn)
+	}
+	opts.OnStepEnd = func(ctx context.Context, s loop.StepResult) {
+		a.clearProgress(sink, prog)
+		if needsRecount(a.state.Model.Caps, s.Usage) {
 			// a provider that reported no usage snaps to the local tokenizer's exact
-			// count of what the next request (including this message) will send. A
-			// failure falls back to the estimate append already recorded.
-			_, _ = a.recount(turnCtx)
+			// count of what the next request will send. A failure falls back to the
+			// estimate append already recorded.
+			_, _ = a.recount(ctx, s.Request)
 			// record the turn even though there is no provider report, so /usage's
 			// count and estimated-footnote reflect what actually ran.
 			a.state.Tokens.EstimatedTurn(a.state.Model.Key())
+		} else {
+			// a reported response folds its spend in and makes the context bar exact
+			a.state.Tokens.Response(a.state.Model.Key(), s.Usage,
+				llmtokens.EstimateRequest(s.Request), *keepThink)
 		}
 		a.syncContext(true)
-		result.Steps = step
-
-		if turnCtx.Err() != nil {
-			// interrupted mid-stream: the partial assistant message stands,
-			// and any partially-built tool_use is answered with a synthetic result
-			a.appendToolResults(msg, nil, InterruptedText)
-			sink.Notice(InterruptedText, LevelInfo)
-			result.Stop = llm.StopAborted
-			break
+		for _, note := range s.Notes {
+			sink.Notice(note, LevelWarn)
 		}
-
-		calls := toolCalls(msg)
-		if len(calls) == 0 {
-			result.Stop = stop
-			break
-		}
-
-		if maxSteps > 0 && step >= maxSteps {
-			sink.Notice("turn hit the "+strconv.Itoa(maxSteps)+" step limit", LevelWarn)
-			result.Stop = llm.StopMaxTokens // loop ran out, treat as a hard stop
-			// answer this message's tool_use so the next request stays well formed,
-			// the cap is not an interrupt, so it gets its own marker text
-			a.appendToolResults(msg, nil, StepLimitText)
-			break
-		}
-
-		results, endTurn := a.dispatch(turnCtx, sink, calls)
-		a.appendToolResults(msg, results, InterruptedText)
-
-		if turnCtx.Err() != nil {
-			// interrupted during tool execution, the fill marked the gaps
-			sink.Notice(InterruptedText, LevelInfo)
-			result.Stop = llm.StopAborted
-			break
-		}
-		if endTurn {
-			// a control tool handed the turn over, nothing more streams after its result
-			result.Stop = llm.StopEndTurn
-			break
-		}
-		step++
 	}
+	return opts
+}
 
-	sink.TurnEnd(result)
-	return result.Err
+// decorateRequest applies the per-turn fields a request carries beyond its
+// messages: the reasoning clamp, output cap, cache policy and session id.
+func (a *Agent) decorateRequest(req *llm.Request) {
+	reasoning := a.state.Reasoning
+	reasoning.Level = llm.ClampLevel(a.state.Model, reasoning.Level)
+	req.Reasoning = reasoning
+	req.MaxTokens = llm.MaxOutputFor(a.state.Model, a.state.Tokens.Context().Used)
+	req.Cache = llm.CachePolicy{Enabled: true, KeepLast: 2}
+	req.SessionID = a.opts.SessionID
+}
+
+// turnResult maps a kernel TurnSummary onto the sink's TurnResult, keeping
+// ajent's notices and stop reasons.
+func (a *Agent) turnResult(sum loop.TurnSummary, sink Sink) TurnResult {
+	result := TurnResult{Stop: sum.Stop, Usage: sum.Usage, Steps: sum.Steps, Err: sum.Err}
+	switch sum.EndBy {
+	case loop.EndTool:
+		result.Stop = llm.StopEndTurn
+	case loop.EndStepLimit:
+		sink.Notice("turn hit the "+strconv.Itoa(a.opts.MaxSteps)+" step limit", LevelWarn)
+		result.Stop = llm.StopMaxTokens // loop ran out, treat as a hard stop
+	case loop.EndCanceled:
+		sink.Notice(interruptNotice, LevelInfo)
+		result.Stop = llm.StopAborted
+	case loop.EndError:
+		if sum.Err != nil {
+			sink.Notice("turn failed: "+sum.Err.Error(), LevelError)
+		}
+	}
+	return result
+}
+
+// clearProgress republishes every in-flight tool row as done, so a failed or
+// aborted stream never strands one.
+func (a *Agent) clearProgress(sink Sink, prog *toolProgress) {
+	for _, p := range prog.clear() {
+		sink.ToolProgress(p)
+	}
+}
+
+// paintHeader commits one tool-call header on the turn goroutine before its
+// launch, so scrollback reads submission order however the launches race for the
+// sink. A call the Handler answers without a header (malformed args, unknown
+// tool) leaves no entry, so nothing paints for it here either.
+func (a *Agent) paintHeader(sink Sink, c ToolCall, dones *headerDones) {
+	if !json.Valid(c.Input) {
+		return // malformed args are answered without a header
+	}
+	tool, ok := a.opts.Tools.Get(c.Name)
+	if !ok {
+		return // an unknown tool's error result stands alone
+	}
+	dones.put(c.ID, sink.ToolStart(c, tool.Label(c), false))
+}
+
+// mustSerialize reports whether the tool set's guard chain would open a dialog
+// in this batch, which is the kernel's Serialize gate.
+func (a *Agent) mustSerialize(calls []loop.Call) bool {
+	s, ok := a.opts.Tools.(Serializer)
+	if !ok {
+		return false
+	}
+	return s.MustSerialize(calls)
 }
 
 // drainSteer moves any new steering into the context as user messages, called
@@ -436,144 +520,17 @@ func (a *Agent) appendSteer(ctx context.Context, inputs []Input) {
 // defaultTurnRetries bounds a step's re-requests of a failed model call.
 const defaultTurnRetries = 4
 
-// stream runs one model call, re-requesting a failed call up to Options.TurnRetries times.
-func (a *Agent) stream(ctx context.Context, sink Sink) (llm.Message, llm.Usage, llm.StopReason, error) {
-	provider, err := a.opts.Provider(a.state.Model)
-	if err != nil {
-		return llm.Message{}, llm.Usage{}, 0, err
+// turnRetries maps Options.TurnRetries onto the kernel's count: an unset or
+// negative value keeps the default.
+func turnRetries(n int) int {
+	if n <= 0 {
+		return defaultTurnRetries
 	}
-	req := llm.Prepare(a.buildRequest()) // prepare once, providers re-run it as a no-op
-	// the request is already normalized, so estimate the prepared messages directly.
-	// fixed also seeds the ledger base below; EstimateFixed tokenizes the whole
-	// system block plus every tool schema, so it runs once per call.
-	fixed := tokens.EstimateFixed(req)
-	predicted := fixed + tokens.EstimateMessages(req.Messages)
-	// the system prompt and tool schemas are built into every request, so they
-	// must occupy context from the very first turn, not just after an exact report.
-	a.state.Tokens.SetBase(fixed) // replaced, so it self-corrects any seeded floor
-	keepThink := llm.ResolveRetain(a.state.Reasoning.Retain, a.state.Model.Caps) != llm.RetainNone
-	// report the ledger only for the outcome the caller sees, a retried attempt's
-	// partial usage never lands, its streamed output already moved the bar
-	report := func(usage llm.Usage) {
-		if !needsRecount(a.state.Model.Caps, usage) {
-			a.state.Tokens.Response(a.state.Model.Key(), usage, predicted, keepThink)
-		}
-	}
-	retries := a.opts.TurnRetries
-	if retries <= 0 {
-		retries = defaultTurnRetries
-	}
-
-	for retry := 0; ; retry++ {
-		msg, usage, stop, open, serr := a.streamOnce(ctx, sink, provider, req, keepThink)
-		var retrying bool
-		var delay time.Duration
-		if serr != nil && ctx.Err() == nil && retry < retries {
-			if ok, after := llm.Recoverable(serr); ok {
-				delay, retrying = httputil.BackoffDelay(
-					llm.DefaultPromptPolicy(retries+1), retry+1, after, rand.Float64())
-			}
-		}
-		if !retrying {
-			report(usage)
-			return msg, usage, stop, serr
-		}
-		if open.thinking {
-			sink.EndThinking()
-		}
-		if open.text {
-			sink.EndText()
-		}
-		sink.Notice(fmt.Sprintf("stream failed, retrying in %s: %s",
-			delay.Round(100*time.Millisecond), serr), LevelWarn)
-		if waitErr := a.retrySleep(ctx, delay); waitErr != nil {
-			report(usage)
-			return msg, usage, stop, serr
-		}
-	}
+	return n
 }
 
 // openBlocks records the content blocks a failed stream left unterminated.
 type openBlocks struct{ thinking, text bool }
-
-// streamOnce runs one model call attempt, forwarding every delta to the sink.
-// The returned message holds what streamed before failure or interruption, and
-// openBlocks names block types left unterminated for a retry to close.
-func (a *Agent) streamOnce(ctx context.Context, sink Sink, provider llm.Provider, req llm.Request, keepThink bool) (llm.Message, llm.Usage, llm.StopReason, openBlocks, error) {
-	var open openBlocks
-	st, err := provider.Stream(ctx, req)
-	if err != nil {
-		return llm.Message{}, llm.Usage{}, 0, open, err
-	}
-	defer func() { _ = st.Close() }()
-
-	// watch for cancellation and close the stream so a blocked Next unblocks.
-	// Close abandons buffered events rather than draining them, which is what
-	// stops in-flight tokens after an interrupt instead of flushing them out.
-	stopWatch := llm.CloseOnDone(ctx, st)
-	defer stopWatch()
-
-	var acc llm.Accumulator
-	var prog toolProgress
-	for ev, ok := st.Next(); ok; ev, ok = st.Next() {
-		switch ev.Type {
-		case llm.EventThinkingStart:
-			// hidden reasoning never reaches the sink, so it is not an open block
-			open.thinking = !a.state.Reasoning.Hide
-		case llm.EventThinkingEnd:
-			open.thinking = false
-		case llm.EventTextStart:
-			open.text = true
-		case llm.EventTextEnd:
-			open.text = false
-		}
-		a.forward(sink, keepThink, &prog, ev)
-		acc.Add(ev)
-		if ctx.Err() != nil {
-			break // nothing renders after an interrupt
-		}
-	}
-	for _, p := range prog.clear() { // an aborted stream must not strand a row
-		sink.ToolProgress(p)
-	}
-
-	msg := acc.Message()
-	stop := acc.StopReason()
-	usage := acc.Usage()
-	if ctx.Err() != nil {
-		// interrupted mid-stream: the partial message records its real reason
-		stop = llm.StopAborted
-	}
-	if serr := st.Err(); serr != nil {
-		return msg, usage, stop, open, serr
-	}
-	return msg, usage, stop, open, acc.Err()
-}
-
-// buildRequest assembles the llm.Request the next provider call will receive,
-// shared by the estimator, the recount hook and streaming.
-func (a *Agent) buildRequest() llm.Request {
-	messages := assemble(a.state, a.opts.Transforms)
-	var tools []llm.ToolSchema
-	if ts := a.opts.Tools; ts != nil {
-		tools = ts.Schemas() // cached by the registry, so cheap per step
-	}
-	reasoning := a.state.Reasoning
-	reasoning.Level = llm.ClampLevel(a.state.Model, reasoning.Level)
-	used := a.state.Tokens.Context().Used // 0 when the ledger is empty
-	return llm.Request{
-		Model:     a.state.Model,
-		System:    buildSystem(a.opts.Env, a.opts.ProjectInstructions, a.opts.SystemSnippets, a.opts.SystemPrompt),
-		Messages:  messages,
-		Tools:     tools,
-		Reasoning: reasoning,
-		MaxTokens: llm.MaxOutputFor(a.state.Model, used),
-		SessionID: a.opts.SessionID,
-		// anthropic breakpoints: system (1) + tools (1) + KeepLast messages fill
-		// the API's four-marker budget exactly
-		Cache: llm.CachePolicy{Enabled: true, KeepLast: 2},
-	}
-}
 
 // forward maps one stream event onto its sink emissions and spend-ledger updates.
 func (a *Agent) forward(sink Sink, keepThink bool, prog *toolProgress, ev llm.Event) {
@@ -587,7 +544,7 @@ func (a *Agent) forward(sink Sink, keepThink bool, prog *toolProgress, ev llm.Ev
 		if p, ok := prog.delta(ev.ToolCallID, ev.Index, ev.Text); ok {
 			sink.ToolProgress(p)
 		}
-		t.Stream(tokens.EstimateText(ev.Text, tokens.KindProse))
+		t.Stream(llmtokens.EstimateText(ev.Text, llmtokens.KindProse))
 		a.syncContext(false)
 	case llm.EventToolCallEnd:
 		if p, ok := prog.end(ev.ToolCallID, ev.Index); ok {
@@ -595,19 +552,19 @@ func (a *Agent) forward(sink Sink, keepThink bool, prog *toolProgress, ev llm.Ev
 		}
 		a.syncContext(true)
 	case llm.EventThinkingDelta:
-		if !a.state.Reasoning.Hide {
+		if !a.state.HideThinking {
 			sink.Thinking(ev.Text)
 		}
 		if keepThink {
-			t.Stream(tokens.EstimateText(ev.Text, tokens.KindProse))
+			t.Stream(llmtokens.EstimateText(ev.Text, llmtokens.KindProse))
 		}
 		a.syncContext(false) // the live bucket grew, repaint when it moves enough
 	case llm.EventTextDelta:
 		sink.Text(ev.Text)
-		t.Stream(tokens.EstimateText(ev.Text, tokens.KindProse))
+		t.Stream(llmtokens.EstimateText(ev.Text, llmtokens.KindProse))
 		a.syncContext(false)
 	case llm.EventThinkingEnd:
-		if !a.state.Reasoning.Hide {
+		if !a.state.HideThinking {
 			sink.EndThinking()
 		}
 		a.syncContext(true) // block end repaints unconditionally
@@ -618,187 +575,6 @@ func (a *Agent) forward(sink Sink, keepThink bool, prog *toolProgress, ev llm.Ev
 		sink.Usage(ev.Usage)
 		t.Partial(ev.Usage)
 	}
-}
-
-// dispatch runs tool calls in parallel where every call is Parallel and the
-// model supports it, otherwise serially, appending results in call order.
-func (a *Agent) dispatch(ctx context.Context, sink Sink, calls []llm.ToolCallBlock) ([]llm.ToolResultBlock, bool) {
-	ordered := make([]ToolCall, len(calls))
-	for i, c := range calls {
-		ordered[i] = ToolCall{ID: c.ID, Name: c.Name, Input: c.Input}
-	}
-	if fn := a.opts.OnToolBatch; fn != nil {
-		// the last point the batch is still in message order, the parallel path below
-		// scrambles the order the calls reach any shared state in. ctx cancels on abort,
-		// so anything launched here (permission prefetch) stops with the turn.
-		fn(ctx, ordered)
-	}
-	// no tool set: the parallel gate would dereference it, answer via runTool
-	if a.opts.Tools == nil {
-		out := make([]llm.ToolResultBlock, len(ordered))
-		for i, c := range ordered {
-			out[i], _ = a.runTool(ctx, sink, c, nil)
-		}
-		return out, false
-	}
-	parallel := a.state.Model.Caps.ParallelTools && allParallel(a.opts.Tools, calls)
-	if s, ok := a.opts.Tools.(Serializer); ok && parallel {
-		// block-all asks even read-only tools, their dialogs must open in submission
-		// order, so a batch that would prompt runs serially instead of racing them.
-		parallel = !s.MustSerialize(ordered)
-	}
-	out := make([]llm.ToolResultBlock, len(calls))
-	ends := make([]bool, len(calls)) // written by index, like out
-
-	if parallel {
-		dones := a.paintHeaders(sink, ordered) // commit headers in message order first
-		sem := make(chan struct{}, runtime.NumCPU())
-		var wg sync.WaitGroup
-		for i := range calls {
-			if ctx.Err() != nil {
-				// abort fills the skipped results; their committed headers must close
-				// with the same marker or the rows hang open past the turn
-				for _, d := range dones[i:] {
-					if d != nil {
-						d(interruptedToolResult())
-					}
-				}
-				break // a cancelled batch leaves the rest unanswered, abort fills them
-			}
-			wg.Add(1)
-			go func(i int, c ToolCall, done func(ToolResult)) {
-				defer wg.Done()
-				defer func() { // a panicked runTool still releases its slot
-					<-sem
-				}()
-				sem <- struct{}{}
-				out[i], ends[i] = a.runTool(ctx, sink, c, done)
-			}(i, ordered[i], dones[i])
-		}
-		wg.Wait()
-		return out, slices.Contains(ends, true)
-	}
-
-	for i, c := range ordered {
-		if ctx.Err() != nil {
-			break // a cancelled batch leaves the rest unanswered, abort fills them
-		}
-		out[i], ends[i] = a.runTool(ctx, sink, c, nil)
-	}
-	return out, slices.Contains(ends, true)
-}
-
-// paintHeaders commits, on the loop goroutine and in message order, every
-// tool-call header the parallel batch will show: the launches race for the
-// sink otherwise and scrollback reads launch order instead of submission
-// order. A call that runTool answers without a header (malformed args,
-// unknown tool) leaves a nil entry, so nothing paints for it here either.
-func (a *Agent) paintHeaders(sink Sink, calls []ToolCall) []func(ToolResult) {
-	dones := make([]func(ToolResult), len(calls))
-	for i, c := range calls {
-		if !json.Valid(c.Input) {
-			continue // malformed args are answered without a header
-		}
-		tool, ok := a.opts.Tools.Get(c.Name)
-		if !ok {
-			continue // an unknown tool's error result stands alone
-		}
-		dones[i] = sink.ToolStart(c, tool.Label(c), false)
-	}
-	return dones
-}
-
-// interruptedToolResult closes a header committed but never launched: the turn
-// aborted between paint and dispatch, so its row carries the marker abort fills
-// into the transcript result.
-func interruptedToolResult() ToolResult {
-	return ToolResult{Content: llm.BlockList{llm.TextBlock{Text: InterruptedText}}, Display: InterruptedText}
-}
-
-// maxArgsEvidence caps the raw malformed arguments quoted in an error result.
-const maxArgsEvidence = 120
-
-// runTool executes one tool and streams its output to the sink. A malformed or
-// erroring tool is still a result, not a turn failure. done is an already
-// committed header hook from paintHeaders; nil paints at execution time, which
-// keeps a serial batch's headers in call order.
-func (a *Agent) runTool(ctx context.Context, sink Sink, call ToolCall,
-	done func(ToolResult)) (llm.ToolResultBlock, bool) {
-	if a.opts.Tools == nil {
-		return llm.ToolResultBlock{CallID: call.ID, IsError: true,
-			Content: llm.BlockList{llm.TextBlock{Text: "no tools configured"}}}, false
-	}
-	if !json.Valid(call.Input) {
-		// answered here so the failure never depends on the tool's own arg tolerance.
-		// quoting the clipped bytes keeps the only record of what the model sent,
-		// since the stored call rides as {}
-		text := "malformed tool arguments: not valid JSON"
-		if args := strings.TrimSpace(string(call.Input)); args != "" {
-			text += ": " + strutil.Clip(args, maxArgsEvidence)
-		}
-		return llm.ToolResultBlock{CallID: call.ID, ToolName: call.Name, IsError: true,
-			Content: llm.BlockList{llm.TextBlock{Text: text}}}, false
-	}
-	tool, ok := a.opts.Tools.Get(call.Name)
-	if !ok {
-		return llm.ToolResultBlock{CallID: call.ID, IsError: true,
-			Content: llm.BlockList{llm.TextBlock{Text: "unknown tool"}}}, false
-	}
-
-	out := NewOutput(sink, call.ID)
-	if done == nil {
-		done = sink.ToolStart(call, tool.Label(call), false)
-	}
-	res, err, fault := RecoverTool(ctx, done, sink, call, func() (ToolResult, error) {
-		return tool.Execute(ctx, call, out)
-	})
-	if res.Content == nil {
-		res.Content = llm.BlockList{}
-	}
-	if fault {
-		return llm.ToolResultBlock{
-			CallID: call.ID, ToolName: call.Name, Content: res.Content, IsError: true,
-		}, false
-	}
-	if err != nil && !res.IsError {
-		res.IsError = true
-	}
-	// an erroring tool with empty content still hands the model something to see
-	if res.IsError && err != nil {
-		fill := err.Error()
-		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
-			// a tool that only propagates the abort reads as the interrupt, not transport noise
-			fill = InterruptedText
-		}
-		switch {
-		case len(res.Content) == 0:
-			res.Content = llm.BlockList{llm.TextBlock{Text: fill}}
-		case len(res.Content) == 1:
-			if tb, ok := res.Content[0].(llm.TextBlock); ok && tb.Text == "" {
-				tb.Text = fill
-				res.Content[0] = tb
-			}
-		}
-	}
-	done(res)
-	return llm.ToolResultBlock{
-		CallID: call.ID, ToolName: call.Name, Content: res.Content, IsError: res.IsError,
-		Display: res.Display, Details: res.Details, AddedToolNames: res.AddedToolNames,
-	}, res.EndTurn && !res.IsError
-}
-
-// appendToolResults appends one user message holding every tool result in the
-// order of its calls. Unanswered calls get a synthetic error carrying text.
-func (a *Agent) appendToolResults(msg llm.Message, results []llm.ToolResultBlock, text string) {
-	results = abortResults(msg, results, text)
-	if len(results) == 0 {
-		return
-	}
-	content := make(llm.BlockList, len(results))
-	for i, r := range results {
-		content[i] = r
-	}
-	a.append(MessageInfo{Message: llm.Message{Role: llm.RoleUser, Content: content}})
 }
 
 // append records one message in state and notifies the OnMessage hook so a
@@ -817,7 +593,7 @@ func (a *Agent) append(info MessageInfo) {
 		info.Message = n
 	}
 	// invalid args cannot marshal, so storing them would silently drop the
-	// message and orphan its tool results. Dispatch already saw the raw bytes
+	// message and orphan its tool results. Host-run appends skip the kernel.
 	info.Message = llm.RepairToolInputs(info.Message)
 	a.state.Messages = append(a.state.Messages, info.Message)
 	for _, h := range a.opts.OnMessage {
@@ -826,7 +602,7 @@ func (a *Agent) append(info MessageInfo) {
 	// messages without a provider report occupy context only as an estimate. An
 	// assistant response that reported usage is already counted in outputExact.
 	if info.Usage == (llm.Usage{}) {
-		a.state.Tokens.Add(tokens.EstimateMessages([]llm.Message{info.Message}))
+		a.state.Tokens.Add(llmtokens.EstimateMessages([]llm.Message{info.Message}))
 	}
 }
 
@@ -855,26 +631,6 @@ func (a *Agent) syncContext(force bool) {
 // which is when the loop recounts after appending instead of trusting an estimate.
 func needsRecount(caps llm.Capabilities, u llm.Usage) bool {
 	return tokens.Zero(u) && caps.Tokenizer == llm.TokenizerRemoteTokenize
-}
-
-// allParallel reports whether every requested tool allows parallel execution.
-func allParallel(ts ToolSet, calls []llm.ToolCallBlock) bool {
-	return len(calls) > 0 && !slices.ContainsFunc(calls, func(c llm.ToolCallBlock) bool {
-		t, ok := ts.Get(c.Name)
-		return !ok || t.Mode() != ModeParallel
-	})
-}
-
-// toolCalls returns the tool-call blocks in an assistant message.
-func toolCalls(msg llm.Message) []llm.ToolCallBlock {
-	// calls share the content list with text and thinking, so len is the worst case
-	out := make([]llm.ToolCallBlock, 0, len(msg.Content))
-	for _, b := range msg.Content {
-		if tc, ok := b.(llm.ToolCallBlock); ok {
-			out = append(out, tc)
-		}
-	}
-	return out
 }
 
 // NewOutput returns an Output that forwards tool output to sink under callID,

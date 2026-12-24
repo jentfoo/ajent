@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -61,7 +61,11 @@ func TestEntryRoundTrip(t *testing.T) {
 			case TypeCompaction:
 				var v CompactionData
 				require.NoError(t, back.Decode(&v))
-				assert.Equal(t, tc.data.(CompactionData), v)
+				want := tc.data.(CompactionData)
+				if want.Head.Content == nil {
+					v.Head.Content = nil // a null content decodes to an empty block list
+				}
+				assert.Equal(t, want, v)
 			case TypeModelChange:
 				var v ModelData
 				require.NoError(t, back.Decode(&v))

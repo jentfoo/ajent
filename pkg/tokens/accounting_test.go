@@ -7,7 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 )
 
 func TestAccountingPendingLiveLifecycle(t *testing.T) {
@@ -15,7 +16,7 @@ func TestAccountingPendingLiveLifecycle(t *testing.T) {
 
 	const key = "p/m1"
 	newLedger := func() *Accounting {
-		return New(llm.Model{ID: "m1", Provider: "p", ContextWindow: 100000})
+		return New(llm.Model{ID: "m1", Provider: "p", ContextWindow: 100000}, 0)
 	}
 
 	t.Run("fresh_ledger_is_empty_and_exact", func(t *testing.T) {
@@ -81,7 +82,7 @@ func TestAccountingUnreportedResponse(t *testing.T) {
 	m := llm.Model{ID: "local", Provider: "p", ContextWindow: 32000}
 
 	t.Run("turn_counted_as_estimated", func(t *testing.T) {
-		a := New(m)
+		a := New(m, 0)
 
 		// a provider that reported nothing (llama.cpp) marks the turn estimated
 		a.Response(m.Key(), llm.Usage{}, 0, true)
@@ -93,7 +94,7 @@ func TestAccountingUnreportedResponse(t *testing.T) {
 	})
 
 	t.Run("pending_estimate_survives", func(t *testing.T) {
-		a := New(m)
+		a := New(m, 0)
 		a.SetBase(1200)
 		a.Add(5000) // prior history plus the prompt just sent
 		a.Stream(400)
@@ -111,7 +112,7 @@ func TestAccountingUnreportedResponse(t *testing.T) {
 func TestAccountingChildRollsUpSpendNotContext(t *testing.T) {
 	t.Parallel()
 
-	parent := New(llm.Model{ID: "m1", Provider: "p"})
+	parent := New(llm.Model{ID: "m1", Provider: "p"}, 0)
 	const key = "p/m1"
 
 	child := parent.Child()
@@ -128,17 +129,53 @@ func TestAccountingChildRollsUpSpendNotContext(t *testing.T) {
 	assert.Equal(t, in+out, childTotal.Input+childTotal.Output) // delegated subset is tracked separately
 }
 
+func TestAccountingWasted(t *testing.T) {
+	t.Parallel()
+
+	const key = "p/m1"
+	wasted := llm.Usage{Input: 100, Output: 20}
+
+	t.Run("spend_moves_bar_stays", func(t *testing.T) {
+		a := New(llm.Model{ID: "m1", Provider: "p"}, 0)
+		before := a.Context()
+
+		a.Wasted(key, wasted)
+
+		assert.Equal(t, wasted, a.Total())
+		assert.Equal(t, before.Used, a.Context().Used)
+	})
+
+	t.Run("zero_is_noop", func(t *testing.T) {
+		a := New(llm.Model{ID: "m1", Provider: "p"}, 0)
+
+		a.Wasted(key, llm.Usage{})
+
+		assert.Zero(t, a.Total().Input+a.Total().Output)
+	})
+
+	t.Run("child_rolls_up_spend_not_context", func(t *testing.T) {
+		parent := New(llm.Model{ID: "m1", Provider: "p"}, 0)
+		child := parent.Child()
+
+		child.Wasted(key, wasted)
+
+		assert.Equal(t, wasted, child.Total())
+		assert.Equal(t, wasted, parent.Total())
+		assert.Zero(t, parent.Context().Used)
+	})
+}
+
 func TestAccountingSetModelRebasesContext(t *testing.T) {
 	t.Parallel()
 
-	a := New(llm.Model{ID: "a", Provider: "p", ContextWindow: 40000})
+	a := New(llm.Model{ID: "a", Provider: "p", ContextWindow: 40000}, 0)
 
 	// accumulate an estimate, then switch models mid-session
 	a.Add(300)
 	assert.True(t, a.Context().Estimated)
 
 	b := llm.Model{ID: "b", Provider: "p", ContextWindow: 200000}
-	a.SetModel(b)
+	a.SetModel(b, 0)
 
 	cs := a.Context()
 	assert.Equal(t, b.ContextWindow, cs.Window) // window follows the new model
@@ -148,11 +185,11 @@ func TestAccountingSetModelRebasesContext(t *testing.T) {
 func TestAccountingComposeGrowsAndClears(t *testing.T) {
 	t.Parallel()
 
-	a := New(llm.Model{ID: "m1", Provider: "p"})
+	a := New(llm.Model{ID: "m1", Provider: "p"}, 0)
 
 	// composing text raises Used and marks it estimated, exactly once per buffer.
 	paste := strings.Repeat("x", 40000) // ~10k tokens of prose
-	a.SetCompose(EstimateText(paste, KindProse))
+	a.SetCompose(llmtokens.EstimateText(paste, llmtokens.KindProse))
 	cs := a.Context()
 	assert.True(t, cs.Estimated)
 	big := cs.Used
@@ -163,7 +200,7 @@ func TestAccountingComposeGrowsAndClears(t *testing.T) {
 	assert.Less(t, small, big)
 
 	// clearing (submit empties the editor -> empty text estimates to zero)
-	a.SetCompose(EstimateText("", KindProse))
+	a.SetCompose(llmtokens.EstimateText("", llmtokens.KindProse))
 	cs = a.Context()
 	assert.Zero(t, cs.Used)
 	assert.False(t, cs.Estimated)
@@ -175,7 +212,7 @@ func TestAccountingSetBase(t *testing.T) {
 	base := 1500
 
 	t.Run("base_before_exact", func(t *testing.T) {
-		a := New(llm.Model{ID: "m1", Provider: "p"})
+		a := New(llm.Model{ID: "m1", Provider: "p"}, 0)
 		// a fresh ledger owes the constant overhead (system prompt + tool schemas)
 		a.SetBase(base)
 		cs := a.Context()
@@ -189,7 +226,7 @@ func TestAccountingSetBase(t *testing.T) {
 	})
 
 	t.Run("exact_supersedes_base", func(t *testing.T) {
-		a := New(llm.Model{ID: "m1", Provider: "p"})
+		a := New(llm.Model{ID: "m1", Provider: "p"}, 0)
 		// an exact snapshot already includes system and schemas, so the base drops out
 		exact := 4000
 		a.SetBase(base)
@@ -198,7 +235,7 @@ func TestAccountingSetBase(t *testing.T) {
 	})
 
 	t.Run("set_replaces_not_adds", func(t *testing.T) {
-		a := New(llm.Model{ID: "m1", Provider: "p"})
+		a := New(llm.Model{ID: "m1", Provider: "p"}, 0)
 		a.SetBase(300)
 		first := a.Context().Used
 		a.SetBase(900)
@@ -207,7 +244,7 @@ func TestAccountingSetBase(t *testing.T) {
 	})
 
 	t.Run("reseed_reapplies_base", func(t *testing.T) {
-		a := New(llm.Model{ID: "m1", Provider: "p"})
+		a := New(llm.Model{ID: "m1", Provider: "p"}, 0)
 		exact := 5000
 		a.SetBase(900)
 		a.Partial(llm.Usage{Input: exact}) // promptExact set, base covered
@@ -221,7 +258,7 @@ func TestAccountingSetBase(t *testing.T) {
 	})
 
 	t.Run("base_readable", func(t *testing.T) {
-		a := New(llm.Model{ID: "m1", Provider: "p"})
+		a := New(llm.Model{ID: "m1", Provider: "p"}, 0)
 		assert.Zero(t, a.Base())
 		a.SetBase(base)
 		// mid-turn compaction reads this rather than Agent.BaseEstimate, which
@@ -237,7 +274,7 @@ func TestAccountingSetSubmit(t *testing.T) {
 	t.Parallel()
 
 	t.Run("submit_counts_once", func(t *testing.T) {
-		a := New(llm.Model{ID: "m1", Provider: "p"})
+		a := New(llm.Model{ID: "m1", Provider: "p"}, 0)
 
 		sub := 250
 		a.SetSubmit(sub)
@@ -248,7 +285,7 @@ func TestAccountingSetSubmit(t *testing.T) {
 	})
 
 	t.Run("cleared_on_delivery", func(t *testing.T) {
-		a := New(llm.Model{ID: "m1", Provider: "p"})
+		a := New(llm.Model{ID: "m1", Provider: "p"}, 0)
 
 		sub := 300
 		a.SetSubmit(sub)
@@ -263,7 +300,7 @@ func TestAccountingSetStaged(t *testing.T) {
 	t.Parallel()
 
 	t.Run("staged_counts_toward_context", func(t *testing.T) {
-		a := New(llm.Model{ID: "m1", Provider: "p"})
+		a := New(llm.Model{ID: "m1", Provider: "p"}, 0)
 
 		a.SetStaged(4000)
 		cs := a.Context()
@@ -272,7 +309,7 @@ func TestAccountingSetStaged(t *testing.T) {
 	})
 
 	t.Run("replaces_rather_than_accumulates", func(t *testing.T) {
-		a := New(llm.Model{ID: "m1", Provider: "p"})
+		a := New(llm.Model{ID: "m1", Provider: "p"}, 0)
 
 		a.SetStaged(4000)
 		a.SetStaged(900) // a second report supersedes the first
@@ -280,7 +317,7 @@ func TestAccountingSetStaged(t *testing.T) {
 	})
 
 	t.Run("cleared_on_flush", func(t *testing.T) {
-		a := New(llm.Model{ID: "m1", Provider: "p"})
+		a := New(llm.Model{ID: "m1", Provider: "p"}, 0)
 
 		a.SetStaged(900)
 		a.SetSubmit(900) // the flush hands the same results to the submission
@@ -307,17 +344,17 @@ func TestAccountingPreservesBuffer(t *testing.T) {
 		{"staged_reseed", func(a *Accounting) { a.SetStaged(700) },
 			func(a *Accounting) { a.Reseed(5000) }, 5700},
 		{"staged_set_model", func(a *Accounting) { a.SetStaged(700) },
-			func(a *Accounting) { a.SetModel(other) }, 700}, // context dropped, buffer kept
+			func(a *Accounting) { a.SetModel(other, 0) }, 700}, // context dropped, buffer kept
 		{"compose_rebase", func(a *Accounting) { a.SetCompose(700) },
 			func(a *Accounting) { a.Rebase(5000) }, 5700}, // exact count plus the buffer
 		{"compose_reseed", func(a *Accounting) { a.SetCompose(700) },
 			func(a *Accounting) { a.Reseed(5000) }, 5700}, // reseeded estimate plus it
 		{"compose_set_model", func(a *Accounting) { a.SetCompose(700) },
-			func(a *Accounting) { a.SetModel(other) }, 700},
+			func(a *Accounting) { a.SetModel(other, 0) }, 700},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			a := New(m)
+			a := New(m, 0)
 			a.Add(2000)
 			tc.set(a)
 			tc.op(a)
@@ -331,7 +368,7 @@ func TestAccountingPreservesBuffer(t *testing.T) {
 func TestAccountingReseedKeepsSpendResetsContext(t *testing.T) {
 	t.Parallel()
 
-	a := New(llm.Model{ID: "m1", Provider: "p", ContextWindow: 100000})
+	a := New(llm.Model{ID: "m1", Provider: "p", ContextWindow: 100000}, 0)
 	const key = "p/m1"
 
 	// a reported turn sets exact terms; prediction matches so the factor stays 1
@@ -353,7 +390,7 @@ func TestAccountingSpendCountsTotalOnly(t *testing.T) {
 	t.Parallel()
 
 	const key = "p/m1"
-	a := New(llm.Model{ID: "m1", Provider: "p", ContextWindow: 100000})
+	a := New(llm.Model{ID: "m1", Provider: "p", ContextWindow: 100000}, 0)
 	a.SetBase(400)
 	before := a.Context()
 
@@ -373,7 +410,7 @@ func TestAccountingOutputOnlyReport(t *testing.T) {
 	m := llm.Model{ID: "m1", Provider: "p", ContextWindow: 32000}
 
 	t.Run("single_turn", func(t *testing.T) {
-		a := New(m)
+		a := New(m, 0)
 		a.Response(m.Key(), llm.Usage{Input: 40000, Output: 500}, 40000, true)
 		a.Add(3000)
 		// a prompt-silent report keeps the prompt term and still counts its output
@@ -383,7 +420,7 @@ func TestAccountingOutputOnlyReport(t *testing.T) {
 	})
 
 	t.Run("across_turns", func(t *testing.T) {
-		a := New(m)
+		a := New(m, 0)
 		for range 3 {
 			a.Add(100)                                          // the user message
 			a.Response(m.Key(), llm.Usage{Output: 50}, 0, true) // provider reports output only
@@ -398,12 +435,12 @@ func TestAccountingReasoningStrippedByRetention(t *testing.T) {
 	m := llm.Model{ID: "m1", Provider: "p", ContextWindow: 32000}
 	u := llm.Usage{Input: 10000, Output: 4000, Reasoning: 3000}
 
-	kept := New(m)
+	kept := New(m, 0)
 	kept.Response(m.Key(), u, 10000, true)
 	assert.Equal(t, 14000, kept.Context().Used)
 
 	// under RetainNone the billed reasoning never rides in the next request
-	stripped := New(m)
+	stripped := New(m, 0)
 	stripped.Response(m.Key(), u, 10000, false)
 	assert.Equal(t, 11000, stripped.Context().Used)
 }
@@ -414,12 +451,12 @@ func TestAccountingSetWindowKeepsContext(t *testing.T) {
 	small := llm.Model{ID: "m1", Provider: "p", ContextWindow: 32000}
 	big := llm.Model{ID: "m2", Provider: "p", ContextWindow: 200000}
 
-	a := New(small)
+	a := New(small, 0)
 	a.Add(9000)
 	used := a.Context().Used
 	require.NotZero(t, used)
 
-	a.SetWindow(big) // reframes without dropping what was already measured
+	a.SetWindow(big, 0) // reframes without dropping what was already measured
 	cs := a.Context()
 	assert.Equal(t, used, cs.Used)
 	assert.Equal(t, 200000, cs.Window)
@@ -429,7 +466,7 @@ func TestAccountingRecordSpend(t *testing.T) {
 	t.Parallel()
 
 	m := llm.Model{ID: "m1", Provider: "p", ContextWindow: 32000}
-	a := New(m)
+	a := New(m, 0)
 	a.Add(4000)
 	before := a.Context()
 
@@ -449,7 +486,7 @@ func TestAccountingPartialSupersedesPriorOutput(t *testing.T) {
 	m := llm.Model{ID: "m1", Provider: "p", ContextWindow: 32000}
 
 	t.Run("input_snapshot_drops_prior_output", func(t *testing.T) {
-		a := New(m)
+		a := New(m, 0)
 		a.Response(m.Key(), llm.Usage{Input: 10000, Output: 4000}, 10000, true)
 		a.Add(200) // the next user prompt, estimated until the provider reports
 
@@ -461,7 +498,7 @@ func TestAccountingPartialSupersedesPriorOutput(t *testing.T) {
 	})
 
 	t.Run("live_keeps_growing_on_snapshot", func(t *testing.T) {
-		a := New(m)
+		a := New(m, 0)
 		a.Response(m.Key(), llm.Usage{Input: 10000, Output: 4000}, 10000, true)
 
 		// the streaming response itself never rides the reported prompt, so live
@@ -474,7 +511,7 @@ func TestAccountingPartialSupersedesPriorOutput(t *testing.T) {
 	})
 
 	t.Run("response_restores_output_after_snapshot", func(t *testing.T) {
-		a := New(m)
+		a := New(m, 0)
 		a.Response(m.Key(), llm.Usage{Input: 10000, Output: 4000}, 10000, true)
 		a.Partial(llm.Usage{Input: 14200})
 
@@ -484,7 +521,7 @@ func TestAccountingPartialSupersedesPriorOutput(t *testing.T) {
 	})
 
 	t.Run("output_only_snapshot_keeps_terms", func(t *testing.T) {
-		a := New(m)
+		a := New(m, 0)
 		a.Response(m.Key(), llm.Usage{Input: 10000, Output: 4000}, 10000, true)
 		a.Add(300)
 

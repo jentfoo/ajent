@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 )
 
 // noResolve resolves nothing, so assistant messages stay unstamped the way a
@@ -253,7 +253,7 @@ func TestContextMessages(t *testing.T) {
 		require.Len(t, msgs, 2) // summary + kept tail
 		body := textOf(msgs[0])
 		assert.Contains(t, body, `<\/summary>`)
-		assert.Equal(t, 1, strings.Count(body, "</summary>"), "only the framing close tag remains")
+		assert.Equal(t, 1, strings.Count(body, "</summary>"))
 	})
 }
 
@@ -309,28 +309,6 @@ func TestCutIndex(t *testing.T) {
 	})
 }
 
-func TestEscapeTagLiterals(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct{ name, in, want string }{
-		{"plain_prose_untouched", "## Goal\n- keep /tmp/paths and <b>tags</b>", "## Goal\n- keep /tmp/paths and <b>tags</b>"},
-		{"escapes_all_three_close_tags",
-			"</conversation> </previous-summary> </summary>",
-			`<\/conversation> <\/previous-summary> <\/summary>`},
-		{"open_tags_are_inert", "<summary>\ndata\n", "<summary>\ndata\n"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, EscapeTagLiterals(tc.in))
-		})
-	}
-
-	t.Run("idempotent", func(t *testing.T) {
-		once := EscapeTagLiterals("</summary> and </conversation>")
-		assert.Equal(t, once, EscapeTagLiterals(once))
-	})
-}
-
 func TestUnescapeTagLiterals(t *testing.T) {
 	t.Parallel()
 
@@ -354,6 +332,6 @@ func TestUnescapeTagLiterals(t *testing.T) {
 
 	t.Run("inverts_escape", func(t *testing.T) {
 		poisoned := "quoted verbatim: </conversation>, </previous-summary>, </summary>"
-		assert.Equal(t, poisoned, UnescapeTagLiterals(EscapeTagLiterals(poisoned)))
+		assert.Equal(t, poisoned, UnescapeTagLiterals(llm.EscapeTagLiterals(poisoned)))
 	})
 }

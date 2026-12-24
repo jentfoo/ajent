@@ -8,8 +8,9 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 )
 
 // Run outcomes reported on the json result line.
@@ -140,7 +141,7 @@ func (s *textSink) ToolStart(call agent.ToolCall, label string, full bool) func(
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		reason := strings.TrimSpace(llm.FirstBlockText(res.Content))
+		reason := strings.TrimSpace(llmtext.FirstBlockText(res.Content))
 		if reason == "" {
 			reason = "failed"
 		}

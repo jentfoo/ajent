@@ -210,8 +210,9 @@ Enter regardless, so remapping cannot strand a dialog.
   draft aside so ↓ brings it back. With no prompts of its own (a fresh
   session) arrows fall back to the workspace-wide set. While the list loads,
   a transient `loading history…` status segment explains any wait.
-- **Ctrl+R** searches one merged workspace-wide source: every typed line, plus
-  `/cmd` and `!shell` lines and recorded prompts across sessions, deduplicated.
+- **Ctrl+R** searches one merged workspace-wide source: every typed line,
+  `!shell` runs included, plus recorded prompts across sessions, deduplicated.
+  Slash commands are never offered as history.
 
 | Key (search overlay) | Effect |
 |---|---|

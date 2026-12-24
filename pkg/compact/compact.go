@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/llm/loop"
 	"github.com/jentfoo/ajent/pkg/session"
-	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
 // Options configures one compaction pass over a branch.
@@ -19,8 +19,12 @@ type Options struct {
 	Base         int                             // fixed request overhead (system block + tool schemas), added to every measure
 	Resolve      func(string) (llm.Model, error) // model-key lookup for origin stamps, always wired
 	MinSteps     int                             // recent steps kept verbatim however large, 0 uses defaultMinSteps
-	// VerbatimTokens caps the band past that floor. 0 uses a tenth of the compaction point.
+	// VerbatimTokens caps the band past that floor. 0 uses a tenth of CompactAt.
 	VerbatimTokens int
+	// CompactAt is the resolved compaction point for this run's model: a fraction
+	// of it sizes the verbatim band and the summariser budget, and zero (an unknown
+	// window) leaves both at their floors.
+	CompactAt int
 }
 
 const (
@@ -38,6 +42,9 @@ type Result struct {
 	Before           int // estimated tokens the next request carries now
 	After            int // estimated tokens it will carry once this plan is recorded
 	Reduce           session.Reduce
+	// Head is the user message the checkpoint replays ahead of the kept band,
+	// shaped by loop.SummaryHead. Zero when no prompt was preserved.
+	Head llm.Message
 	// Warnings name defects in what was recorded that did not fail the run.
 	Warnings []string
 }
@@ -53,7 +60,7 @@ type RunPrompt func(ctx context.Context, run llm.Request) (string, error)
 // nothing worth doing changed. With a damaged prior checkpoint a decline is an
 // error instead, since a nil result carries no warning.
 func Compact(ctx context.Context, branch []session.Entry, model llm.Model, run RunPrompt, opts Options) (*Result, error) {
-	minSteps, verbatimTokens := resolveVerbatim(model, opts)
+	minSteps, verbatimTokens := resolveVerbatim(opts)
 
 	// the baseline is the effective current context, not the raw branch: a prior
 	// compaction already folded part of it away. A damaged one degrades below to the
@@ -118,8 +125,15 @@ func Compact(ctx context.Context, branch []session.Entry, model llm.Model, run R
 		return nil, err
 	}
 
+	// the span as messages plus which of them were injected context, so the head
+	// counts prompts and not Input.Before reads
+	older, injected := view.span(priorCut, band)
+	head := loop.SummaryHead(older, summary, loop.HeadOptions{
+		IsPrompt: func(i int, _ llm.Message) bool { return !injected[i] },
+	})
+
 	res := &Result{
-		Before: before, Summary: summary, FirstKeptEntryID: firstKept,
+		Before: before, Summary: summary, FirstKeptEntryID: firstKept, Head: head,
 		// the recorded plan is inert by construction, so it carries only what the
 		// notice needs, claiming stub work here would describe context that never changed
 		Reduce: session.Reduce{Stats: session.Stats{Summarized: nsum}},
@@ -132,7 +146,7 @@ func Compact(ctx context.Context, branch []session.Entry, model llm.Model, run R
 	if miss := missingSections(summary); len(miss) > 0 {
 		res.Warnings = append(res.Warnings, "summary is missing required sections: "+strings.Join(miss, ", "))
 	}
-	cd := session.CompactionData{Summary: summary, FirstKeptEntryID: firstKept, Reduce: &res.Reduce}
+	cd := session.CompactionData{Summary: summary, FirstKeptEntryID: firstKept, Reduce: &res.Reduce, Head: head}
 	res.After = tokensFor(branch, cd, model, opts.Retain, opts.Base, opts.Resolve)
 	if res.After < res.Before { // the plan must measurably shrink the next request
 		return res, nil
@@ -141,9 +155,9 @@ func Compact(ctx context.Context, branch []session.Entry, model llm.Model, run R
 }
 
 // resolveVerbatim returns the band bounds: opts' overrides when set, else two
-// steps and a tenth of the model's compaction point. Every trigger uses the same
-// band. A manual run is not an instruction to keep less recent work.
-func resolveVerbatim(model llm.Model, opts Options) (steps, budget int) {
+// steps and a tenth of the compaction point. Every trigger uses the same band.
+// A manual run is not an instruction to keep less recent work.
+func resolveVerbatim(opts Options) (steps, budget int) {
 	steps = min(opts.MinSteps, maxVerbatimSteps)
 	if steps <= 0 {
 		steps = defaultMinSteps
@@ -151,7 +165,7 @@ func resolveVerbatim(model llm.Model, opts Options) (steps, budget int) {
 	budget = opts.VerbatimTokens
 	if budget <= 0 {
 		// CompactAt is 0 on an unknown window, which would leave the band unbounded
-		budget = max(minVerbatimTokens, tokens.CompactAt(model)/defaultVerbatimDivisor)
+		budget = max(minVerbatimTokens, opts.CompactAt/defaultVerbatimDivisor)
 	}
 	return steps, budget
 }

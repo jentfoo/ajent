@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
@@ -59,7 +59,7 @@ func TestControlStreamParity(t *testing.T) {
 	c.hello()
 
 	calls := &streamCallSink{}
-	st := &agent.State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"})}
+	st := &agent.State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 	prov := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
 		{Events: richToolTurn()},
 		{Events: textTurn("all done")},
@@ -110,7 +110,7 @@ func TestControlStreamParity(t *testing.T) {
 func TestCtlStreamSinkToolOutputSkipsUnwatched(t *testing.T) {
 	t.Parallel()
 
-	hub := newSessionHub(hubDeps{acct: tokens.New(llm.Model{})})
+	hub := newSessionHub(hubDeps{acct: tokens.New(llm.Model{}, 0)})
 	sink := &ctlStreamSink{hub: hub}
 
 	sink.ToolOutput("c1", "unseen delta")

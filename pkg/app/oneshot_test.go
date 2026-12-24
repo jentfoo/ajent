@@ -15,11 +15,13 @@ import (
 
 	"github.com/go-analyze/bulk"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
-	"github.com/jentfoo/ajent/pkg/permit"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tools"
 )
@@ -137,28 +139,9 @@ func TestHeadlessTools(t *testing.T) {
 	})
 }
 
-func TestScopeBarrierMode(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		scope ToolScope
-		mode  permit.Mode
-		ok    bool
-	}{
-		{ToolScopeDefault, 0, false}, // value ignored: caller keeps its default
-		{ToolScopeAllowAll, permit.ModeAllowAll, true},
-		{ToolScopeReadOnly, permit.ModeAuto, true},
-		{ToolScopeAuto, permit.ModeAuto, true},
-		{ToolScopeAutoWrite, permit.ModeAutoWrite, true},
-		{ToolScopeNone, 0, false}, // no tools exist, the configured headless default stands
-	}
-	for _, tc := range tests {
-		m, ok := tc.scope.barrierMode()
-		assert.Equal(t, tc.mode, m)
-		assert.Equal(t, tc.ok, ok)
-	}
-}
-
+// TestHeadlessOutcome pins the scripting contract: exit codes and the json
+// status a `-p` consumer reads, including the precedence of error over
+// aborted over an empty answer.
 func TestHeadlessOutcome(t *testing.T) {
 	t.Parallel()
 
@@ -195,7 +178,7 @@ func TestFinalAnswer(t *testing.T) {
 			llm.Text(llm.RoleUser, "again"),
 			llm.Text(llm.RoleAssistant, "second"),
 		}
-		assert.Equal(t, "second", llm.FinalAnswer(msgs))
+		assert.Equal(t, "second", llmtext.FinalAnswer(msgs))
 	})
 
 	t.Run("joins_text_blocks", func(t *testing.T) {
@@ -205,12 +188,12 @@ func TestFinalAnswer(t *testing.T) {
 			llm.TextBlock{Text: " "},
 			llm.TextBlock{Text: "two"},
 		}}}
-		assert.Equal(t, "one\ntwo", llm.FinalAnswer(msgs))
+		assert.Equal(t, "one\ntwo", llmtext.FinalAnswer(msgs))
 	})
 
 	t.Run("no_assistant_message", func(t *testing.T) {
-		assert.Empty(t, llm.FinalAnswer(nil))
-		assert.Empty(t, llm.FinalAnswer([]llm.Message{llm.Text(llm.RoleUser, "hi")}))
+		assert.Empty(t, llmtext.FinalAnswer(nil))
+		assert.Empty(t, llmtext.FinalAnswer([]llm.Message{llm.Text(llm.RoleUser, "hi")}))
 	})
 }
 
@@ -245,7 +228,7 @@ func headlessHarness(t *testing.T, o HeadlessOptions, projectCfg string, turns [
 	}
 
 	o.Set = loadTestConfig(t)
-	o.Reg, _ = llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+	o.Reg, _ = registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 	if o.Active.ID == "" {
 		o.Active = llm.Model{Provider: "p", ID: "m", ContextWindow: 100000}
 	}
@@ -312,6 +295,20 @@ func TestRunHeadless(t *testing.T) {
 			[]llm.ScriptedTurn{{Events: textTurn("all done")}})
 		assert.Equal(t, ExitOK, code)
 		assert.Equal(t, "all done\n"+wantResumeHint(newestSessionLabel(t)), out)
+	})
+
+	// a refusal or content-filter stop is an error turn, not a silent empty one:
+	// exit 2 with the provider's reason on stderr and status error in json
+	t.Run("refusal_stop_exits_error", func(t *testing.T) {
+		refused := []llm.Event{
+			{Type: llm.EventTextStart, Index: 0},
+			{Type: llm.EventTextDelta, Index: 0, Text: "partial"},
+			{Type: llm.EventDone, StopReason: llm.StopIncomplete, StopRaw: "content_filter"},
+		}
+		code, _, errw := headlessHarness(t, HeadlessOptions{Prompt: "hi", Output: OutputText}, "",
+			[]llm.ScriptedTurn{{Events: refused}})
+		assert.Equal(t, ExitTurn, code)
+		assert.Contains(t, errw, "incomplete stop (content_filter)")
 	})
 
 	// an allow verdict from the classifier runs the call with no dialog
@@ -526,7 +523,7 @@ func TestRunHeadless(t *testing.T) {
 		t.Setenv("AJENT_HOME", t.TempDir())
 		set, _, err := config.Load(config.Options{Workspace: config.Cwd()})
 		require.NoError(t, err)
-		reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+		reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 		model := llm.Model{Provider: "p", ID: "m", ContextWindow: 100000}
 
 		run := func(prompt string, mode ResumeMode, turns []llm.ScriptedTurn) (int, string) {
@@ -669,7 +666,7 @@ func TestRunHeadless(t *testing.T) {
 
 		set, _, err := config.Load(config.Options{Workspace: config.Cwd()})
 		require.NoError(t, err)
-		reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+		reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 		sp := &llm.ScriptedProvider{ProviderName: "p",
 			Turns: []llm.ScriptedTurn{{Events: textTurn("package a")}}}
 
@@ -703,7 +700,7 @@ func TestRunHeadless(t *testing.T) {
 		t.Setenv("AJENT_HOME", t.TempDir())
 		set, _, err := config.Load(config.Options{Workspace: config.Cwd()})
 		require.NoError(t, err)
-		reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+		reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 		model := llm.Model{Provider: "p", ID: "m", ContextWindow: 100000}
 
 		run := func(prompt string, mode ResumeMode, turns []llm.ScriptedTurn) *llm.ScriptedProvider {
@@ -742,7 +739,7 @@ func TestRunHeadless(t *testing.T) {
 		t.Setenv("AJENT_HOME", t.TempDir())
 		set, _, err := config.Load(config.Options{Workspace: config.Cwd()})
 		require.NoError(t, err)
-		reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+		reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 		model := llm.Model{Provider: "p", ID: "m", ContextWindow: 100000}
 
 		run := func(prompt string, turns []llm.ScriptedTurn) *llm.ScriptedProvider {
@@ -788,7 +785,7 @@ func TestRunHeadless(t *testing.T) {
 		t.Setenv("AJENT_HOME", t.TempDir())
 		set, _, err := config.Load(config.Options{Workspace: config.Cwd()})
 		require.NoError(t, err)
-		reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+		reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 		model := llm.Model{Provider: "p", ID: "m", ContextWindow: 100000}
 
 		sp := &llm.ScriptedProvider{ProviderName: "p", Turns: []llm.ScriptedTurn{{Events: textTurn("answer")}}}
@@ -824,7 +821,7 @@ func TestRunHeadless(t *testing.T) {
 		t.Setenv("AJENT_HOME", t.TempDir())
 		set, _, err := config.Load(config.Options{Workspace: config.Cwd()})
 		require.NoError(t, err)
-		reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+		reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 		model := llm.Model{Provider: "p", ID: "m", ContextWindow: 100000}
 
 		sp := &llm.ScriptedProvider{ProviderName: "p", Turns: []llm.ScriptedTurn{{Events: textTurn("answer")}}}
@@ -851,7 +848,7 @@ func TestRunHeadless(t *testing.T) {
 		t.Setenv("AJENT_HOME", t.TempDir())
 		set, _, err := config.Load(config.Options{Workspace: config.Cwd()})
 		require.NoError(t, err)
-		reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+		reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 
 		var out, errw bytes.Buffer
 		code := RunHeadless(HeadlessOptions{
@@ -878,7 +875,7 @@ func TestRunHeadlessControl(t *testing.T) {
 			[]byte(`{"control": {"oneshot": true}}`), 0o600))
 
 		set := loadTestConfig(t)
-		reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+		reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 		sp := &llm.ScriptedProvider{ProviderName: "p", Turns: []llm.ScriptedTurn{
 			{Events: textAndCallTurn("working", "t1", "bash",
 				`{"command":"`+controlHoldCommand+`"}`)},

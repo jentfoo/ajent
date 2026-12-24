@@ -28,7 +28,8 @@ version negotiation, OAuth) is delegated to mcp-go, and what ajent owns is the
 boundary.
 
 - **`pkg/mcp ↛ pkg/tools`, `pkg/tui`, `pkg/command`, `pkg/refs`.** It imports
-  only `agent`, `config`, `llm` and mcp-go. Everything it needs from the registry,
+  only `agent`, `config`, `paths`, `strutil`, `llmtext`, `version`, `llm`
+  and mcp-go. Everything it needs from the registry,
   front end or command layer arrives as narrow interfaces supplied by `pkg/app`.
   This keeps the dependency isolated so the library can be replaced behind one seam.
 - **mcp-go wire types never escape `pkg/mcp`.** The bridge emits our own

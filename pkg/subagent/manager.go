@@ -13,8 +13,8 @@ import (
 
 	"github.com/go-analyze/bulk"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
@@ -32,11 +32,16 @@ const (
 // Model, Reasoning, Parent, Notice, Deliver and Tools are required (a nil Root
 // panics). Activity, Status and Tally are optional.
 type Options struct {
-	Provider            func(llm.Model) (llm.Provider, error)
-	Model               func() llm.Model           // configured child model, else the session's
-	Reasoning           func() llm.ReasoningConfig // inherited from the parent
-	Parent              func() *tokens.Accounting  // parent ledger, one child per job
-	Tools               ToolSource                 // parent registry view a child's read-only set filters
+	Provider  func(llm.Model) (llm.Provider, error)
+	Model     func() llm.Model           // configured child model, else the session's
+	Reasoning func() llm.ReasoningConfig // inherited from the parent
+	// HideThinking and CompactAt carry the parent's presentation gate and resolve a
+	// child model's compaction point. Nil reads as shown-thinking / never-trigger,
+	// so test wirings stay minimal.
+	HideThinking        func() bool
+	CompactAt           func(llm.Model) int
+	Parent              func() *tokens.Accounting // parent ledger, one child per job
+	Tools               ToolSource                // parent registry view a child's read-only set filters
 	Env                 agent.Environment
 	ProjectInstructions func() []agent.ProjectInstruction // re-read by /reload, so it is resolved per job
 

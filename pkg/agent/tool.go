@@ -2,9 +2,12 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"io"
+	"sync"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/llm/loop"
 )
 
 // ExecutionMode is whether a tool may run alongside others in one batch.
@@ -51,4 +54,136 @@ type ToolSet interface {
 // order. A ToolSet whose guard chain may ask implements this to keep them in lockstep.
 type Serializer interface {
 	MustSerialize(calls []ToolCall) bool
+}
+
+// LoopTools adapts a ToolSet into loop.Tools for one turn, each Handler running
+// its tool's Execute with display streamed to sink. dones holds the tool headers
+// PlanBatch committed and is safe for concurrent use.
+func LoopTools(ts ToolSet, sink Sink, dones *headerDones) []loop.Tool {
+	if ts == nil {
+		return nil
+	}
+	names := ts.Names()
+	out := make([]loop.Tool, 0, len(names))
+	for _, name := range names {
+		tool, ok := ts.Get(name)
+		if !ok {
+			continue
+		}
+		schema := tool.Schema()
+		out = append(out, loop.Tool{
+			Name:        tool.Name(),
+			Description: tool.Description(),
+			Parameters:  schema.Parameters,
+			Deferred:    schema.Deferred,
+			Grammar:     schema.Grammar,
+			Parallel:    tool.Mode() == ModeParallel,
+			Handler: func(ctx context.Context, call loop.Call) (loop.Result, error) {
+				return runLoopTool(ctx, sink, dones, tool, call)
+			},
+		})
+	}
+	return out
+}
+
+// runLoopTool executes one model-requested call through the tool set.
+func runLoopTool(ctx context.Context, sink Sink, dones *headerDones, tool Tool, tc loop.Call) (loop.Result, error) {
+	out := NewOutput(sink, tc.ID)
+	done := dones.take(tc.ID) // nil for a serial batch or a synthetic
+	if done == nil {
+		done = sink.ToolStart(tc, tool.Label(tc), false)
+	}
+	res, err, fault := RecoverTool(ctx, done, sink, tc, func() (ToolResult, error) {
+		return tool.Execute(ctx, tc, out)
+	})
+	if fault {
+		return loop.Result{
+			Content: res.Content, Display: res.Display, IsError: true,
+			AddedToolNames: res.AddedToolNames,
+		}, nil
+	}
+	if err != nil && !res.IsError {
+		res.IsError = true
+	}
+	// a tool that only propagates the abort reads as the interrupt, not transport noise;
+	// other empty error content rides to the kernel, which fills it with err.Error()
+	canceled := ctx.Err() != nil && errors.Is(err, context.Canceled)
+	if canceled && res.IsError {
+		mark := llm.TextBlock{Text: InterruptedText}
+		switch {
+		case len(res.Content) == 0:
+			res.Content = llm.BlockList{mark}
+		case len(res.Content) == 1:
+			if tb, ok := res.Content[0].(llm.TextBlock); ok && tb.Text == "" {
+				res.Content[0] = mark
+			}
+		}
+	} else if res.IsError && err != nil && len(res.Content) == 1 {
+		// a single empty TextBlock is ajent's ToolResult shape for nothing to say
+		if tb, ok := res.Content[0].(llm.TextBlock); ok && tb.Text == "" {
+			tb.Text = err.Error()
+			res.Content[0] = tb
+		}
+	}
+	done(res)
+	return loop.Result{
+		Content: res.Content, Display: res.Display, IsError: res.IsError,
+		EndTurn: res.EndTurn, AddedToolNames: res.AddedToolNames,
+	}, err
+}
+
+// headerDones holds the tool headers committed before a concurrent batch
+// launched, keyed by call id. Workers take theirs, Append closes the leftovers
+// for synthetic results, and a missed close would strand a TUI row. A committed
+// header always closes: the Handler that took it returns before the step does.
+type headerDones struct {
+	mu sync.Mutex
+	m  map[string]func(ToolResult)
+}
+
+func newHeaderDones() *headerDones {
+	return &headerDones{m: make(map[string]func(ToolResult))}
+}
+
+// put records the header hook opened for id.
+func (h *headerDones) put(id string, done func(ToolResult)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if h.m == nil {
+		h.m = make(map[string]func(ToolResult))
+	}
+	h.m[id] = done
+}
+
+// take removes and returns the header hook for id, nil when none is open.
+func (h *headerDones) take(id string) func(ToolResult) {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	done, ok := h.m[id]
+	if ok {
+		delete(h.m, id)
+	}
+	return done
+}
+
+// closeFor closes every header a results message answers synthetically, with the
+// block's own content so the row reads like the transcript.
+func (h *headerDones) closeFor(msg llm.Message) {
+	if h == nil {
+		return
+	}
+	for _, b := range msg.Content {
+		tr, ok := b.(llm.ToolResultBlock)
+		if !ok {
+			continue
+		}
+		if done := h.take(tr.CallID); done != nil {
+			done(ToolResult{Content: tr.Content, Display: tr.Display, IsError: tr.IsError})
+		}
+	}
 }

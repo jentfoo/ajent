@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 )
 
 // wellFormed reports whether every tool call in messages carries a matching result.
@@ -189,56 +189,4 @@ func TestInterrupt(t *testing.T) {
 		require.NoError(t, a.Prompt(t.Context(), Input{Text: "x"}))
 		assert.Equal(t, []string{"ok"}, assistantTexts(a.state.Messages))
 	})
-}
-
-func TestAbortResults(t *testing.T) {
-	t.Parallel()
-
-	call := func(id string) llm.Block { return llm.ToolCallBlock{ID: id, Name: "bash"} }
-
-	t.Run("real_results_preserve_call_order", func(t *testing.T) {
-		// completion order c2 then c1 must come back in call order
-		out := abortResults(llm.Message{Content: llm.BlockList{
-			call("c1"), call("c2"),
-		}}, []llm.ToolResultBlock{{CallID: "c2"}, {CallID: "c1"}}, InterruptedText)
-		assert.Equal(t, []string{"c1", "c2"}, resultIDs(out))
-	})
-
-	t.Run("missing_call_gets_synthetic_error", func(t *testing.T) {
-		out := abortResults(llm.Message{Content: llm.BlockList{
-			call("c1"), call("c2"),
-		}}, []llm.ToolResultBlock{{CallID: "c2"}}, InterruptedText)
-		require.Len(t, out, 2) // both calls filled in
-		assert.Equal(t, "c1", out[0].CallID)
-		assert.True(t, out[0].IsError)
-		tb := out[0].Content[0].(llm.TextBlock)
-		assert.Equal(t, InterruptedText, tb.Text)
-	})
-
-	t.Run("fill_carries_caller_text", func(t *testing.T) {
-		out := abortResults(llm.Message{Content: llm.BlockList{
-			call("c1"),
-		}}, nil, StepLimitText)
-		require.Len(t, out, 1)
-		assert.True(t, out[0].IsError)
-		tb := out[0].Content[0].(llm.TextBlock)
-		assert.Equal(t, StepLimitText, tb.Text)
-	})
-
-	t.Run("empty_call_id_result_ignored", func(t *testing.T) {
-		out := abortResults(llm.Message{Content: llm.BlockList{
-			call("c1"),
-		}}, []llm.ToolResultBlock{{CallID: ""}}, InterruptedText)
-		require.Len(t, out, 1)
-		assert.True(t, out[0].IsError) // the empty-id result was not matched
-	})
-}
-
-// resultIDs extracts call ids in order for assertions.
-func resultIDs(blocks []llm.ToolResultBlock) []string {
-	out := make([]string, len(blocks))
-	for i, b := range blocks {
-		out[i] = b.CallID
-	}
-	return out
 }

@@ -7,8 +7,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 )
 
 // newPinnedConsole builds the fake console under a pinned empty home, so row
@@ -68,6 +70,15 @@ func TestSettingRows(t *testing.T) {
 		assert.JSONEq(t, "4000", string(limits.Value))
 	})
 
+	t.Run("retain_row_renders_zero_as_default", func(t *testing.T) {
+		// the flavor default lives in caps, so the zero policy reads as "default"
+		c := newPinnedConsole(t)
+		rows := SettingRows(c)
+		retain := rowByKey(t, rows, "reasoning.retain")
+		assert.JSONEq(t, `"default"`, string(retain.Value))
+		assert.Equal(t, []string{"default", "none", "lastTurn", "wholeTurn", "all"}, retainPolicies)
+	})
+
 	t.Run("model_row_reports_active_when_unset", func(t *testing.T) {
 		c := newPinnedConsole(t)
 		rows := SettingRows(c)
@@ -79,10 +90,10 @@ func TestSettingRows(t *testing.T) {
 	t.Run("unavailable_rows_carry_reason", func(t *testing.T) {
 		c := newPinnedConsole(t)
 		// a model offering a single reasoning level grays the level row
-		file := llm.File{Providers: map[string]llm.ProviderConfig{
-			"p": {Models: []llm.ModelConfig{{ID: "solo"}}},
+		file := llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{
+			"p": {Models: []llmconfig.ModelConfig{{ID: "solo"}}},
 		}}
-		reg, _ := llm.NewRegistry(file, nil, llm.RegistryOptions{Env: func(string) string { return "" }})
+		reg, _ := registry.NewRegistry(file, nil, registry.RegistryOptions{Env: func(string) string { return "" }})
 		c.models = reg
 		c.state.Model = reg.Active()
 
@@ -165,6 +176,20 @@ func TestSetSetting(t *testing.T) {
 		require.ErrorIs(t, err, llm.ErrUnknownModel)
 	})
 
+	t.Run("model_suffix_applies", func(t *testing.T) {
+		// a settings model resolves through the same ladder as /model, so a unique
+		// suffix applies and an ambiguous one is refused naming both candidates
+		c := newFakeConsole(t)
+		_, err := SetSetting(c, "model", json.RawMessage(`"eta"`), "")
+		require.NoError(t, err)
+		assert.Equal(t, "test/beta", c.setModel.Key())
+
+		_, err = SetSetting(c, "model", json.RawMessage(`"t"`), "")
+		var amb *llm.ErrAmbiguousModel
+		require.ErrorAs(t, err, &amb)
+		assert.ElementsMatch(t, []string{"test/alpha", "test/beta"}, amb.Candidates)
+	})
+
 	t.Run("subagent_model_must_resolve", func(t *testing.T) {
 		c := newFakeConsole(t)
 		_, err := SetSetting(c, "subagent.model", json.RawMessage(`"beta"`), "")
@@ -189,7 +214,7 @@ func TestSetSetting(t *testing.T) {
 
 		_, err = SetSetting(c, "reasoning.hide", json.RawMessage("true"), "")
 		require.NoError(t, err)
-		assert.True(t, c.state.Reasoning.Hide)
+		assert.True(t, c.state.HideThinking)
 	})
 
 	t.Run("unavailable_row_refuses", func(t *testing.T) {
@@ -198,6 +223,18 @@ func TestSetSetting(t *testing.T) {
 		_, err := SetSetting(c, "tools.enabled", json.RawMessage(`["read"]`), "")
 		require.ErrorIs(t, err, ErrSettingUnavailable)
 		assert.Contains(t, err.Error(), "no tools registered")
+	})
+
+	t.Run("reasoning_default_rejected", func(t *testing.T) {
+		// the module parses "default" as its no-directive zero; ajent always sends
+		// a level, so the row refuses it like any unsupported name
+		for _, name := range []string{`"default"`, `"unset"`} {
+			c := newFakeConsole(t)
+			_, err := SetSetting(c, "reasoning.level", json.RawMessage(name), "")
+			require.ErrorContains(t, err, "reasoning level must be one of", name)
+			assert.Equal(t, llm.LevelMedium, c.state.Reasoning.Level, name)
+			assert.Empty(t, c.settings.SessionOverrides(), name)
+		}
 	})
 
 	t.Run("tools_row_applies_through_toolset", func(t *testing.T) {

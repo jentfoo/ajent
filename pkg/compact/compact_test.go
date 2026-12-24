@@ -2,6 +2,7 @@ package compact
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
@@ -11,7 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/session"
 )
 
@@ -173,7 +175,7 @@ func TestCompactVerbatimBand(t *testing.T) {
 		for _, m := range msgs[1:] { // msgs[0] is the summary
 			for _, b := range m.Content {
 				if tr, ok := b.(llm.ToolResultBlock); ok {
-					assert.Equal(t, body, llm.FirstBlockText(tr.Content))
+					assert.Equal(t, body, llmtext.FirstBlockText(tr.Content))
 				}
 			}
 		}
@@ -403,27 +405,235 @@ func TestCompactRecompaction(t *testing.T) {
 func TestResolveVerbatim(t *testing.T) {
 	t.Parallel()
 
-	model := llm.Model{Provider: "test", ID: "m", ContextWindow: 200000} // compacts at 160k
-
 	t.Run("defaults_to_two_steps_and_a_tenth", func(t *testing.T) {
-		steps, tok := resolveVerbatim(model, Options{})
+		steps, tok := resolveVerbatim(Options{CompactAt: 160000})
 		assert.Equal(t, 2, steps)
 		assert.Equal(t, 16000, tok)
 	})
 
 	t.Run("unknown_window_still_bounds", func(t *testing.T) {
-		_, tok := resolveVerbatim(llm.Model{Provider: "test", ID: "m"}, Options{})
+		_, tok := resolveVerbatim(Options{})
 		assert.Equal(t, minVerbatimTokens, tok)
 	})
 
 	t.Run("options_win", func(t *testing.T) {
-		steps, tok := resolveVerbatim(model, Options{MinSteps: 5, VerbatimTokens: 99})
+		steps, tok := resolveVerbatim(Options{CompactAt: 160000, MinSteps: 5, VerbatimTokens: 99})
 		assert.Equal(t, 5, steps)
 		assert.Equal(t, 99, tok)
 	})
 
 	t.Run("min_steps_clamped_to_eight", func(t *testing.T) {
-		steps, _ := resolveVerbatim(model, Options{MinSteps: 100})
+		steps, _ := resolveVerbatim(Options{CompactAt: 160000, MinSteps: 100})
 		assert.Equal(t, maxVerbatimSteps, steps)
 	})
+}
+
+func TestHeadShape(t *testing.T) {
+	t.Parallel()
+
+	model := llm.Model{Provider: "test", ID: "m", ContextWindow: 8000, MaxOutput: 100}
+	run := func(context.Context, llm.Request) (string, error) { return sectionedGoal("fold it"), nil }
+	opts := Options{MinSteps: 1, VerbatimTokens: 1, Resolve: noResolve}
+
+	fold := func(t *testing.T, branch []session.Entry) *Result {
+		t.Helper()
+		res, err := Compact(t.Context(), branch, model, run, opts)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		return res
+	}
+
+	big := strings.Repeat("detail ", 400)
+
+	t.Run("one_real_prompt", func(t *testing.T) {
+		branch := []session.Entry{
+			userText("p1", "the one ask "+big),
+			assistText("a1", "working "+big),
+			callMsg("c1", "call1", "bash", ""),
+			resultMsg("r1", "call1", "output one", false),
+			callMsg("c2", "call2", "bash", ""),
+			resultMsg("r2", "call2", "output two", false),
+		}
+		res := fold(t, branch)
+		assert.True(t, strings.HasPrefix(res.Head.Text(), "the one ask"))
+		assert.Equal(t, llm.RoleUser, res.Head.Role)
+	})
+
+	t.Run("injected_context_not_counted", func(t *testing.T) {
+		branch := []session.Entry{
+			injectedText("ctx", "system context"),
+			userText("p1", "the one ask "+big),
+			assistText("a1", "working "+big),
+			callMsg("c1", "call1", "bash", ""),
+			resultMsg("r1", "call1", "output one", false),
+			callMsg("c2", "call2", "bash", ""),
+			resultMsg("r2", "call2", "output two", false),
+		}
+		res := fold(t, branch)
+		assert.True(t, strings.HasPrefix(res.Head.Text(), "the one ask"))
+	})
+
+	t.Run("two_prompts_replace", func(t *testing.T) {
+		branch := []session.Entry{
+			userText("p1", "ask one "+big),
+			callMsg("c1", "call1", "bash", ""),
+			resultMsg("r1", "call1", "output one "+big, false),
+			userText("p2", "ask two "+big),
+			callMsg("c2", "call2", "bash", ""),
+			resultMsg("r2", "call2", "output two", false),
+			callMsg("c3", "call3", "bash", ""),
+			resultMsg("r3", "call3", "output three", false),
+		}
+		res := fold(t, branch)
+		assert.False(t, strings.HasPrefix(res.Head.Text(), "ask one"))
+		assert.True(t, strings.HasPrefix(res.Head.Text(),
+			"The conversation history before this point was compacted"))
+	})
+}
+
+func TestFixtureCompact(t *testing.T) {
+	t.Parallel()
+
+	model := fixtureCompactModel()
+
+	t.Run("span_stubs_find_the_redundancy", func(t *testing.T) {
+		branch := loadFixtureBranch(t, "tools.jsonl")
+
+		stubs := spanStubs(branch, 0, len(branch), "/w")
+		texts := stubTexts(stubs)
+
+		// each rule names itself, so one breaking cannot hide behind another that
+		// happens to keep the count up
+		assert.Contains(t, texts, supersededReadMarker)
+		assert.Contains(t, texts, supersededEditMarker)
+		assert.True(t, slices.ContainsFunc(texts, func(s string) bool {
+			return strings.Contains(s, "exit 1: undefined: Foo")
+		}))
+
+		// the fixture closes with seven byte-identical grep results
+		var dups int
+		for _, txt := range texts {
+			if txt == dupMarker {
+				dups++
+			}
+		}
+		assert.Equal(t, 6, dups)
+	})
+
+	t.Run("plan_replays_to_the_measured_size", func(t *testing.T) {
+		branch := loadFixtureBranch(t, "tools.jsonl")
+
+		opts := Options{Cwd: "/w", Retain: llm.RetainAll, Resolve: fixtureResolver()}
+		res, err := Compact(t.Context(), branch, model, summaryRun(sectionedGoal("tidy the parser")), opts)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		assert.Less(t, res.After, res.Before)
+
+		// the recorded plan, replayed through assembly with the same resolver, must
+		// measure what was promised: a measured saving is the saving the request gets.
+		cd := session.CompactionData{
+			Summary: res.Summary, FirstKeptEntryID: res.FirstKeptEntryID, Reduce: &res.Reduce,
+		}
+		assert.Equal(t, res.After, tokensFor(branch, cd, model, opts.Retain, 0, fixtureResolver()))
+	})
+
+	t.Run("summary_leads_the_rebuilt_context", func(t *testing.T) {
+		branch := loadFixtureBranch(t, "tools.jsonl")
+
+		var prompted bool
+		run := func(_ context.Context, _ llm.Request) (string, error) {
+			prompted = true
+			return sectionedGoal("tidy the parser"), nil
+		}
+		res, err := Compact(t.Context(), branch, model, run, Options{Cwd: "/w", Resolve: fixtureResolver()})
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.True(t, prompted)
+
+		msgs := mustMsgs(t, branch, session.CompactionData{
+			Summary: res.Summary, FirstKeptEntryID: res.FirstKeptEntryID, Reduce: &res.Reduce,
+		})
+		require.NotEmpty(t, msgs)
+		assert.Contains(t, textOf(msgs[0]), "tidy the parser")
+		assert.Less(t, len(msgs), 33)
+	})
+
+	t.Run("recompaction_keeps_the_prior_cut", func(t *testing.T) {
+		branch := loadFixtureBranch(t, "tools.jsonl")
+		opts := Options{Cwd: "/w", Retain: llm.RetainAll, Resolve: fixtureResolver()}
+		run := summaryRun(sectionedGoal("tidy the parser"))
+
+		first, err := Compact(t.Context(), branch, model, run, opts)
+		require.NoError(t, err)
+		require.NotNil(t, first)
+		require.NotEmpty(t, first.Summary)
+
+		// record the plan the way the driver does, then compact the branch again
+		data, err := json.Marshal(session.CompactionData{
+			Summary: first.Summary, FirstKeptEntryID: first.FirstKeptEntryID, Reduce: &first.Reduce,
+		})
+		require.NoError(t, err)
+		withPlan := append(slices.Clone(branch), session.Entry{
+			ID: "compaction-1", ParentID: branch[len(branch)-1].ID,
+			Type: session.TypeCompaction, Data: data,
+		})
+
+		// nothing new happened, so a second pass must decline rather than record a
+		// plan that would reopen what the first one folded
+		second, err := Compact(t.Context(), withPlan, model, run, opts)
+		require.NoError(t, err)
+		assert.Nil(t, second)
+	})
+}
+
+func TestFixtureRecompaction(t *testing.T) {
+	t.Parallel()
+
+	model := fixtureCompactModel()
+	branch := loadFixtureBranch(t, "compacted.jsonl")
+
+	prior, _, found, perr := session.NewestCompaction(branch)
+	require.NoError(t, perr)
+	require.True(t, found)
+	require.NotEmpty(t, prior.FirstKeptEntryID)
+	priorCut := session.CutIndex(branch, prior)
+	require.GreaterOrEqual(t, priorCut, 0)
+
+	// new work recorded after the checkpoint, big enough to be worth folding
+	for i := 1; i <= 6; i++ {
+		n := strconv.Itoa(i)
+		branch = append(branch,
+			callMsg("na"+n, "nc"+n, "bash", ""),
+			resultMsg("nr"+n, "nc"+n, strings.Repeat("fresh output ", 300), false))
+	}
+
+	var got llm.Request
+	run := func(_ context.Context, req llm.Request) (string, error) {
+		got = req
+		return sectionedGoal("merged checkpoint"), nil
+	}
+	opts := Options{Cwd: "/w", Retain: llm.RetainAll, Resolve: fixtureResolver()}
+
+	res, err := Compact(t.Context(), branch, model, run, opts)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+
+	assert.Equal(t, tokensFor(branch, prior, model, opts.Retain, 0, fixtureResolver()), res.Before)
+	assert.Less(t, res.Before, tokensFor(branch, session.CompactionData{}, model, opts.Retain, 0, fixtureResolver()))
+
+	newCut := session.CutIndex(branch, session.CompactionData{
+		Summary: res.Summary, FirstKeptEntryID: res.FirstKeptEntryID,
+	})
+	assert.GreaterOrEqual(t, newCut, priorCut)
+
+	require.Len(t, got.Messages, 1)
+	assert.Contains(t, textOf(got.Messages[0]), "<previous-summary>")
+	assert.Contains(t, textOf(got.Messages[0]), prior.Summary)
+
+	cd := session.CompactionData{
+		Summary: res.Summary, FirstKeptEntryID: res.FirstKeptEntryID, Reduce: &res.Reduce,
+		Head: res.Head,
+	}
+	assert.Equal(t, res.After, tokensFor(branch, cd, model, opts.Retain, 0, fixtureResolver()))
+	assert.Less(t, res.After, res.Before)
 }

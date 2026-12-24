@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // replaySink records every call as a short token, for sequence assertions.
@@ -322,6 +323,23 @@ func TestReplay(t *testing.T) {
 	})
 }
 
+// A transcript written before llm's ThinkingBlock rename carries the openrouter
+// token under details; resume must still rebuild a replayable block from it.
+func TestReplayLegacyDetailsThinking(t *testing.T) {
+	t.Parallel()
+
+	entry := Entry{ID: "a1", Type: TypeMessage, Data: json.RawMessage(
+		`{"message":{"role":"assistant","content":[{"type":"thinking",` +
+			`"data":{"text":"pondering","details":"W3siaSI6MX1d"}}]}}`)}
+
+	msgs, warns := ContextMessages([]Entry{{ID: "s", Type: TypeSession}, entry}, CompactionData{}, nil)
+	assert.Empty(t, warns)
+	require.Len(t, msgs, 1)
+	think, ok := msgs[0].Content[0].(llm.ThinkingBlock)
+	require.True(t, ok)
+	assert.Equal(t, []byte(`[{"i":1}]`), think.ReasoningDetails)
+}
+
 // echoSink records just the standalone shapes EchoEntry paints, for parity checks.
 type echoSink struct {
 	agent.NopSink
@@ -377,8 +395,6 @@ func TestEchoEntry(t *testing.T) {
 	}
 }
 
-// EchoEntry must paint exactly the standalone calls Replay draws per entry,
-// in order.
 func TestEchoEntryMatchesReplay(t *testing.T) {
 	t.Parallel()
 

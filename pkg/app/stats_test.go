@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -31,7 +31,7 @@ func TestStatsSinkCounts(t *testing.T) {
 	record("edit", true)
 	record("edit", false)
 
-	got := s.collect(tokens.New(llm.Model{}), 2*time.Second)
+	got := s.collect(tokens.New(llm.Model{}, 0), 2*time.Second)
 	assert.Equal(t, map[string]int{"read": 1, "edit": 3}, got.Calls)
 	assert.Equal(t, map[string]int{"edit": 1}, got.Failed) // only the failure counts
 	assert.InDelta(t, 2.0, got.Seconds, 0.001)
@@ -42,7 +42,7 @@ func TestStatsSinkBaseline(t *testing.T) {
 
 	key := "p/m"
 	m := llm.Model{Provider: "p", ID: "m", ContextWindow: 100000}
-	acct := tokens.New(m)
+	acct := tokens.New(m, 0)
 
 	s := newStatsSink()
 

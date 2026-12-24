@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -78,7 +78,7 @@ func benchState() *State {
 				Content: llm.BlockList{llm.TextBlock{Text: strings.Repeat("reduce.go: panic recovered\n", 6)}}},
 		}})
 	}
-	return &State{Messages: msgs, Model: m, Tokens: tokens.New(m)}
+	return &State{Messages: msgs, Model: m, Tokens: tokens.New(m, 0)}
 }
 
 const benchStateTurns = 48 // turn pairs, ~100 messages
@@ -116,8 +116,7 @@ func BenchmarkAppend(b *testing.B) {
 		result := llm.ToolResultBlock{CallID: call.ID, ToolName: "read",
 			Content: llm.BlockList{llm.TextBlock{
 				Text: strings.Repeat("func step(n int) int { return n % 97 }\n", 24)}}}
-		a.appendToolResults(llm.Message{Role: llm.RoleAssistant, Content: llm.BlockList{call}},
-			[]llm.ToolResultBlock{result}, "turn aborted")
+		a.append(MessageInfo{Message: llm.Message{Role: llm.RoleUser, Content: llm.BlockList{result}}})
 		a.state.Messages = a.state.Messages[:n]
 	}
 }

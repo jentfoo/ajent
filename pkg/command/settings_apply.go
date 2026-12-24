@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 )
 
 // Errors SetSetting reports, mapped by the control server onto wire codes.
@@ -91,8 +91,12 @@ func noToolsRegistered(c Console) string {
 // /settings row offers.
 var permissionModes = []string{"allow-all", "allow-read", "auto", "auto+write", "block-all"}
 
-// retainPolicies is the accepted reasoning.retain vocabulary.
-var retainPolicies = []string{"none", "lastTurn", "wholeTurn", "all"}
+// sourceDefault names the layer a value with no override reads as.
+const sourceDefault = "default"
+
+// retainPolicies is the accepted reasoning.retain vocabulary. "default" follows
+// the model or flavor default, which is what a zero policy means.
+var retainPolicies = []string{sourceDefault, "none", "lastTurn", "wholeTurn", "all"}
 
 // settingSpecs lists every wire-editable row in /settings menu order. Theme
 // has no config key and Reset overrides is an action, so neither carries a
@@ -231,10 +235,12 @@ func applySubagentModel(c Console, name string) error {
 
 // applyReasoningLevel sets the live reasoning level and records the override.
 // Only a level the active model offers is accepted, matching the picker.
+// LevelUnset is rejected explicitly: it parses as the module zero but "default"
+// stays a harness state, not an ajent feature.
 func applyReasoningLevel(c Console, name string) error {
-	supported := llm.LevelsFor(c.Models().Active())
+	supported := c.Models().Active().Features().Levels
 	lvl, ok := llm.ParseLevel(name)
-	if !ok || !slices.Contains(supported, lvl) {
+	if !ok || lvl == llm.LevelUnset || !slices.Contains(supported, lvl) {
 		return fmt.Errorf("reasoning level must be one of %s", levelsList(supported))
 	}
 	setReasoningField(c, func(rc *llm.ReasoningConfig) { rc.Level = lvl })
@@ -253,7 +259,7 @@ func applyReasoningRetain(c Console, name string) error {
 
 // applyReasoningHide flips whether thinking streams, keeping every other field.
 func applyReasoningHide(c Console, hide bool) error {
-	setReasoningField(c, func(rc *llm.ReasoningConfig) { rc.Hide = hide })
+	c.SetThinkingHidden(hide)
 	return c.SetSessionSetting("reasoning.hide", hide)
 }
 
@@ -340,7 +346,7 @@ func settingRowFor(c Console, spec settingSpec) SettingRow {
 	// unset bools carry their typed zero, so a controller renders the
 	// effective default rather than nothing; other shapes report absence
 	if spec.kind == settingKindBool {
-		row.Value, row.Source = json.RawMessage("false"), "default"
+		row.Value, row.Source = json.RawMessage("false"), sourceDefault
 	}
 	return row
 }

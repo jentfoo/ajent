@@ -10,11 +10,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jentfoo/ajent/llm"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/session"
-	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tui"
 	tuisink "github.com/jentfoo/ajent/pkg/tui/sink"
 )
@@ -215,7 +216,7 @@ func (s *steerQueue) join() []agent.Input {
 		r.in.After = joinAfter(r.afters)
 		label := strings.Join(r.labels, "\n\n")
 		blocks := r.in.Blocks
-		if label != "" || llm.HasImageBlocks(blocks) { // image-only runs land visibly too
+		if label != "" || llm.HasImage(blocks) { // image-only runs land visibly too
 			r.in.Delivered = func() {
 				s.landed(label, blocks)
 				// a merged run is one user message the way it was sent; recall offers
@@ -353,7 +354,7 @@ func (s *steerQueue) attachFlushedLocked() {
 	}
 	first := &s.items[0]
 	first.input.Before = append(before, first.input.Before...)
-	first.est += tokens.EstimateMessages(agent.BeforeMessages(before))
+	first.est += llmtokens.EstimateMessages(agent.BeforeMessages(before))
 }
 
 // stopDrain marks draining off while items stay queued as rows: a failing provider
@@ -436,7 +437,7 @@ func (s *steerQueue) recallInto() (id, text string, err error) {
 	switch {
 	case session.HasSecretPrefix(secretPrefix, label):
 		return "", "", errSecretQueued
-	case llm.HasImageBlocks(item.input.Blocks):
+	case llm.HasImage(item.input.Blocks):
 		return "", "", errImageQueued
 	}
 	s.popNewest() // the queue was just read non-empty, so this cannot fail
@@ -472,7 +473,7 @@ func queuedLabel(it steerItem) string {
 	}
 	var parts []string
 	for _, ib := range llm.ImageBlocks(it.input.Blocks) {
-		parts = append(parts, llm.ImagePlaceholder(ib.Data, ""))
+		parts = append(parts, llmtext.ImagePlaceholder(ib.Data, ""))
 	}
 	return strings.Join(parts, ", ")
 }

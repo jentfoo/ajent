@@ -3,7 +3,9 @@ package command
 import (
 	"testing"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -83,9 +85,9 @@ func TestReasoningCommand(t *testing.T) {
 	// a single-option model (only off) reports instead of opening the picker
 	t.Run("single_option_reports_not_picker", func(t *testing.T) {
 		c := newFakeConsole(t)
-		reg, _ := llm.NewRegistry(llm.File{Providers: map[string]llm.ProviderConfig{
-			"test": {APIKeyEnv: "TEST_API_KEY", Models: []llm.ModelConfig{{ID: "alpha"}}},
-		}}, nil, llm.RegistryOptions{Env: func(string) string { return "" }})
+		reg, _ := registry.NewRegistry(llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{
+			"test": {APIKeyEnv: "TEST_API_KEY", Models: []llmconfig.ModelConfig{{ID: "alpha"}}},
+		}}, nil, registry.RegistryOptions{Env: func(string) string { return "" }})
 		c.models = reg
 		c.state.Model = reg.Active()
 		r := NewRegistry()
@@ -122,6 +124,22 @@ func TestReasoningCommand(t *testing.T) {
 		assert.True(t, c.noticeContains("unknown reasoning level"))
 	})
 
+	// the module's no-directive zero parses, but ajent always sends a level
+	t.Run("default_level_notifies", func(t *testing.T) {
+		c := newFakeConsole(t)
+		r := NewRegistry()
+		c.commands = r
+		RegisterBuiltins(r, c)
+
+		cmd, _ := r.Get("reasoning")
+		require.NoError(t, cmd.Handler(t.Context(), "default", c))
+		assert.Equal(t, llm.LevelMedium, c.state.Reasoning.Level) // unchanged
+		assert.True(t, c.noticeContains("unknown reasoning level"))
+		_, src, ok := c.settings.Explain("reasoning.level")
+		require.True(t, ok)
+		assert.NotEqual(t, "session", src) // nothing recorded
+	})
+
 	// a level change leaves the show/hide flag alone in either starting state
 	t.Run("level_change_preserves_hide", func(t *testing.T) {
 		for _, hide := range []bool{false, true} {
@@ -130,11 +148,11 @@ func TestReasoningCommand(t *testing.T) {
 			c.commands = r
 			RegisterBuiltins(r, c)
 
-			c.state.Reasoning.Hide = hide // the /settings off choice when set
+			c.state.HideThinking = hide // the /settings off choice when set
 			cmd, _ := r.Get("reasoning")
 			require.NoError(t, cmd.Handler(t.Context(), "high", c))
 			assert.Equal(t, llm.LevelHigh, c.state.Reasoning.Level)
-			assert.Equal(t, hide, c.state.Reasoning.Hide)
+			assert.Equal(t, hide, c.state.HideThinking)
 		}
 	})
 

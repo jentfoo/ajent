@@ -12,9 +12,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
@@ -81,17 +84,17 @@ func TestUIConsoleSetModel(t *testing.T) {
 			_ = outW.Close()
 		})
 
-		reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+		reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 		st := &agent.State{
 			Model:  llm.Model{ID: "p/big", ContextWindow: 200000},
-			Tokens: tokens.New(llm.Model{ID: "p/big", ContextWindow: 8000}),
+			Tokens: tokens.New(llm.Model{ID: "p/big", ContextWindow: 8000}, 0),
 		}
 		// a nontrivial in-memory context exists before the switch.
 		st.Messages = []llm.Message{
 			llm.Text(llm.RoleUser, strings.Repeat("x ", 500)), // ~1000+ chars of prose
 		}
 		tk := st.Tokens
-		tk.Add(tokens.EstimateMessages(st.Messages)) // the live ledger already tracks them
+		tk.Add(llmtokens.EstimateMessages(st.Messages)) // the live ledger already tracks them
 		require.Greater(t, tk.Context().Used, 1)
 
 		set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
@@ -119,11 +122,11 @@ func TestUIConsoleSetModel(t *testing.T) {
 			_ = outW.Close()
 		})
 
-		reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+		reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 		active := llm.Model{Provider: "p", ID: "same"}
 		st := &agent.State{
 			Model:  active,
-			Tokens: tokens.New(active),
+			Tokens: tokens.New(active, 0),
 		}
 
 		// a real recorder so we can assert what does (and does not) get recorded
@@ -166,9 +169,9 @@ func TestUIConsoleSetModel(t *testing.T) {
 
 		set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
 		require.NoError(t, err)
-		reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+		reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 		active := llm.Model{Provider: "p", ID: "first"}
-		st := &agent.State{Model: active, Tokens: tokens.New(active)}
+		st := &agent.State{Model: active, Tokens: tokens.New(active, 0)}
 		c := &uiConsole{ui: wrapUI(t, ui), set: set, reg: reg, st: st, lane: newStateLane(), q: &steerQueue{}}
 
 		// the same-model no-op must not create the file.
@@ -207,12 +210,12 @@ func TestUIConsoleSetModel(t *testing.T) {
 
 		set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
 		require.NoError(t, err)
-		reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+		reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 		reasoning := llm.Model{
 			Provider: "p", ID: "claude",
 			Caps: llm.Capabilities{Reasoning: true},
 		}
-		st := &agent.State{Model: reasoning, Tokens: tokens.New(reasoning)}
+		st := &agent.State{Model: reasoning, Tokens: tokens.New(reasoning, 0)}
 		c := &uiConsole{ui: wrapUI(t, ui), set: set, reg: reg, st: st, lane: newStateLane(), q: &steerQueue{}}
 
 		// the user's explicit level choice persists as a session override, the
@@ -245,7 +248,7 @@ func TestUIConsoleMutatorsQueueMidTurn(t *testing.T) {
 		{Events: mainToolTurn()},
 		{Events: textTurn("done")},
 	}}
-	st := &agent.State{Model: llm.Model{ID: "big", Provider: "p"}, Tokens: tokens.New(llm.Model{ID: "big", Provider: "p"})}
+	st := &agent.State{Model: llm.Model{ID: "big", Provider: "p"}, Tokens: tokens.New(llm.Model{ID: "big", Provider: "p"}, 0)}
 	ag := agent.New(st, agent.Options{
 		Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
 		Sinks:    []agent.Sink{agent.NopSink{}},
@@ -255,7 +258,7 @@ func TestUIConsoleMutatorsQueueMidTurn(t *testing.T) {
 
 	set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
 	require.NoError(t, err)
-	reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+	reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 	waitReady, takeReady := stagePair(t)
 	q := newSteerQueue(&fakeQueueUI{}, func(int) {}, waitReady, takeReady, noopDrop)
 	c := &uiConsole{ui: wrapUI(t, ui), set: set, reg: reg, st: st, q: q, lane: newStateLane()}
@@ -317,7 +320,7 @@ func TestTurnSnapshotMidTurn(t *testing.T) {
 
 	st := &agent.State{
 		Model:    llm.Model{ID: "m", Provider: "p"},
-		Tokens:   tokens.New(llm.Model{ID: "m", Provider: "p"}),
+		Tokens:   tokens.New(llm.Model{ID: "m", Provider: "p"}, 0),
 		Messages: []llm.Message{llm.Text(llm.RoleAssistant, "earlier")},
 	}
 	snap := &turnSnapshot{st: st}
@@ -372,19 +375,19 @@ func TestUIConsoleSetSessionSettingAppliesCompactThreshold(t *testing.T) {
 		_ = outW.Close()
 	})
 
-	f := llm.File{Providers: map[string]llm.ProviderConfig{
-		"p": {Flavor: llm.FlavorAnthropic, Models: []llm.ModelConfig{
+	f := llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{
+		"p": {Flavor: llm.FlavorAnthropic, Models: []llmconfig.ModelConfig{
 			{ID: "big", ContextWindow: ptrTo(200000)},
 		}},
 	}}
-	reg, _ := llm.NewRegistry(f, nil, llm.RegistryOptions{})
+	reg, _ := registry.NewRegistry(f, nil, registry.RegistryOptions{})
 	model, err := reg.Resolve("p/big")
 	require.NoError(t, err)
 
-	st := &agent.State{Model: model, Tokens: tokens.New(model)}
+	st := &agent.State{Model: model, Tokens: tokens.New(model, 0)}
 	st.Messages = []llm.Message{llm.Text(llm.RoleUser, strings.Repeat("x ", 500))}
 	tk := st.Tokens
-	tk.Add(tokens.EstimateMessages(st.Messages))
+	tk.Add(llmtokens.EstimateMessages(st.Messages))
 	used := tk.Context().Used
 	require.Greater(t, used, 1)
 
@@ -394,11 +397,10 @@ func TestUIConsoleSetSessionSettingAppliesCompactThreshold(t *testing.T) {
 	comp.autoDisabled.Store(true)
 	comp.stalled.Store(true)
 	comp.warned.Store(true)
-	c := &uiConsole{ui: wrapUI(t, ui), set: set, reg: reg, st: st, comp: comp, lane: newStateLane(), q: &steerQueue{}}
+	c := &uiConsole{ui: wrapUI(t, ui), set: set, reg: reg, thresholds: config.ModelThresholds{}, st: st, comp: comp, lane: newStateLane(), q: &steerQueue{}}
 	require.NoError(t, c.SetSessionSetting("compaction.threshold", 0.5))
 
-	assert.InDelta(t, 0.5, c.st.Model.CompactThreshold, 1e-09)
-	assert.Equal(t, 100000, tk.Context().Compact)
+	assert.Equal(t, 100000, tk.Context().Compact) // a fraction of the 200k window
 	assert.Equal(t, used, tk.Context().Used)
 	assert.False(t, comp.autoDisabled.Load())
 	assert.False(t, comp.stalled.Load())
@@ -458,16 +460,16 @@ func TestUIConsoleResetSessionSettingReappliesLive(t *testing.T) {
 
 	t.Run("compact_threshold_returns_to_default", func(t *testing.T) {
 		ui := newPumpTestUI(t)
-		f := llm.File{Providers: map[string]llm.ProviderConfig{
-			"p": {Flavor: llm.FlavorAnthropic, Models: []llm.ModelConfig{
+		f := llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{
+			"p": {Flavor: llm.FlavorAnthropic, Models: []llmconfig.ModelConfig{
 				{ID: "big", ContextWindow: ptrTo(200000)},
 			}},
 		}}
-		reg, _ := llm.NewRegistry(f, nil, llm.RegistryOptions{})
+		reg, _ := registry.NewRegistry(f, nil, registry.RegistryOptions{})
 		model, err := reg.Resolve("p/big")
 		require.NoError(t, err)
 
-		st := &agent.State{Model: model, Tokens: tokens.New(model)}
+		st := &agent.State{Model: model, Tokens: tokens.New(model, 0)}
 		set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
 		require.NoError(t, err)
 		c := &uiConsole{ui: wrapUI(t, ui), set: set, reg: reg, st: st, lane: newStateLane(), q: &steerQueue{}}
@@ -481,15 +483,15 @@ func TestUIConsoleResetSessionSettingReappliesLive(t *testing.T) {
 
 	t.Run("reasoning_falls_back_to_resolved", func(t *testing.T) {
 		ui := newPumpTestUI(t)
-		f := llm.File{Providers: map[string]llm.ProviderConfig{
-			"p": {Flavor: llm.FlavorAnthropic, Models: []llm.ModelConfig{
+		f := llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{
+			"p": {Flavor: llm.FlavorAnthropic, Models: []llmconfig.ModelConfig{
 				{ID: "big", ContextWindow: ptrTo(200000), Reasoning: ptrTo(true)},
 			}},
 		}}
-		reg, _ := llm.NewRegistry(f, nil, llm.RegistryOptions{})
+		reg, _ := registry.NewRegistry(f, nil, registry.RegistryOptions{})
 		model, err := reg.Resolve("p/big")
 		require.NoError(t, err)
-		st := &agent.State{Model: model, Tokens: tokens.New(model)}
+		st := &agent.State{Model: model, Tokens: tokens.New(model, 0)}
 		set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
 		require.NoError(t, err)
 		c := &uiConsole{ui: wrapUI(t, ui), set: set, reg: reg, st: st, lane: newStateLane(), q: &steerQueue{}}
@@ -528,19 +530,19 @@ func TestUIConsoleResetModelSwitchesBackToConfigured(t *testing.T) {
 	require.NoError(t, os.WriteFile(home, []byte(`{"model":"p/big"}`), 0o600))
 
 	ui := newPumpTestUI(t)
-	f := llm.File{Providers: map[string]llm.ProviderConfig{
-		"p": {Flavor: llm.FlavorAnthropic, Models: []llm.ModelConfig{
+	f := llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{
+		"p": {Flavor: llm.FlavorAnthropic, Models: []llmconfig.ModelConfig{
 			{ID: "big", ContextWindow: ptrTo(200000)},
 			{ID: "small", ContextWindow: ptrTo(10000)},
 		}},
 	}}
-	reg, _ := llm.NewRegistry(f, nil, llm.RegistryOptions{})
+	reg, _ := registry.NewRegistry(f, nil, registry.RegistryOptions{})
 	big, err := reg.Resolve("p/big")
 	require.NoError(t, err)
 	small, err := reg.Resolve("p/small")
 	require.NoError(t, err)
 
-	st := &agent.State{Model: big, Tokens: tokens.New(big)}
+	st := &agent.State{Model: big, Tokens: tokens.New(big, 0)}
 	set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
 	require.NoError(t, err)
 	c := &uiConsole{ui: wrapUI(t, ui), set: set, reg: reg, st: st, lane: newStateLane(), q: &steerQueue{}}
@@ -555,6 +557,66 @@ func TestUIConsoleResetModelSwitchesBackToConfigured(t *testing.T) {
 	assert.Equal(t, "user", layer)
 }
 
+func TestUIConsoleDefaultModelSuffixApplies(t *testing.T) {
+	// not parallel: t.Setenv pins AJENT_HOME for the user layer path
+	t.Setenv("AJENT_HOME", t.TempDir())
+
+	f := llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{
+		"p": {Flavor: llm.FlavorAnthropic, Models: []llmconfig.ModelConfig{
+			{ID: "big", ContextWindow: ptrTo(200000)},
+			{ID: "small", ContextWindow: ptrTo(10000)},
+		}},
+	}}
+	reg, _ := registry.NewRegistry(f, nil, registry.RegistryOptions{})
+	big, err := reg.Resolve("p/big")
+	require.NoError(t, err)
+
+	console := func(model string) *uiConsole {
+		home, err := config.UserPath(config.ConfigFileName)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(home, []byte(`{"model":"`+model+`"}`), 0o600))
+		set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
+		require.NoError(t, err)
+		st := &agent.State{Model: big, Tokens: tokens.New(big, 0)}
+		ui := newPumpTestUI(t)
+		return &uiConsole{ui: wrapUI(t, ui), set: set, reg: reg, st: st,
+			lane: newStateLane(), q: &steerQueue{}}
+	}
+
+	t.Run("unique_suffix_applies", func(t *testing.T) {
+		c := console("ig") // a unique id suffix, per the documented match order
+		c.reapplyModel()
+		assert.Equal(t, "p/big", c.st.Model.Key())
+	})
+
+	t.Run("ambiguous_falls_back", func(t *testing.T) {
+		c := console("p/") // both keys contain it
+		c.reapplyModel()
+		assert.Equal(t, "p/big", c.st.Model.Key())
+	})
+}
+
+func TestUIConsoleApplyModelDefaultLevel(t *testing.T) {
+	// not parallel: t.Setenv pins AJENT_HOME for the user layer path
+	t.Setenv("AJENT_HOME", t.TempDir())
+
+	// the module parses "default" as its no-directive zero, but ajent always
+	// sends a level, so a config naming it keeps the compiled-in default
+	home, err := config.UserPath(config.ConfigFileName)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(home, []byte(`{"reasoning":{"level":"default"}}`), 0o600))
+	set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
+	require.NoError(t, err)
+	reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
+	m := llm.Model{Provider: "p", ID: "m", Caps: llm.Capabilities{Reasoning: true}}
+	ui := newPumpTestUI(t)
+	c := &uiConsole{ui: wrapUI(t, ui), set: set, reg: reg,
+		st: &agent.State{Tokens: tokens.New(m, 0)}, lane: newStateLane(), q: &steerQueue{}}
+
+	c.applyModel(m)
+	assert.Equal(t, llm.LevelMedium, c.st.Reasoning.Level)
+}
+
 func TestUIConsoleReasoningRetainDoesNotLatch(t *testing.T) {
 	// not parallel: t.Setenv pins AJENT_HOME for the user layer path
 	t.Setenv("AJENT_HOME", t.TempDir())
@@ -565,10 +627,10 @@ func TestUIConsoleReasoningRetainDoesNotLatch(t *testing.T) {
 	priced := llm.Model{Provider: "p", ID: "big",
 		Caps: llm.Capabilities{Reasoning: true}}
 	st := &agent.State{Model: local,
-		Reasoning: llm.ReasoningFrom(config.Reasoning{}, local), Tokens: tokens.New(local)}
+		Reasoning: reasoningFor(config.Reasoning{}, local), Tokens: tokens.New(local, 0)}
 	set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
 	require.NoError(t, err)
-	reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+	reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 	c := &uiConsole{ui: wrapUI(t, ui), set: set, reg: reg, st: st, lane: newStateLane(), q: &steerQueue{}}
 
 	require.Equal(t, llm.RetainAll, st.Reasoning.Retain) // the flavor default

@@ -10,10 +10,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/llm/loop"
+	"github.com/jentfoo/ajent/llm/registry"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/config"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/mcp"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/refs"
@@ -49,14 +52,15 @@ const shutdownDrainWait = 100 * time.Millisecond
 // socket is the only front end and a startup failure returns a non-nil error.
 // Returns the transcript label for an exit-time `--resume` hint, empty when
 // there is nothing to resume.
-func Driver(term *tui.UI, set *config.Set, reg *llm.Registry, active llm.Model, sessMode ResumeMode, sessTarget string, sessResolved SessionResolution, args []string, scope ToolScope, blockAutoDenied bool, helpDocs []HelpDoc) (string, error) {
+func Driver(term *tui.UI, set *config.Set, reg *registry.Registry, thresholds config.ModelThresholds, active llm.Model, sessMode ResumeMode, sessTarget string, sessResolved SessionResolution, args []string, scope ToolScope, blockAutoDenied bool, helpDocs []HelpDoc) (string, error) {
 	serve := term == nil
-	providers := llm.NewProviders(reg)
-	rc := llm.ReasoningFrom(set.Settings().Reasoning, active)
+	providers := registry.NewProviders(reg)
+	rc := reasoningFor(set.Settings().Reasoning, active)
 	st := &agent.State{
-		Model:     active,
-		Reasoning: rc,
-		Tokens:    tokens.New(active),
+		Model:        active,
+		Reasoning:    rc,
+		HideThinking: set.Settings().Reasoning.Hide,
+		Tokens:       tokens.New(active, compactFor(thresholds, compactionDefault(set), active)),
 	}
 
 	// the broker fronts every dialog before one can open (the resume picker
@@ -84,6 +88,8 @@ func Driver(term *tui.UI, set *config.Set, reg *llm.Registry, active llm.Model, 
 	hub.bindSession(rec)
 	if rec != nil {
 		rec.lane = lane // the session's branch swaps serialize from birth
+		rec.set = set
+		rec.thresholds = thresholds
 	}
 	ui := hub.ui // every consumer below sees the wrapper, never the raw TUI
 	if serve && rec == nil {
@@ -232,11 +238,11 @@ func Driver(term *tui.UI, set *config.Set, reg *llm.Registry, active llm.Model, 
 		Provider: func(m llm.Model) (llm.Provider, error) {
 			return providers.ProviderFor(m)
 		},
-		Compact: func(ctx context.Context, reason agent.CompactReason) (bool, error) {
+		Compact: func(ctx context.Context, t loop.Transcript, reason agent.CompactReason) (bool, error) {
 			if comp == nil {
 				return false, nil // recording is off, nothing to compact
 			}
-			return comp.run(ctx, reason, "")
+			return comp.run(ctx, t, reason, "")
 		},
 		TurnBoundary: func() {
 			if comp != nil {
@@ -314,7 +320,7 @@ func Driver(term *tui.UI, set *config.Set, reg *llm.Registry, active llm.Model, 
 	if term != nil {
 		ui.SetOnEdit(func(text string) {
 			gate.edit(text)
-			st.Tokens.SetCompose(tokens.EstimateText(text, tokens.KindProse))
+			st.Tokens.SetCompose(llmtokens.EstimateText(text, llmtokens.KindProse))
 			pushContext()
 		})
 	}
@@ -333,6 +339,8 @@ func Driver(term *tui.UI, set *config.Set, reg *llm.Registry, active llm.Model, 
 			Reasoning: func() llm.ReasoningConfig {
 				return st.Reasoning
 			},
+			HideThinking:        func() bool { return st.HideThinking },
+			CompactAt:           func(m llm.Model) int { return compactFor(thresholds, compactionDefault(set), m) },
 			Parent:              func() *tokens.Accounting { return st.Tokens },
 			Tools:               childToolSource{reg: toolsReg},
 			Env:                 env,
@@ -593,7 +601,7 @@ func Driver(term *tui.UI, set *config.Set, reg *llm.Registry, active llm.Model, 
 		}
 	}
 	console := &uiConsole{
-		ui: ui, set: set, reg: reg, st: st, tools: toolsReg, commands: cmds,
+		ui: ui, set: set, reg: reg, thresholds: thresholds, st: st, tools: toolsReg, commands: cmds,
 		starts: starts, quit: quitNow, permit: barrier,
 		q: q, snap: snap, hub: hub, dialogs: dialogs, lane: lane,
 		reload: reloadDeps{
@@ -775,7 +783,7 @@ func Driver(term *tui.UI, set *config.Set, reg *llm.Registry, active llm.Model, 
 	// Serve mode skips it: no terminal renders the wizard, so its skip notice
 	// reaches controllers through the hub like every other startup notice.
 	if len(reg.ProviderNames()) == 0 {
-		skipped := "provider setup skipped; add one to ~/.ajent/" + llm.ModelsFileName
+		skipped := "provider setup skipped; add one to ~/.ajent/" + config.ModelsFileName
 		if serve {
 			ui.Notify(skipped, tui.LevelInfo)
 		} else if err := command.ProviderSetup(appRoot, console); err != nil {
@@ -995,7 +1003,10 @@ func (s subagentSink) TurnEnd(r agent.TurnResult) {
 	}
 }
 
-func resolveSubAgentModel(set *config.Set, reg *llm.Registry, st *agent.State) llm.Model {
+// resolveSubAgentModel is the model a child agent runs on: the configured
+// subagent model when it resolves, else the session's. Its compaction point
+// resolves where the child ledger rebases, through the CompactAt option.
+func resolveSubAgentModel(set *config.Set, reg *registry.Registry, st *agent.State) llm.Model {
 	if m := set.Settings().Subagent.Model; m != "" {
 		if r, err := reg.Resolve(m); err == nil {
 			return r

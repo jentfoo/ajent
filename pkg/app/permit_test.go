@@ -5,14 +5,15 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/subagent"
 	"github.com/jentfoo/ajent/pkg/tokens"
@@ -71,7 +72,7 @@ func TestWireBatchHooks(t *testing.T) {
 			{Events: mainToolTurn()},
 			{Events: textTurnRewind("done")},
 		}}
-		a := agent.New(&agent.State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"})}, agent.Options{
+		a := agent.New(&agent.State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}, agent.Options{
 			Provider:    func(llm.Model) (llm.Provider, error) { return p, nil },
 			Sinks:       []agent.Sink{agent.NopSink{}},
 			Tools:       singleToolSet{tool: noopRewindTool{}},
@@ -91,6 +92,8 @@ func TestWireBatchHooks(t *testing.T) {
 }
 
 func TestClassifierAdapter(t *testing.T) {
+	t.Parallel()
+
 	t.Run("classifies_shell_commands", func(t *testing.T) {
 		model := llm.Model{ID: "p/m", Provider: "scripted"}
 		adapterFor := func(reply string) classifierAdapter {
@@ -270,6 +273,8 @@ func TestClassifierAdapter(t *testing.T) {
 }
 
 func TestPromptAdapterPlainModeReportsNoUI(t *testing.T) {
+	t.Parallel()
+
 	inR, inW, err := os.Pipe()
 	require.NoError(t, err)
 	outR, outW, err := os.Pipe()
@@ -288,4 +293,151 @@ func TestPromptAdapterPlainModeReportsNoUI(t *testing.T) {
 	a := promptAdapter{ui: wrapUI(t, ui), hold: func(context.Context) {}}
 	_, err = a.Open("Allow?", "cmd", []string{"Allow"})
 	assert.ErrorIs(t, err, tui.ErrNoUI)
+}
+
+func TestClassifierAdapterCancelClosesStream(t *testing.T) {
+	t.Parallel()
+
+	onClose := make(chan struct{}, 1)
+	bp := &blockingProvider{
+		turn:    []llm.Event{{Type: llm.EventTextDelta, Text: "read"}},
+		onClose: onClose,
+	}
+	adapter := classifierAdapter{
+		providerFor: func(llm.Model) (llm.Provider, error) { return bp, nil },
+		model:       func() llm.Model { return llm.Model{ID: "p/m"} },
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	type clres struct {
+		c permit.Class
+	}
+	resCh := make(chan clres, 1)
+	go func() { resCh <- clres{adapter.Classify(ctx, permit.Subject{Name: "bash", Args: "stat a"})} }()
+
+	require.Eventually(t, func() bool { return bp.created.Load() >= 1 }, time.Second, time.Millisecond)
+	cancel()
+
+	got := <-resCh
+	assert.Equal(t, permit.ClassUnsure, got.c) // cancelled: never a partial "readonly" verdict
+
+	require.Eventually(t, func() bool {
+		select {
+		case <-onClose:
+			return true
+		default:
+			return false
+		}
+	}, time.Second, 10*time.Millisecond)
+}
+
+// cancelFakeDialog is an approval dialog that blocks until resolved or closed.
+type cancelFakeDialog struct {
+	ch       chan int
+	resolved sync.Once
+}
+
+func (d *cancelFakeDialog) Wait(ctx context.Context) (int, error) {
+	select {
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	case idx := <-d.ch:
+		return idx, nil
+	}
+}
+func (d *cancelFakeDialog) Resolve(index int) { d.resolved.Do(func() { d.ch <- index }) }
+func (d *cancelFakeDialog) Close()            {}
+
+// cancelPrompter opens dialogs and records them for per-ask answering.
+type cancelPrompter struct {
+	mu      sync.Mutex
+	dialogs []*cancelFakeDialog
+}
+
+func newCancelPrompter() *cancelPrompter { return &cancelPrompter{} }
+
+func (p *cancelPrompter) Hold(context.Context) {}
+
+func (p *cancelPrompter) Open(string, string, []string) (permit.Dialog, error) {
+	d := &cancelFakeDialog{ch: make(chan int, 1)}
+	p.mu.Lock()
+	p.dialogs = append(p.dialogs, d)
+	p.mu.Unlock()
+	return d, nil
+}
+
+func (p *cancelPrompter) Reason(context.Context, string) (string, bool) { return "", false }
+
+// count returns how many dialogs have been opened.
+func (p *cancelPrompter) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return len(p.dialogs)
+}
+
+func TestUserAllowCancelsClassifierCall(t *testing.T) {
+	t.Parallel()
+
+	onClose := make(chan struct{}, 1)
+	bp := &blockingProvider{
+		turn:    []llm.Event{{Type: llm.EventTextDelta, Text: "read"}},
+		onClose: onClose,
+	}
+	adapter := classifierAdapter{
+		providerFor: func(llm.Model) (llm.Provider, error) { return bp, nil },
+		model:       func() llm.Model { return llm.Model{ID: "p/m"} },
+	}
+
+	prompter := newCancelPrompter()
+	b := permit.NewBarrier(func(string) bool { return false }, permit.Options{
+		Mode: permit.ModeAuto, ModeSet: true,
+		Classifier: adapter.Classify,
+		Notice:     func(string) {}, // wired unconditionally by both front ends
+		DryRun:     func(agent.ToolCall) error { return nil },
+		Dialogs: &permit.Dialogs{
+			Prompter: prompter,
+			Noter:    func(string) {}, // rides the interactive driver's Dialogs bundle
+			Preview:  func(agent.ToolCall) string { return "" },
+		},
+	})
+
+	// askAllow drives one asker call, answering the dialog it opens with Allow
+	askAllow := func() tools.Decision {
+		dialogsBefore := prompter.count()
+		createdBefore := bp.created.Load()
+		var got tools.Decision
+		done := make(chan struct{})
+		go func() { got = askCancel(b, t.Context(), `{"command":"stat f.txt"}`); close(done) }()
+		// wait for this ask's own dialog to open and its classifier stream to start
+		require.Eventually(t, func() bool { return prompter.count() > dialogsBefore }, time.Second, time.Millisecond)
+		prompter.mu.Lock()
+		d := prompter.dialogs[len(prompter.dialogs)-1]
+		prompter.mu.Unlock()
+		require.Eventually(t, func() bool { return bp.created.Load() >= createdBefore+1 }, time.Second, time.Millisecond)
+		d.Resolve(0) // "Allow"
+		<-done
+		return got
+	}
+
+	// first ask: user answers Allow before the classifier returns
+	assert.Equal(t, tools.ActionAllow, askAllow().Action)
+
+	require.Eventually(t, func() bool {
+		select {
+		case <-onClose:
+			return true
+		default:
+			return false
+		}
+	}, time.Second, 10*time.Millisecond)
+
+	// the cancelled verdict was ClassUnsure, never cached: a second ask re-invokes the model
+	assert.Equal(t, tools.ActionAllow, askAllow().Action)
+	require.Eventually(t, func() bool { return bp.created.Load() >= 2 }, time.Second, time.Millisecond)
+}
+
+// askCancel drives one barrier asker call and returns its decision.
+func askCancel(b *permit.Barrier, ctx context.Context, input string) tools.Decision {
+	return b.Asker()(ctx, agent.ToolCall{ID: "c", Name: "bash", Input: []byte(input)})
 }

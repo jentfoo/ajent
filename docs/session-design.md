@@ -59,7 +59,7 @@ entry point owns its own surfacing policy (detailed in the resume table below).
 | `session` | `SessionData` | first line of the file: version, workspace, starting model, git state, optional name |
 | `session_name` | `NameData` | a name set or changed after creation (`/session <name>`). The newest one wins |
 | `message` | `MessageData` | one appended message plus its stop reason and usage (assistant only). An `injected` flag marks system-provided user text that must not surface as a recallable prompt, and an `origin` string names a non-typed submitter (`controller`, see `control-design.md`) without changing how the message behaves |
-| `compaction` | `CompactionData` | a context reduction recorded without deleting anything (see `compaction-design.md`) |
+| `compaction` | `CompactionData` | a context reduction recorded without deleting anything (see `compaction-design.md`). `Head` holds the composed checkpoint when one was recorded and replays as-is, absent on older transcripts |
 | `model_change` | `ModelData` | a `/model` switch, by canonical key and reason |
 | `setting_change` | `SettingData` | one setting change. The key is a config dotted path (e.g. `reasoning`, `tools.enabled`) and the value its JSON. A JSON null marks a reset: the override was cleared, so replay returns that domain to its unrecorded state instead of applying it |
 | `notice` | `NoticeData` | a user-visible notice worth replaying on resume |
@@ -67,6 +67,10 @@ entry point owns its own surfacing policy (detailed in the resume table below).
 
 Unknown types and unknown payload fields round-trip untouched, so older binaries
 can read files written by newer ones.
+
+The `message` payload embeds `llm.Message` verbatim, so its JSON shape is the
+llm module's persistence contract (`llm/README.md`). Harness marks such as
+`injected` stay on the entry's `MessageData`, never on `Meta`.
 
 ### IDs
 

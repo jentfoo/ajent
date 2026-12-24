@@ -18,10 +18,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/client"
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/paths"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tokens"
@@ -73,7 +73,7 @@ func newControlRigUI(t *testing.T, pre func(rec *sessRec), term *tui.UI) *contro
 	broker := newInteractionBroker(term, nil, nil)
 	hub := newSessionHub(hubDeps{
 		ui: term, dialogs: broker, workspace: config.Cwd(),
-		cwd: "/repo", acct: tokens.New(llm.Model{}),
+		cwd: "/repo", acct: tokens.New(llm.Model{}, 0),
 	})
 
 	store, err := session.NewStore()
@@ -105,7 +105,7 @@ func newServeRig(t *testing.T, local localDialogs) *controlRig {
 
 	broker := newInteractionBroker(local, nil, nil)
 	hub := newSessionHub(hubDeps{
-		dialogs: broker, workspace: "/repo", cwd: "/repo", acct: tokens.New(llm.Model{}),
+		dialogs: broker, workspace: "/repo", cwd: "/repo", acct: tokens.New(llm.Model{}, 0),
 	})
 	return finishControlRig(t, hub, broker, true)
 }
@@ -712,7 +712,7 @@ func writeServeHome(t *testing.T, controlEnabled bool) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv(config.EnvHome, home)
-	require.NoError(t, os.WriteFile(filepath.Join(home, llm.ModelsFileName), []byte(serveModelsJSON), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, config.ModelsFileName), []byte(serveModelsJSON), 0o600))
 	var conf string
 	if controlEnabled {
 		conf = `{"control": {"enabled": true}}`

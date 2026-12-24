@@ -529,9 +529,9 @@ branching, rewind history and abandoned forks reconstructible. Types and payload
 
 | type | payload | role |
 |---|---|---|
-| `session` | `{version, cwd?, workspace?, model?, branch?, commit?, name?}` | first entry of every file, format version 1 today |
+| `session` | `{version, cwd?, workspace?, model?, branch?, commit?, name?}` | first entry of every file, format version 1 |
 | `message` | `MessageData` below | committed message with stop reason and usage |
-| `compaction` | `{summary?, firstKeptEntryId?, before?, after?, reduce?, details?}` | context-reduction checkpoint, not replayed to the UI (see `compaction-design.md`) |
+| `compaction` | `{summary?, firstKeptEntryId?, before?, after?, reduce?, details?, head?}` | context-reduction checkpoint, not replayed to the UI. `head?` is the checkpoint head message replayed in place of the inline build on transcripts that carry it (see `compaction-design.md`) |
 | `model_change` | `{model, reason?}` | model switch by canonical key |
 | `setting_change` | `{key, value}` | one setting change by config dotted path, where a JSON null `value` marks a reset |
 | `session_name` | `{name}` | rename after creation, newest wins |
@@ -687,7 +687,7 @@ The minimum honest implementation:
 
 1. Read `<home>/control/*/<token8>.json` for candidates, or dial one known socket path. Pick by
    name, id prefix or a user's choice. Judge liveness from the recorded pid, never a probe.
-2. Connect over unix and read the first line. Require `protocol` to match (1 today), accept
+2. Connect over unix and read the first line. Require `protocol` to match (1), accept
    `refused` as a fatal permission error, and remember hello's `seq`, `transcriptPath` and `token`.
 3. Send `attach` with `control: true` if you intend to write. On `seat-held` decide between
    re-attaching with `force`, waiting for `seat.lost` or exit.

@@ -10,13 +10,20 @@ the turn loop that tools, sessions and compaction all build on.
 `Agent` owns one `State`, which is the in-memory projection of the session: it
 holds the transcript messages, the model requests default to (and `/model`
 switches), the reasoning configuration and the active tool names in declaration
-order.
+order. The provider interface, message model and stream come from `llm`,
+and the loop over them is ajent's.
 
 `State` is owned by whatever goroutine runs a turn. The only fields guarded by
 the agent's mutex are the queue and the running flag, never `Messages`, so the
 loop can append without contending with steering. Everything else on the agent,
 including the pending steer/follow queues and the interrupt cancel func, sits
 under that same lock.
+
+The turn itself runs on the reusable step kernel, one `llm/loop.Run` call over
+a `Transcript` adapter: the kernel owns step sequencing, streaming, dispatch
+scheduling and retry, while ajent keeps its queue driver, input framing,
+permission barrier, output rendering, ledger and transcript-tree compactor and
+supplies them as hooks.
 
 `Prompt(ctx, input)` runs `input` to completion including any follow-up queued
 while it ran, and returns when both queues are empty or the context ends.
@@ -40,11 +47,13 @@ marker), tool starts plus their incremental output and progress while a call is
 still being composed, rendered diffs, usage and context-state reports, notices,
 and the final `TurnEnd` outcome.
 
-The reasoning block gates on the session's `reasoning.hide`: when true, the
-loop drops thinking deltas before they reach any sink. Shown is the default, so
-hiding must be explicit (`features/config.md`). This gating is display-only, and
-it never changes what a retry keeps for retention or what gets assembled into
-the next request.
+The reasoning block gates on the session's hide preference, carried as
+`State.HideThinking`: when true, the loop drops thinking deltas before they
+reach any sink. The flag is harness UI policy (seeded from `reasoning.hide`,
+`features/config.md`) and deliberately lives outside `ReasoningConfig`, which
+rides the request to providers. Shown is the default, so hiding must be
+explicit. This gating is display-only, and it never changes what a retry keeps
+for retention or what gets assembled into the next request.
 
 `pkg/tui/sink` maps these almost 1:1 onto `tui.UI`. `NopSink` discards
 everything. A headless child agent uses it as an embedded base and overrides
@@ -97,23 +106,16 @@ each member in registration order. Fan-out costs nothing at the hot path.
 seed the queues by appending, never wiping -> pop one turn's inputs
 for each turn:
     sink.TurnStart
-    append the framing, the prompt and any pre-start steering as user messages
-      (each Before, the text, Delivered, After resolves, then Settled)
-    for step := 0; maxSteps <= 0 || step < maxSteps; step++ {
-        AwaitInput(ctx)                              may hold the boundary
-        cancel recheck: a released hold ends the turn, nothing appends
-        drain push-steers, then OnBoundary inputs         (step boundary)
-        Compact(CompactStep)                             hook decides
-        cancel recheck: abort before the stream
-        req = request(state, env, tools)                 assemble()
-        msg, usage = a.stream(ctx, req)                  forwards deltas to sink,
-                                                          retries recoverable failures
-        append msg to state.Messages
-        if ctx cancelled -> StopAborted, end turn
-        calls := toolCalls(msg); if none -> break (end_turn)
-        results := dispatch(calls)                       OnToolBatch, then parallel or serial
-        appendToolResults(msg, results)                  call order preserved
-    }
+    the step kernel runs every step; ajent supplies behavior through hooks:
+        await and drain input: push-steers first, then boundary inputs,
+          with a cancel recheck before anything appends       (every step)
+        compact if due                                        (hook decides)
+        assemble the request from state                       pure function of state
+        stream to the model, forwarding deltas to the sink, retrying recoverable
+          failures without consuming a step
+        append the assistant reply
+        no calls -> done; step limit -> fill remaining calls and stop
+        dispatch tools, append one results message in call order
     sink.TurnEnd
 ```
 
@@ -169,66 +171,63 @@ block byte-identical.
 The system block plus tool schemas ride with every request but carry no provider
 report of their own. The ledger holds that as a single **replaced** bucket:
 `SetBase(est)` overwrites it (never adds), and `Context()` folds it in only
-while there is no exact prompt report. Once `promptExact` lands the base drops
-out, since an exact count already includes system and schemas. Replacing rather
-than accumulating keeps a fresh epoch from double-counting across steps.
+while there is no exact prompt report. Replacing rather than accumulating keeps
+a fresh epoch from double-counting across steps. The estimator and calibrator
+behind those numbers are the llm module's (`llm/tokens`). The ledger holding the
+buckets is ajent's (`pkg/tokens`).
 
-Two callers seed it: `Agent` exposes a base estimate so the front end can paint
-an honest bar before the first turn, and the stream itself calls `SetBase` with
-the real built request, which self-corrects whatever was seeded. Tool schemas
-join the base only once the tool block is **committed**, since `/tools` may
-still reshape the set until this run dispatches its first prompt (afterwards it
-only widens, so the base grows and never shrinks). Commitment belongs to the
-branch: a resumed one with history counts its schemas from startup while the
-free-selection window stays open. Every context-tree jump (rewind, fork)
-re-seeds the base itself, because the ledger `session.State` builds carries
-none of its own.
+Who sets it: `Agent` seeds a base so the front end can paint an honest bar
+before the first turn, the stream overwrites it with the real built request,
+and every context-tree jump (rewind, fork) re-seeds it, because the ledger
+`session.State` builds carries none of its own. Tool schemas join the base only
+once the tool block is **committed**, since `/tools` may still reshape the set
+until the run dispatches its first prompt (afterwards it only widens).
 
-A separate **submitted** bucket (`SetSubmit`) carries a sent prompt across the
-gap between the editor clearing and its message landing in state.
-`Input.Settled`, not `Delivered`, clears it. `Delivered` fires ahead of `After`
-so a queued batch's reads render under its echo, and releasing the reserve there
-would drop those reads for the repaint between the two. `Settled` fires once
-everything the input carries has been appended, so `pending` already owns it.
-
-A **staged** bucket (`SetStaged`) is its counterpart for `!` shell output
-waiting on a prompt that has not been typed yet. The stager reports its total as
-each run finishes and again at `Flush`, where it drops to zero and the submitted
-bucket takes over, so the same bytes are never counted twice. Like `composing`,
-it survives `Rebase`, `Reseed` and `SetModel`: staged output has not ridden any
-request, so nothing the provider reports has anything to say about it.
-
-`Reseed` replaces every context term with one estimate taken from a real message
-list (`tokens.EstimateFor(model, retain, msgs)`): a rebuilt branch, a plan fork
-or a compaction swap reseeds from its reduced messages, and a model switch drops
-the old window's terms and reseeds immediately so a smaller window reflects real
-occupancy. A reseeded figure stays an estimate (the bar keeps its `~`), unlike
-`Rebase`, which is reserved for exact tokenizer counts. Usage recorded against
-transcript entries is spend, never context: replaying a branch counts it toward
-totals for every entry including ones the cut removed, while the rebuilt context
-is measured fresh from the assembled messages, so the bar never reports bytes
-both inside and outside the window.
+A **submitted** bucket (`SetSubmit`) carries a sent prompt across the gap
+between the editor clearing and its message landing in state, released at
+`Input.Settled`, not `Delivered`: `Delivered` fires ahead of `After`, so
+releasing there would drop a queued batch's reads from the repaint between the
+two. A **staged** bucket (`SetStaged`) is its counterpart for `!` shell output
+waiting on a prompt not yet typed. Like `composing` (the editor draft's own
+estimate), they survive `Rebase`, `Reseed` and `SetModel`: nothing they count
+has ridden any request, so no provider report has anything to say about it.
+`Reseed` replaces every context term with one estimate taken from a real
+message list, so a reseeded figure stays an estimate (`~` on the bar), while
+`Rebase` is reserved for exact tokenizer counts. Usage recorded against
+transcript entries is spend, never context: replay counts it toward totals for
+every entry including ones the cut removed, while the rebuilt context is
+measured fresh from the assembled messages. Retried-away attempts, and the
+usage of a step whose reply never landed, fold into spend through `Wasted`:
+billed tokens whose output never entered the context.
 
 ### Step limit
 
 A runaway tool loop is bounded by the context window and compaction, not an
 arbitrary cap: the default is **unlimited** (`Options.MaxSteps <= 0`, the zero
-value), so a legitimate long turn is never cut short. A positive `MaxSteps`,
-when set, ends the turn cleanly with a notice once hit, not as an error. The cap
-is configurable: the `agent.maxSteps` config key (see config-design.md) is read
-once at startup, and absent or non-positive means unlimited.
+value), and a positive `MaxSteps`, when set, ends the turn cleanly with a notice
+once hit, not as an error. The cap is the `agent.maxSteps` config key, read once
+at startup (`features/config.md`).
 
 A step counts one model reply: `MaxSteps` and `TurnResult.Steps` count
-replies, not attempts. When the cap fires with calls
-still unanswered, it fills one in with its own marker,
-`not run: the turn hit its step limit`, not `interrupted by user`: the turn was
-capped, not cancelled, and the transcript says which one happened.
+replies, not attempts. When the cap fires with calls still unanswered, it fills
+one in with its own marker, `not run: the turn hit its step limit`, not
+`interrupted before completion`: the turn was capped, not cancelled, and the
+transcript says which one happened.
+
+### Turn exits
+
+A turn ends one of five ways: a model stop (no tool calls), a result carrying
+`EndTurn`, the step limit above, an interrupt (`StopAborted`, see Interrupt), or
+an error. Errors are provider failure after retries, failed compaction, or a
+reply the provider blocked. A block keeps the partial reply, answers its calls
+with the reason without running them, and ends the turn as `TurnResult.Err`
+behind a notice carrying the provider's own wording for the stop.
 
 ## Streaming and cancellation
 
-`a.stream` drives `llm.Stream.Next()` and folds each event into an
-`llm.Accumulator` in the same loop, forwarding deltas to the sink so rendering
-and assembly share one pass over the events:
+The send path drives `llm.Stream.Next()`, folding each event into an
+`llm.Accumulator` and forwarding deltas through one event hook, so rendering and
+assembly share a single pass over the events; ajent maps that stream onto the sink:
 
 | Event | Sink call |
 |---|---|
@@ -246,14 +245,14 @@ thinking block.
 A recoverable model call failure (dropped connection, truncated stream,
 overloaded provider) is re-requested within the step a bounded number of times
 with transport-shaped backoff honouring `Retry-After`. Recovery never consumes a
-step: neither the re-request nor the overflow compact-retry advances it. An
+step, and neither the re-request nor the overflow compact-retry advances it. An
 interrupt releases the backoff wait. A failed attempt appended nothing to state,
-so the retry sends the identical request. Any block it left open is closed first
-so the replacement renders into a fresh region, while a terminal failure leaves
-closing to `TurnEnd`'s flush, the same contract an interrupt uses. Permanent
-failures are never retried. Each retry re-enters the transport's own ladder
-deliberately: that ladder covers sub-second blips, and the loop adds recovery for
-outages that outlast it, under a notice that names the wait.
+so the retry sends the identical request, and any block it left open is closed
+first so the replacement renders into a fresh region; a terminal failure leaves
+closing to `TurnEnd`'s flush, the same contract an interrupt uses. Permanent failures are
+never retried. Each retry re-enters the transport's own ladder deliberately:
+that ladder covers sub-second blips, and the kernel adds recovery for outages
+that outlast it, under a notice that names the wait.
 
 ### Interrupt
 
@@ -276,18 +275,22 @@ Interruption is cancellation, not draining:
 - Tools receive the cancelled turn context. A tool that observes cancellation
   (e.g. `bash`) records its partial output as an **error result**, and a tool
   that only propagates it gets the same treatment: when the turn context is
-  cancelled and the tool's error is `context.Canceled`,
-  the loop fills the empty error content with `interrupted by user` instead of
-  the raw transport text.
+  cancelled and the tool's error is `context.Canceled`, the loop fills the
+  empty error content with the kernel's neutral interruption marker instead of
+  the raw transport text; ajent's visible interrupt notice keeps its own wording.
 - **Abort stops the batch.** Both dispatch paths check the turn context before
   each launch, so a cancelled batch never starts new calls, whether parallel or
-  serial. Calls already running run to completion (a goroutine cannot
-  be killed), and their results stand over synthetic fills, while the batch returns
-  only once every launched call has finished.
+  serial. The batch waits for every launched call to finish: one that ignores
+  its context holds the abort open until it returns, and a host that cannot
+  trust its tools adds a per-call timeout. Results that did not land become
+  gaps the paired results message fills.
 - Step- and overflow-boundary compaction runs under the turn's own context, so
   an interrupt aborts it. Turn-boundary compaction keeps the outer context.
   A cancel that lands during the step compaction aborts before the stream, so
   no partial assistant message is appended for a boundary that never ran.
+  Both compaction paths reduce context through `State` itself, never through
+  the kernel: `loop.Fold` is not used, so the transcript adapter ajent hands
+  the kernel carries no replace capability (see `compaction-design.md`).
 - A cancel recheck after every blocking boundary wait (the `AwaitInput` hold,
   the step compaction) ends the turn before the next append. A released hold
   therefore never records user messages against an aborted turn and never
@@ -296,7 +299,7 @@ Interruption is cancellation, not draining:
   path (the steer queue's abort) rather than by `Settled`.
 - On abort the partial assistant message from the Accumulator is still appended,
   then every unanswered `ToolCallBlock` gets a synthetic error result carrying
-  the `interrupted by user` marker, appended in call order. Real results keep
+  the kernel's `InterruptedText` marker, appended in call order. Real results keep
   their place over the synthetic fills. Without this, a cancelled turn leaves a
   dangling `tool_use` and the next Anthropic request 400s. That is the single
   most common way an agent ends up permanently broken.
@@ -319,8 +322,10 @@ so the registry stays behind one seam.
 
 Dispatch rules:
 
-- **Serial by default.** Parallel only when every call in the batch is a
-  `Parallel()` tool and `state.Model.Caps.ParallelTools` is set.
+- **Serial by default; parallel is all-or-nothing.** A batch runs at once only
+  when the model supports parallel tools, every call resolves to a `Parallel()`
+  tool and no dialog forces serial. Otherwise it runs serially on the loop
+  goroutine.
 - **Prompts force serial.** A `ToolSet` may implement the optional `Serializer`
   interface (`MustSerialize(calls)`). When it reports true, the batch
   runs serially even though every tool is parallel. block-all asks read-only
@@ -332,37 +337,36 @@ Dispatch rules:
   will show paints on the loop goroutine in message order before any call
   launches, so scrollback reads submission order however the launches race for
   the sink. A call answered without a header (malformed args, unknown tool)
-  paints none, and an abort that skips a launch closes its committed row with
-  the interrupt marker instead of leaving it open.
+  paints none, and a synthetic interrupt result closes any committed row it
+  answers instead of leaving it open.
 - **Results appended in call order** regardless of completion order. Reordering
   changes the prompt and breaks caching.
 - **Tool errors are results, not failures.** An erroring tool produces a
   `ToolResultBlock{IsError: true}` and the loop continues. Only transport or
   context errors abort, and they surface as a notice plus `TurnEnd{Err}`.
-- **Malformed arguments never reach the tool.** The loop answers a call whose
+- **Malformed arguments never reach the tool.** The kernel answers a call whose
   arguments are not valid JSON with an error result before `Execute`, keeping
   the failure on the call (invariant 7 in providers-design.md). The clipped raw
   bytes ride that result as evidence, since they cannot marshal and would
   otherwise vanish. The stored call carries `{}` instead (repaired by
-  `llm.RepairToolInputs` at append), so the transcript entry persists and its
+  `llm.RepairToolInputs` before append), so the transcript entry persists and its
   tool result never orphans.
 - **Degenerate call ids are repaired at the stream boundary.** A misbehaving
   server can emit two calls sharing one id, a call whose id never arrives, or a
-  call reusing an id an earlier turn already spent. The loop rewrites those ids
+  call reusing an id an earlier turn already spent. The kernel rewrites those ids
   (`llm.RepairToolCallIDs`, unique against every id the session already holds)
   when the message assembles, before append, dispatch or the abort fill see it,
-  with a visible notice. Matching by id everywhere downstream means the
-  transcript, request building and replay never have to tolerate the degenerate
-  shape. Synthesized ids derive deterministically from what the transcript
-  stores, so a replayed transcript rebuilds identically.
+  with a note the turn surfaces as a notice. Matching by id everywhere
+  downstream means the transcript, request building and replay never have to
+  tolerate the degenerate shape. Synthesized ids derive deterministically from
+  what the transcript stores, so a replayed transcript rebuilds identically.
 - **A tool may end the turn** by returning `ToolResult{EndTurn: true}`: results
-  are appended as usual and the loop stops with `StopEndTurn` instead of
-  streaming another reply. It is how a control tool hands a phase to another
-  model (see `plan-design.md`). Two rules make it safe. The signal rides on the
-  **result**, so a tool that was never reached, whether denied by a guard or
-  given bad arguments, cannot silence the model. And the loop only honors
-  `EndTurn` on a non-error result, so a *rejected* control call always leaves the model
-  free to correct itself in the same turn.
+  are appended as usual and the loop stops instead of streaming another reply. It is how a control tool
+  hands a phase to another model (see `plan-design.md`). Two rules make it safe.
+  The signal rides on the **result**, so a tool that was never reached, whether
+  denied by a guard or given bad arguments, cannot silence the model. And the
+  kernel only honors `EndTurn` on a non-error result, so a *rejected* control
+  call always leaves the model free to correct itself in the same turn.
 
 ### Host-run tool calls
 

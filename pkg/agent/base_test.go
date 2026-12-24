@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/stretchr/testify/assert"
 )
@@ -18,7 +18,7 @@ func TestAgentBaseEstimate(t *testing.T) {
 	})
 
 	t.Run("with_tools", func(t *testing.T) {
-		st := &State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"})}
+		st := &State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 		a := newTestAgent(st, &llm.ScriptedProvider{}, nil)
 		sysOnly := a.BaseEstimate(false)
 
@@ -30,7 +30,7 @@ func TestAgentBaseEstimate(t *testing.T) {
 	})
 
 	t.Run("zero_while_running", func(t *testing.T) {
-		st := &State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"})}
+		st := &State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 		a := newTestAgent(st, &llm.ScriptedProvider{}, nil)
 		a.mu.Lock()
 		a.running = true
@@ -39,7 +39,7 @@ func TestAgentBaseEstimate(t *testing.T) {
 	})
 
 	t.Run("includes_project_instructions", func(t *testing.T) {
-		st := &State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"})}
+		st := &State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 		a := newTestAgent(st, &llm.ScriptedProvider{}, nil)
 		bare := a.BaseEstimate(false)
 
@@ -86,4 +86,17 @@ func (fakeRead) Mode() ExecutionMode { return ModeParallel }
 func (fakeRead) Close()              {}
 func (fakeRead) Execute(context.Context, ToolCall, Output) (ToolResult, error) {
 	return ToolResult{}, nil
+}
+
+// buildRequest assembles the request a turn would send, through the same
+// decorate path the kernel's Decorate hook runs, for tests that assert request
+// shape outside a turn.
+func (a *Agent) buildRequest() llm.Request {
+	req := llm.Request{
+		Model:    a.state.Model,
+		System:   buildSystem(a.opts.Env, a.opts.ProjectInstructions, a.opts.SystemSnippets, a.opts.SystemPrompt),
+		Messages: assemble(a.state, a.opts.Transforms),
+	}
+	a.decorateRequest(&req)
+	return req
 }

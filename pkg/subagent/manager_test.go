@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -33,7 +33,7 @@ func wired(tb testing.TB, base Options) Options {
 		base.Reasoning = func() llm.ReasoningConfig { return llm.ReasoningConfig{} }
 	}
 	if base.Parent == nil {
-		base.Parent = func() *tokens.Accounting { return tokens.New(llm.Model{}) }
+		base.Parent = func() *tokens.Accounting { return tokens.New(llm.Model{}, 0) }
 	}
 	if base.Notice == nil {
 		base.Notice = func(string) {}
@@ -1391,7 +1391,7 @@ func TestStopAllCancelsEverything(t *testing.T) {
 func TestChildSpendRollsIntoParentLedger(t *testing.T) {
 	t.Parallel()
 
-	parent := tokens.New(llm.Model{ID: "parent", ContextWindow: 8000})
+	parent := tokens.New(llm.Model{ID: "parent", ContextWindow: 8000}, 0)
 	p, _ := scripted([]llm.ScriptedTurn{{Events: summaryTurn("s", llm.Usage{Input: 200, Output: 40})}})
 	m := New(wired(t, Options{
 		Provider: p,
@@ -1416,7 +1416,7 @@ func TestChildSpendRollsIntoParentLedger(t *testing.T) {
 func TestParentContextUnchangedByChild(t *testing.T) {
 	t.Parallel()
 
-	parent := tokens.New(llm.Model{ID: "parent", ContextWindow: 8000})
+	parent := tokens.New(llm.Model{ID: "parent", ContextWindow: 8000}, 0)
 	g := &gatedProvider{}
 	m := New(wired(t, Options{
 		Provider:      func(llm.Model) (llm.Provider, error) { return g, nil },

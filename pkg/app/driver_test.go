@@ -3,25 +3,31 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/mcp"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/session"
@@ -125,7 +131,7 @@ func TestControlLoop(t *testing.T) {
 		controls = make(chan tui.Control, 4)
 		quit = make(chan struct{})
 		cycled = make(chan permit.Mode, 4)
-		ag := agent.New(&agent.State{Tokens: tokens.New(llm.Model{})}, agent.Options{})
+		ag := agent.New(&agent.State{Tokens: tokens.New(llm.Model{}, 0)}, agent.Options{})
 		stager := command.NewStager(t.Context(), nil, nil)
 		hub = newTestHub(ui)
 		hub.ag = ag
@@ -225,7 +231,7 @@ func TestAbortRunning(t *testing.T) {
 		return newSteerQueue(fake, func(int) {}, waitReady, takeReady, noopDrop)
 	}
 	idleAgent := func() *agent.Agent {
-		return agent.New(&agent.State{Tokens: tokens.New(llm.Model{})}, agent.Options{})
+		return agent.New(&agent.State{Tokens: tokens.New(llm.Model{}, 0)}, agent.Options{})
 	}
 	stager := func() *command.Stager {
 		return command.NewStager(t.Context(), nil, agent.NopSink{})
@@ -287,12 +293,12 @@ func TestResolveSubAgentModel(t *testing.T) {
 	t.Parallel()
 
 	win := 100000
-	reg, _ := llm.NewRegistry(llm.File{Providers: map[string]llm.ProviderConfig{
-		"p": {Models: []llm.ModelConfig{{ID: "child", ContextWindow: &win}}},
-	}}, nil, llm.RegistryOptions{})
+	reg, _ := registry.NewRegistry(llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{
+		"p": {Models: []llmconfig.ModelConfig{{ID: "child", ContextWindow: &win}}},
+	}}, nil, registry.RegistryOptions{})
 	set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
 	require.NoError(t, err)
-	st := &agent.State{Model: llm.Model{Provider: "p", ID: "session"}, Tokens: tokens.New(llm.Model{Provider: "p", ID: "session"})}
+	st := &agent.State{Model: llm.Model{Provider: "p", ID: "session"}, Tokens: tokens.New(llm.Model{Provider: "p", ID: "session"}, 0)}
 
 	// configured child model resolves through the registry
 	t.Run("configured_model_resolves", func(t *testing.T) {
@@ -319,8 +325,10 @@ func TestSubagentPollWait(t *testing.T) {
 	warn := func(msg string) { warns = append(warns, msg) }
 
 	// unset resolves the compiled-in default silently
-	assert.Equal(t, 10*time.Minute, subagentPollWait(set, warn))
-	assert.Empty(t, warns)
+	t.Run("unset_takes_builtin", func(t *testing.T) {
+		assert.Equal(t, 10*time.Minute, subagentPollWait(set, warn))
+		assert.Empty(t, warns)
+	})
 
 	t.Run("empty_takes_builtin", func(t *testing.T) {
 		warns = nil
@@ -366,7 +374,7 @@ func TestSubagentSinkTurnEnd(t *testing.T) {
 			},
 			Model:     func() llm.Model { return llm.Model{} },
 			Reasoning: func() llm.ReasoningConfig { return llm.ReasoningConfig{} },
-			Parent:    func() *tokens.Accounting { return tokens.New(llm.Model{}) },
+			Parent:    func() *tokens.Accounting { return tokens.New(llm.Model{}, 0) },
 			Notice:    func(string) {},
 			Deliver:   func(agent.Input) bool { delivered.Add(1); return true },
 		})
@@ -394,7 +402,7 @@ func TestSubagentSinkTurnEnd(t *testing.T) {
 			}, agent.NewOutput(agent.NopSink{}, "c"))
 			require.NoError(t, err)
 			dets, ok := res.Details.(map[string]string)
-			require.True(t, ok, "start result missing details")
+			require.True(t, ok)
 			return dets["id"]
 		}
 		t.Fatal("agent_start not registered")
@@ -535,7 +543,7 @@ func TestLineRouterRoute(t *testing.T) {
 		require.Len(t, lines, 1)
 		assert.Equal(t, command.KindPrompt, lines[0].kind)
 		assert.Equal(t, "hello world", lines[0].rest)
-		assert.True(t, armed(gate), "a routed prompt arms the handoff")
+		assert.True(t, armed(gate))
 	})
 
 	t.Run("command_queues_for_pump", func(t *testing.T) {
@@ -566,7 +574,7 @@ func TestLineRouterRoute(t *testing.T) {
 
 		require.Eventually(t, stager.Pending, time.Second, time.Millisecond)
 		assert.Empty(t, lines)
-		assert.False(t, armed(gate), "a staged shell never arms the prompt handoff")
+		assert.False(t, armed(gate))
 	})
 
 	t.Run("editor_source_records_history", func(t *testing.T) {
@@ -633,6 +641,8 @@ func TestPermissionsModeDefaultResolves(t *testing.T) {
 }
 
 func TestMCPConfigDisabledToolsEnableViaSlashTools(t *testing.T) {
+	t.Parallel()
+
 	reg := tools.New()
 	reg.RegisterState("builtin", &stubTool{name: "read"}, tools.StateEnabled)
 
@@ -653,17 +663,13 @@ func TestMCPConfigDisabledToolsEnableViaSlashTools(t *testing.T) {
 	// it must now be in the agent context (Schemas/Names) and active for status
 	assert.Contains(t, reg.Names(), "fake__tool_00")
 	assert.NotEmpty(t, reg.Schemas())
-	var hasSchema bool
-	for _, s := range reg.Schemas() {
-		if s.Name == "fake__tool_00" {
-			hasSchema = true
-		}
-	}
-	assert.True(t, hasSchema, "enabled MCP tool must reach the agent's tool block")
+	assert.True(t, slices.ContainsFunc(reg.Schemas(), func(s llm.ToolSchema) bool { return s.Name == "fake__tool_00" }))
 	assert.NotContains(t, reg.DisabledNames("mcp: fake"), "fake__tool_00")
 }
 
 func TestMCPConfigDisabledToolsResumeRestoresEnablement(t *testing.T) {
+	t.Parallel()
+
 	reg := tools.New()
 	reg.RegisterState("builtin", &stubTool{name: "read"}, tools.StateEnabled)
 
@@ -730,6 +736,8 @@ func buildFakeMCPServer(t *testing.T) string {
 }
 
 func TestGuardRegisteredAgainstRegistry(t *testing.T) {
+	t.Parallel()
+
 	reg := tools.New()
 	b := wiredBarrier(tools.New())
 	reg.InstallGate([]tools.Guard{b.Guard()}, b.Asker())
@@ -755,4 +763,389 @@ func newScripted(reply string) *llm.ScriptedProvider {
 		{Type: llm.EventTextEnd, Index: 0},
 		{Type: llm.EventDone, StopReason: llm.StopEndTurn},
 	}}}}
+}
+
+// devBashCallTurn scripts a turn whose only output is one bash tool call.
+func devBashCallTurn(id, name, args string) []llm.Event {
+	return []llm.Event{
+		{Type: llm.EventMessageStart},
+		{Type: llm.EventToolCallStart, Index: 0, ToolCallID: id, ToolName: name},
+		{Type: llm.EventToolCallEnd, Index: 0, Block: llm.ToolCallBlock{
+			ID: id, Name: name, Input: json.RawMessage(args)}},
+		{Type: llm.EventDone, StopReason: llm.StopToolUse},
+	}
+}
+
+// wellFormedMain reports whether every ToolCallBlock in messages has a matching
+// ToolResultBlock, which is what keeps the next Anthropic request valid.
+func wellFormedMain(msgs []llm.Message) bool {
+	var calls int
+	for _, m := range msgs {
+		for _, b := range m.Content {
+			switch blk := b.(type) {
+			case llm.ToolCallBlock:
+				calls++
+			case llm.ToolResultBlock:
+				if blk.CallID == "" {
+					return false // an unanswered tool_use would 400 the next request
+				}
+				calls--
+			}
+		}
+	}
+	return calls == 0
+}
+
+// resultTextOf extracts concatenated text from a ToolResultBlock.
+func resultTextOf(tr llm.ToolResultBlock) string {
+	var sb strings.Builder
+	for _, b := range tr.Content {
+		if tb, ok := b.(llm.TextBlock); ok {
+			sb.WriteString(tb.Text)
+		}
+	}
+	return sb.String()
+}
+
+func TestInterruptCancelsRunningBashEndToEnd(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	reg, err := tools.Builtins(tools.Options{Cwd: dir, SessionID: "cancel-e2e"})
+	require.NoError(t, err)
+
+	args := `{"command":"echo $$ > pid.txt; sh -c 'trap \"\" TERM; sleep 300'; echo finished"}`
+	p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+		{Events: devBashCallTurn("c1", "bash", args)},
+	}}
+	rec := &turnRecorder{}
+	st := &agent.State{Model: llm.Model{ID: "test", Provider: "scripted"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test", Provider: "scripted"}, 0)}
+	ag := agent.New(st, agent.Options{
+		Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
+		Tools:    reg,
+		Sinks:    []agent.Sink{rec},
+		Env:      agent.Environment{Cwd: dir, OS: "linux/amd64", Date: "2026-08-20"},
+	})
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- ag.Prompt(t.Context(), agent.Input{Text: "run it"}) }()
+
+	require.Eventually(t, func() bool {
+		data, rerr := os.ReadFile(dir + "/pid.txt")
+		return rerr == nil && len(strings.TrimSpace(string(data))) > 0
+	}, time.Second*2, time.Millisecond*10)
+
+	ag.Interrupt()
+
+	var promptErr error
+	require.Eventually(t, func() bool { // poll so teardown (group-kill + reap) can take variable real time
+		select {
+		case e := <-errCh:
+			promptErr = e
+			return true
+		default:
+			return false
+		}
+	}, 10*time.Second, time.Millisecond*10)
+	require.NoError(t, promptErr) // an interrupted turn is a clean stop, not an error
+	assert.Equal(t, llm.StopAborted, rec.last().Stop)
+
+	// prove the whole process group (leader and TERM-trapping grandchild) is gone
+	data, rerr := os.ReadFile(dir + "/pid.txt")
+	require.NoError(t, rerr)
+	pid, aerr := strconv.Atoi(strings.TrimSpace(string(data)))
+	require.NoError(t, aerr)
+	require.Eventually(t, func() bool {
+		err := syscall.Kill(pid, 0)
+		return err != nil && errors.Is(err, syscall.ESRCH)
+	}, time.Second*2, time.Millisecond*30)
+	require.Eventually(t, func() bool {
+		err := syscall.Kill(-pid, 0)
+		return err != nil && errors.Is(err, syscall.ESRCH)
+	}, time.Second*2, time.Millisecond*30)
+
+	// every tool call is answered, and the bash result reads as an interruption
+	assert.True(t, wellFormedMain(st.Messages))
+	var found bool
+	for _, m := range st.Messages {
+		if m.Role != llm.RoleUser {
+			continue
+		}
+		for _, b := range m.Content {
+			if tr, ok := b.(llm.ToolResultBlock); ok && tr.CallID == "c1" {
+				found = true
+				assert.True(t, tr.IsError)
+				text := resultTextOf(tr)
+				assert.Contains(t, text, agent.InterruptedText)
+			}
+		}
+	}
+	assert.True(t, found)
+}
+
+// startControlLoop builds a test hub over ui with wire assigning its seams,
+// then runs controlLoop until the test context ends. Returns its controls.
+func startControlLoop(t *testing.T, ui *tui.UI, wire func(*sessionHub)) chan tui.Control {
+	t.Helper()
+
+	hub := newTestHub(ui)
+	wire(hub)
+	controls := make(chan tui.Control, 4)
+	go controlLoop(t.Context(), controls,
+		newHintBoard(func(string, string) {}), hub, func() {})
+	return controls
+}
+
+func TestControlInterruptCancelsStagedShell(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		control tui.Control
+	}{
+		{"ctrl_c", tui.ControlInterrupt},
+		{"escape", tui.ControlEscape},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ui := newPumpTestUI(t)
+
+			reg, err := tools.Builtins(tools.Options{Cwd: t.TempDir(), SessionID: "ctrl-staged"})
+			require.NoError(t, err)
+			release := make(chan struct{})
+			entered := make(chan struct{})
+			p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: mainToolTurn()}}}
+			st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
+			ag := agent.New(st, agent.Options{
+				Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
+				Tools:    singleToolSet{tool: holdBash{release: release, entered: entered}},
+				Env:      agent.Environment{Cwd: "/repo", OS: "linux/amd64"},
+			})
+
+			stager := command.NewStager(t.Context(), reg, agent.NopSink{})
+			stager.Run("sleep 30", false)
+			require.True(t, stager.Pending())
+
+			controls := startControlLoop(t, ui, func(hub *sessionHub) {
+				hub.ag = ag
+				hub.q = newSteerQueue(&fakeQueueUI{}, func(int) {}, stager.WaitReady, stager.TakeReady, noopDrop)
+				hub.stager = stager
+			})
+
+			errCh := make(chan error, 1)
+			go func() { errCh <- ag.Prompt(t.Context(), agent.Input{Text: "run it"}) }()
+			<-entered // the turn is pinned in its tool call, so ag.Running() holds
+
+			controls <- tc.control
+			require.Eventually(t, func() bool { return !stager.Pending() },
+				5*time.Second, time.Millisecond)
+
+			// the cancelled command still stages its partial result, marked interrupted
+			msgs := stager.Flush(t.Context())
+			require.Len(t, msgs, 1)
+			tb, ok := msgs[0].Message.Content[0].(llm.TextBlock)
+			require.True(t, ok)
+			assert.Contains(t, tb.Text, "User Ran: sleep 30")
+			assert.Contains(t, tb.Text, agent.InterruptedText)
+
+			// the turn itself aborts cleanly
+			close(release)
+			err = <-errCh
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestControlAbortReleasesHeldReserve(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		control tui.Control
+	}{
+		{"ctrl_c", tui.ControlInterrupt},
+		{"escape", tui.ControlEscape},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ui := newPumpTestUI(t)
+
+			reg, err := tools.Builtins(tools.Options{Cwd: t.TempDir(), SessionID: "abort-hold"})
+			require.NoError(t, err)
+			release := make(chan struct{})
+			entered := make(chan struct{})
+			p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: []llm.Event{{Type: llm.EventDone}}}}}
+			st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
+			ag := agent.New(st, agent.Options{
+				Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
+				// the typing gate's boundary hold, pinned like a user mid-message
+				AwaitInput: func(context.Context) {
+					close(entered)
+					<-release
+				},
+				Env: agent.Environment{Cwd: "/repo", OS: "linux/amd64"},
+			})
+
+			// wired as the driver wires it: submit reserves, clear releases. The
+			// queue takes the hubUI wrapper, whose Interactive gates recovery.
+			waitReady, takeReady := stagePair(t)
+			stager := command.NewStager(t.Context(), reg, agent.NopSink{})
+			controls := startControlLoop(t, ui, func(hub *sessionHub) {
+				hub.ag = ag
+				hub.q = newSteerQueue(hub.ui, st.Tokens.SetSubmit, waitReady, takeReady, noopDrop)
+				hub.stager = stager
+			})
+
+			errCh := make(chan error, 1)
+			go func() { errCh <- ag.Prompt(t.Context(), agent.Input{Text: "held prompt"}) }()
+			<-entered // the turn parks at the boundary, its message not yet landed
+
+			st.Tokens.SetSubmit(60) // the pump's direct dispatch already reserved
+			require.True(t, st.Tokens.Context().Estimated)
+
+			controls <- tc.control
+
+			require.Eventually(t, func() bool { return !st.Tokens.Context().Estimated },
+				5*time.Second, time.Millisecond)
+			close(release)
+
+			err = <-errCh
+			require.NoError(t, err) // a clean abort, not a failed turn
+		})
+	}
+}
+
+func TestControlEscapeStopsDrainStagedWait(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		control tui.Control
+	}{
+		{"ctrl_c", tui.ControlInterrupt},
+		{"escape", tui.ControlEscape},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ui := newPumpTestUI(t)
+			// a second scripted turn exists so a broken interrupt would run the
+			// queued prompt, not just run out of script
+			p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+				{Events: textTurn("first done")},
+				{Events: textTurn("queued ran")},
+			}}
+			ag, _ := scriptedAgent(p)
+
+			reg, err := tools.Builtins(tools.Options{Cwd: t.TempDir(), SessionID: "esc-staged"})
+			require.NoError(t, err)
+			stager := command.NewStager(t.Context(), reg, agent.NopSink{})
+			fake := &fakeQueueUI{}
+			q := newSteerQueue(fake, func(int) {}, stager.WaitReady, stager.TakeReady, noopDrop)
+
+			stager.Run("sleep 30", false) // output waits for the queued prompt's delivery
+			require.True(t, stager.Pending())
+			assert.False(t, ag.Running()) // the window this pins is between turns
+
+			// the drain runs the first prompt, then waits out the staged command
+			// inside take before delivering the queued one
+			q.offer(agent.Input{Text: "first"}, "first", 0) // marks draining, like the pump
+			require.True(t, q.offer(agent.Input{Text: "queued question"}, "queued question", 0))
+			starts := newStartState(false)
+			var drain drainWaiter
+			startDrain(t.Context(), wrapUI(t, ui), false, ag, q,
+				[]agent.Input{{Text: "first"}}, starts, planHooks{}, &drain)
+			require.Eventually(t, func() bool { return len(p.Requests()) == 1 },
+				5*time.Second, 5*time.Millisecond)
+
+			controls := startControlLoop(t, ui, func(hub *sessionHub) {
+				hub.ag = ag
+				hub.q = q
+				hub.stager = stager
+			})
+			controls <- tc.control
+
+			require.Eventually(t, func() bool { return q.pending() == 0 },
+				5*time.Second, 5*time.Millisecond)
+			assert.False(t, drain.wait(5*time.Second)) // the drain ended, not stalled
+			assert.Equal(t, []string{"queued question"}, fake.prepended)
+			require.Eventually(t, func() bool { return !stager.Pending() },
+				5*time.Second, 5*time.Millisecond)
+			assert.Len(t, p.Requests(), 1) // the recovered prompt never ran as a turn
+		})
+	}
+}
+
+func TestControlAbortKeepsStagedOutput(t *testing.T) {
+	t.Parallel()
+
+	inR, inW, err := os.Pipe()
+	require.NoError(t, err)
+	outR, outW, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = inR.Close()
+		_ = inW.Close()
+		_ = outR.Close()
+	})
+	go func() { _, _ = io.Copy(io.Discard, outR) }() // status writes must not fill the pipe
+	ui, err := tui.New(tui.Options{In: inR, Out: outW, Mode: tui.ModePlain})
+	require.NoError(t, err)
+	t.Cleanup(ui.Close)
+
+	reg, err := tools.Builtins(tools.Options{Cwd: t.TempDir(), SessionID: "ctrl-abort"})
+	require.NoError(t, err)
+	release := make(chan struct{})
+	entered := make(chan struct{})
+	p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: mainToolTurn()}}}
+	st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
+	ag := agent.New(st, agent.Options{
+		Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
+		Tools:    singleToolSet{tool: holdBash{release: release, entered: entered}},
+		Env:      agent.Environment{Cwd: "/repo", OS: "linux/amd64"},
+	})
+
+	stager := command.NewStager(t.Context(), reg, agent.NopSink{})
+	var mu sync.Mutex
+	var barEst int
+	stager.SetOnChange(func(est int) { mu.Lock(); barEst = est; mu.Unlock() })
+
+	fake := &fakeQueueUI{}
+	q := newSteerQueue(fake, func(int) {}, stager.WaitReady, stager.TakeReady, noopDrop)
+	stager.Run("echo boom", false) // output stages while the turn runs
+	q.hold(agent.Input{Text: "why did it fail"}, "why did it fail", 1)
+
+	quit := make(chan struct{})
+	controls := make(chan tui.Control, 4)
+	hub := newTestHub(ui)
+	hub.ag = ag
+	hub.q = q
+	hub.stager = stager
+	go controlLoop(t.Context(), controls,
+		newHintBoard(func(string, string) {}), hub, func() { close(quit) })
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- ag.Prompt(t.Context(), agent.Input{Text: "run it"}) }()
+	<-entered // the turn is pinned in its tool call, so ag.Running() holds
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return barEst > 0 // the `!` output counts on the context bar once staged
+	}, time.Second, time.Millisecond)
+
+	controls <- tui.ControlEscape
+
+	// the typed line is back in the editor, the staged output untouched: still
+	// counted on the bar and still consumable by the next delivery. pending()
+	// shares the queue mutex with abort, so its emptying is the sync point
+	require.Eventually(t, func() bool {
+		return q.pending() == 0
+	}, time.Second, time.Millisecond)
+	assert.Equal(t, []string{"why did it fail"}, fake.prepended)
+	mu.Lock()
+	assert.Positive(t, barEst)
+	mu.Unlock()
+	msgs := stager.TakeReady()
+	require.Len(t, msgs, 1)
+	assert.Contains(t, msgs[0].Message.Content[0].(llm.TextBlock).Text, "User Ran: echo boom")
+
+	close(release) // the interrupted turn still unwinds cleanly
+	err = <-errCh
+	require.NoError(t, err)
 }

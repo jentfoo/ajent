@@ -2,12 +2,13 @@ package compact
 
 import (
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/session"
 )
 
@@ -104,3 +105,22 @@ func sectionedGoal(goal string) string {
 
 // fullSummary is a complete six-section reply with nothing distinguishing.
 var fullSummary = sectionedGoal("fold history into one checkpoint")
+
+// fixtureCompactModel is small enough that the tool-heavy fixture is worth
+// compacting without the test having to fabricate an enormous branch.
+func fixtureCompactModel() llm.Model {
+	return llm.Model{Provider: "anthropic", ID: "claude-opus-4-5",
+		ContextWindow: 8192, MaxOutput: 1024, Caps: llm.Capabilities{Reasoning: true}}
+}
+
+// fixtureResolver resolves the model key recorded on the committed corpus to
+// the same Model the fixtures measure against, so assistant messages are stamped
+// with their producing origin like the real rebuild path does.
+func fixtureResolver() func(string) (llm.Model, error) {
+	return func(key string) (llm.Model, error) {
+		if key == "anthropic/claude-opus-4-5" {
+			return fixtureCompactModel(), nil
+		}
+		return llm.Model{}, errors.New("unknown model key")
+	}
+}

@@ -76,7 +76,7 @@ Per provider you can set:
 | `apiKeyEnv` / `apiKey` | where the secret comes from, in this order: the configured env var, then the literal key, then the request style's conventional variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...), then an error naming what to set |
 | `headers` | extra request headers |
 | `timeouts` | connect / TLS / header / idle / total bounds as durations. An explicit `"0s"` disables a bound, which is how you wait out a just-in-time model load (lmstudio's defaults already release header and idle, llamacpp its idle) |
-| `retry` | transport retry policy: `attempts`, `base`, `max`, `jitter`. Honors a server's `Retry-After` but caps the wait, so an agent never sleeps silently instead of failing |
+| `retry` | transport retry policy for requests outside a chat turn (compaction, `/help`, permission checks): `attempts`, `base`, `max`, `jitter`, `maxRetryAfter`. Honors a server's `Retry-After` but caps the wait at `maxRetryAfter` (one minute by default), so an agent never sleeps silently instead of failing. Chat turns retry through `agent.turnRetries` instead |
 | `discover` | whether this provider's models are fetched from the server. On by default for every flavor with a known model list (below), and any other OpenAI-compatible endpoint opts in with `"discover": true`, which asks its `/v1/models` |
 | `discoverAdd` | what discovery may add to a declared list: `"loaded"` adds only entries the endpoint reports resident right now, and `"all"` adds everything it listed. Aimed at lazy-loading proxies like llama-swap, where an unloaded entry still serves a turn |
 | `routing` | openrouter only: upstream provider preference (`order`, `allowFallbacks`, `dataCollection`, `only`, `ignore`, `sort`, `max_price`, ...). Both ajent's camelCase and OpenRouter's own snake_case spellings load unchanged |
@@ -84,9 +84,6 @@ Per provider you can set:
 | `models` | your declared list for this provider, see Model declarations |
 | `modelOverrides` | partial edits onto discovered models by id, see below |
 | `disabled` | `true` configures without connecting |
-
-A few keys are accepted but unused (`name`, `oauth`, `authHeader`), so files
-written for other tools load cleanly.
 
 ### Flavors
 
@@ -138,10 +135,10 @@ Per model you can set:
 | `id` (required) | the provider's model identifier, also how overrides address it |
 | `name` / `aliases` | display name and extra names the registry resolves. The picker shows the name when set, falling back to the id |
 | `reasoning` | a boolean: `true` enables reasoning with the model's resolved thinking format. `false` sends no reasoning parameter at all, for an endpoint that rejects the key itself. There is no style-name form (see Reasoning levels) |
-| `input` | accepted modalities (`text`, `image`). Declaring them is what enables image reads and pastes on providers whose defaults lack vision; omitting the field falls back to text plus image when the model's capabilities allow it. Images sent to a text-only model degrade to a placeholder note instead of failing the request |
+| `input` | accepted modalities (`text`, `image`). Declaring them is what enables image reads and pastes on providers whose defaults lack vision. Omitting the field falls back to text plus image when the model's capabilities allow it. Images sent to a text-only model degrade to a placeholder note instead of failing the request |
 | `contextWindow` / `maxTokens` | input window and output cap in tokens. Discovery fills these when unset, so you typically declare them only to pin something discovery got wrong. A zero window leaves the context bar without a denominator and auto-compaction never fires |
 | `contextReserve` | tokens held back from the window for the response: a fraction below 1 (default 0.2) or an absolute count at 1 or more, clamped to 90% of the window |
-| `compactThreshold` | where automatic compaction fires for this model: a fraction of the window (or an absolute token count). Overrides `compaction.threshold`, which is otherwise the default |
+| `compactThreshold` | where automatic compaction fires for this model: a fraction of the window (or an absolute token count). Overrides `compaction.threshold`, which is otherwise the default. A `0` here counts as leaving it out, not as off |
 | `api` / `baseUrl` | per-model request-style and endpoint override, so one provider entry can serve two styles |
 | `compat` | capability overrides for this model: thinking format, tokenizer, cache-control encoding, parallel tools, temperature, images, and so on. Every field is optional, so an override turns one quirk on without restating the others. A set field the resolved request style does not use warns |
 | `thinkingLevelMap` / `thinkingBudgets` | how ajent's reasoning levels map onto this provider's effort values and token budgets (below) |
@@ -271,9 +268,10 @@ into later requests:
 
 | Policy | What is sent |
 |---|---|
+| `default` (unset) | the model's own policy |
 | `none` | no thinking at all |
 | `lastTurn` | only the most recent assistant message keeps its thinking |
-| `wholeTurn` | the current tool-calling turn keeps it, completed turns strip. The default |
+| `wholeTurn` | the current tool-calling turn keeps it, completed turns strip |
 | `all` | nothing is ever stripped |
 
 Retention edits what is sent, never the transcript: everything stays on disk

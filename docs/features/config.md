@@ -60,7 +60,8 @@ value for one run, env is usually what you want (`AJENT_TOOLS_DIFFECHO=never aje
 The default model for a fresh start, as a `provider/model` key or any name the
 registry resolves. A `/model` change writes your most recent choice to the user
 layer, so it survives restarts. A value pinned in project config (or an
-`-m` flag) still outranks that write.
+`-m` flag) still outranks that write, and a failed save only warns rather than
+undoing your choice.
 
 | Key | Default | Env binding |
 |---|---|---|
@@ -70,10 +71,11 @@ layer, so it survives restarts. A value pinned in project config (or an
 | `reasoning.hide` | `false`, thinking streams into the view | `AJENT_REASONING_HIDE` |
 
 `level` names one of the seven reasoning strengths and `retain` how much
-thinking is kept when sending history back (`none`, `lastTurn`, `wholeTurn`,
-`all`), applied only to what is sent, the transcript always keeps everything.
-The level vocabulary, per-model support, and what an unset `retain` resolves
-to are described with the reasoning controls.
+thinking stays in the history sent back (`default`, `none`, `lastTurn`,
+`wholeTurn`, `all`). Only what gets sent changes, the transcript keeps
+everything. `default` behaves like leaving `retain` out, following the model's
+own policy.
+A leftover `reasoning.show` key warns as unknown and does nothing.
 
 ## Agent turn loop
 
@@ -117,18 +119,19 @@ default.
 
 ### Tool output limits
 
-Each tool's output is truncated per dimension, and an unset dimension is
-unbounded. Keys are `tools.limits.<tool>.lines` and `.bytes`:
+Each tool's output truncates at whichever limit it hits first. Every key
+takes `lines`, `bytes` or both, and a value left out or set to `0` keeps that
+tool's default below:
 
 | Tool | Default lines / bytes | Env binding pattern |
 |---|---|---|
 | `tools.limits.bash` | 4000 lines / 32768 bytes (32 KB) | `AJENT_TOOLS_LIMITS_BASH_LINES`, `_BYTES` |
 | `tools.limits.read` | 2000 lines / 536870912 bytes (512 MB) | `AJENT_TOOLS_LIMITS_READ_*` |
-| `tools.limits.find` | 500 / unbounded | `AJENT_TOOLS_LIMITS_FIND_LINES` |
+| `tools.limits.find` | 500 lines / 16384 bytes (16 KB) | `AJENT_TOOLS_LIMITS_FIND_LINES`, `_BYTES` |
 | `tools.limits.grep` | 1000 lines / 131072 bytes (128 KB) | `AJENT_TOOLS_LIMITS_GREP_*` |
-| `tools.limits.ls` | 500 / unbounded | `AJENT_TOOLS_LIMITS_LS_LINES` |
-| `tools.limits.git` | unbounded (shared by all four `git_*` readers) | `AJENT_TOOLS_LIMITS_GIT_*` |
-| `tools.limits.other` | unbounded (MCP and extension tools without their own bound) | `AJENT_TOOLS_LIMITS_OTHER_*` |
+| `tools.limits.ls` | 500 lines / 16384 bytes (16 KB) | `AJENT_TOOLS_LIMITS_LS_LINES`, `_BYTES` |
+| `tools.limits.git` | 100 lines / 16384 bytes (16 KB), shared by all four `git_*` readers | `AJENT_TOOLS_LIMITS_GIT_*` |
+| `tools.limits.other` | 200 lines / 65536 bytes (64 KB), MCP and extension tools without their own bound | `AJENT_TOOLS_LIMITS_OTHER_*` |
 | `tools.limits.refInject` | 2000 lines / 131072 bytes, per `@path` reference | `AJENT_TOOLS_LIMITS_REFINJECT_*` |
 | `tools.limits.refTotal` | unbounded lines / 131072 bytes across all `@path` content | `AJENT_TOOLS_LIMITS_REFTOTAL_*` |
 
@@ -182,7 +185,8 @@ attempt could not reduce the session.
 `model` runs children on a different model key, resolved through the registry
 like any other. `maxConcurrent` caps parallel jobs with the rest queued in
 order, `maxPollWait` is how long one `agent_poll` blocks before reporting the
-job still running (like `"20m"` or `"90s"`), and `maxSteps`
+job still running (like `"20m"` or `"90s"`, a bad value warns and keeps the
+default), and `maxSteps`
 bounds one child's turn so a runaway investigation cannot burn tokens forever.
 
 ## UI
@@ -206,9 +210,10 @@ conservative, `none` turns color off). An unknown name warns and falls back to
 detection.
 
 `theme` picks one of the built-in palettes: `dark`, `dark-cool`, `dark-warm`,
-`dark-muted`, `light`, `light-cool`, `light-warm`, `light-muted`. The theme
-picker on first run writes your choice here, and `/settings → Theme` recolors
-the live UI. An unknown name warns and uses the default.
+`dark-muted`, `light`, `light-cool`, `light-warm`, `light-muted`. The first-run picker appears only when no config file, environment
+variable or command-line flag has already chosen a theme. Picking one writes it
+here, and `/settings → Theme` recolors the live UI. An unknown name warns and
+uses the default.
 
 The keymap lists are overrides over hard-coded defaults, so an unlisted key
 keeps its default. To make Enter insert a newline and Alt+Enter send:

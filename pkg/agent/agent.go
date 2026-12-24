@@ -5,26 +5,22 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jentfoo/ajent/pkg/httputil"
-	"github.com/jentfoo/ajent/pkg/llm"
-	"github.com/jentfoo/ajent/pkg/tokens"
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/llm/httputil"
+	"github.com/jentfoo/ajent/llm/loop"
+	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 )
 
-// CompactReason tells the compact hook why it was asked to reduce context.
-type CompactReason uint8
+// CompactReason tells the compact hook why it was asked to reduce context. It
+// aliases the kernel's Occasion, so every value a turn can fire is one enum.
+type CompactReason = loop.Occasion
 
 const (
-	CompactManual    CompactReason = iota // /compact, the caller asks directly, not via the hook
-	CompactThreshold                      // a turn boundary, the hook decides whether to act
-	CompactOverflow                       // a request exceeded the window and must shrink before retry
-	CompactStep                           // a step boundary inside a running turn, the hook decides whether to act
+	CompactManual    = loop.OccasionManual   // /compact, the caller asks directly, not via the hook
+	CompactThreshold = loop.OccasionTurn     // the turn's first compaction occasion
+	CompactOverflow  = loop.OccasionOverflow // a request exceeded the window and must shrink before retry
+	CompactStep      = loop.OccasionStep     // a step boundary inside a running turn
 )
-
-// MidTurn reports whether r fires from the turn goroutine, where the loop owns
-// State and WithState refuses.
-func (r CompactReason) MidTurn() bool {
-	return r == CompactOverflow || r == CompactStep
-}
 
 // Options configures an Agent.
 type Options struct {
@@ -64,9 +60,9 @@ type Options struct {
 	OnToolBatch func(context.Context, []ToolCall)
 	// Compact reduces the live context at a turn or step boundary, or after an
 	// overflow, reporting whether anything changed. It never runs mid-stream.
-	Compact func(ctx context.Context, r CompactReason) (bool, error)
-	// TurnBoundary is called once per real turn end, success or failure, so
-	// per-turn trigger state re-arms before the next turn's step boundaries.
+	Compact func(ctx context.Context, t loop.Transcript, r CompactReason) (bool, error)
+	// TurnBoundary is called at the turn's first compaction occasion, before the
+	// gate, so per-turn trigger state re-arms ahead of the turn's step boundaries.
 	TurnBoundary func()
 	// MaxSteps caps one turn's tool-calling iterations, <= 0 (the zero value)
 	// means unlimited, leaving compaction and the context window as the bounds.
@@ -89,6 +85,7 @@ type Agent struct {
 	ctxLastAt time.Time // when that emit happened, drives the interval throttle
 
 	retrySleep func(context.Context, time.Duration) error // stream backoff, test seam
+	dones      *headerDones                               // per-turn headers PlanBatch committed
 
 	mu               sync.Mutex
 	running          bool
@@ -154,7 +151,7 @@ func (a *Agent) BaseEstimate(tools bool) int {
 			req.Tools = ts.Schemas() // registry-cached
 		}
 	}
-	return tokens.EstimateFixed(req)
+	return llmtokens.EstimateFixed(req)
 }
 
 // Steer queues input to be injected into the running turn at its next step
@@ -236,10 +233,10 @@ func (a *Agent) WithState(fn func(*State)) bool {
 }
 
 // recount replaces the ledger's estimate with the provider tokenizer's exact count
-// of what buildRequest would send, via the provider's llm.Counter endpoint. It returns
+// of what req would send, via the provider's llm.Counter endpoint. It returns
 // llm.ErrNoTokenizer when the provider has no usable counting endpoint. The turn loop
 // calls it while running (so it must not take the agent lock).
-func (a *Agent) recount(ctx context.Context) (int, error) {
+func (a *Agent) recount(ctx context.Context, req llm.Request) (int, error) {
 	p, err := a.opts.Provider(a.state.Model)
 	if err != nil {
 		return 0, err
@@ -248,7 +245,7 @@ func (a *Agent) recount(ctx context.Context) (int, error) {
 	if !ok {
 		return 0, llm.ErrNoTokenizer
 	}
-	n, err := counter.CountTokens(ctx, a.buildRequest())
+	n, err := counter.CountTokens(ctx, req)
 	if err != nil {
 		return 0, err
 	}

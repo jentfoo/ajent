@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/go-analyze/bulk"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/tools"
 )
 
@@ -65,14 +65,17 @@ func ContextMessages(branch []Entry, cd CompactionData, resolve func(string) (ll
 	stripThinking := cd.Reduce != nil && cd.Reduce.StripThinking
 
 	if keep > 0 && cd.Summary != "" {
-		// framed as a user message because providers reject a leading system
-		// message that is not the top-level system field; the framing marks the
-		// provenance so the model knows what it lost
-		const head = "The conversation history before this point was compacted into the following summary:\n\n"
-		msgs = append(msgs, llm.Message{
-			Role:    llm.RoleUser,
-			Content: llm.BlockList{llm.TextBlock{Text: head + "<summary>\n" + EscapeTagLiterals(cd.Summary) + "\n</summary>"}},
-		})
+		if cd.Head.Role != "" {
+			// the checkpoint head the model saw, recorded by pkg/compact
+			msgs = append(msgs, cd.Head)
+		} else {
+			// a pre-Head transcript: matches llm/loop/fold.go's summaryHeader byte-for-byte
+			const head = "The conversation history before this point was compacted into the following summary:\n\n"
+			msgs = append(msgs, llm.Message{
+				Role:    llm.RoleUser,
+				Content: llm.BlockList{llm.TextBlock{Text: head + "<summary>\n" + llm.EscapeTagLiterals(cd.Summary) + "\n</summary>"}},
+			})
+		}
 	}
 
 	for i := range branch {
@@ -181,7 +184,8 @@ func applyReduce(m llm.Message, stripThinking bool, stubs map[string]Stub) llm.M
 	if !changed {
 		return m // nothing was touched, reuse the caller's message
 	}
-	return llm.Message{Role: m.Role, Content: out}
+	m.Content = out
+	return m
 }
 
 // stubResult rewrites a tool result to its stubbed or elided form.
@@ -202,33 +206,16 @@ func stubResult(tr llm.ToolResultBlock, s Stub) llm.ToolResultBlock {
 	return tr
 }
 
-// tagEscaper neutralises the close tags framing compaction's data blocks: a
-// literal one in tool output or a stored summary would end its block early and
-// let text after it read as top-level user authority. The backslash form reads
-// naturally to models and cannot itself close a frame.
-var tagEscaper = strings.NewReplacer(
-	"</conversation>", `<\/conversation>`,
-	"</previous-summary>", `<\/previous-summary>`,
-	"</summary>", `<\/summary>`,
-)
-
-// tagUnescaper is tagEscaper's exact inverse, for canonicalising block framing a
-// model copied out of an escaped render before the result is stored raw.
+// tagUnescaper is llm.EscapeTagLiterals' exact inverse, for canonicalising block
+// framing a model copied out of an escaped render before the result is stored raw.
 var tagUnescaper = strings.NewReplacer(
 	`<\/conversation>`, "</conversation>",
 	`<\/previous-summary>`, "</previous-summary>",
 	`<\/summary>`, "</summary>",
 )
 
-// EscapeTagLiterals neutralises the compaction close-tag literals in s so data
-// can ride inside a framed block without ending it early. Idempotent, so legacy
-// unescaped summaries compose with newly escaped ones on every render.
-func EscapeTagLiterals(s string) string {
-	return tagEscaper.Replace(s)
-}
-
-// UnescapeTagLiterals reverses EscapeTagLiterals on exactly the forms it emits,
-// leaving every other sequence alone.
+// UnescapeTagLiterals reverses llm.EscapeTagLiterals on exactly the forms it
+// emits, leaving every other sequence alone.
 func UnescapeTagLiterals(s string) string {
 	return tagUnescaper.Replace(s)
 }

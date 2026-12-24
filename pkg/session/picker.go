@@ -4,7 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/strutil"
 )
 
@@ -239,7 +240,7 @@ func EntryMessageText(e Entry) string {
 	default:
 		return "" // tool results and other roles are not prompt text
 	}
-	return llm.JoinText(md.Message.Content)
+	return llmtext.JoinText(md.Message.Content)
 }
 
 // treeRowInfo is rowFor's internal descriptor: what a pickable entry looks like

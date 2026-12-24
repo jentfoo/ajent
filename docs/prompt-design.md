@@ -365,7 +365,7 @@ one checkpoint instead of piling summaries inside summaries.
 The transcript is untrusted text inside a trusted frame, so tag literals in data
 are escaped at render time and stored raw everywhere else. Any literal
 `</conversation>`, `</previous-summary>` or `</summary>` rendered inside a block
-becomes `<\/...>` (`session.EscapeTagLiterals`) and cannot close it early. Only
+becomes `<\/...>` (`llm.EscapeTagLiterals`) and cannot close it early. Only
 the framing's own tags stay raw. The scheme composes across merge rounds because
 it is idempotent: record-time canonicalisation undoes any escapes a model copied
 out of `<previous-summary>`, so every render escapes exactly once, and yesterday's

@@ -10,11 +10,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/subagent"
@@ -30,15 +31,15 @@ func wireControlConsole(t *testing.T, rig *controlRig) *uiConsole {
 
 	set, _, err := config.Load(config.Options{Workspace: config.Cwd(), Env: func(string) string { return "" }})
 	require.NoError(t, err)
-	reg, warnings := llm.NewRegistry(llm.File{Providers: map[string]llm.ProviderConfig{
-		"test": {Models: []llm.ModelConfig{{ID: "alpha"}, {ID: "beta"}}},
-	}}, nil, llm.RegistryOptions{Env: func(string) string { return "" }})
+	reg, warnings := registry.NewRegistry(llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{
+		"test": {Models: []llmconfig.ModelConfig{{ID: "alpha"}, {ID: "beta"}}},
+	}}, nil, registry.RegistryOptions{Env: func(string) string { return "" }})
 	require.Empty(t, warnings)
 	toolsReg, terr := tools.Builtins(tools.Options{Cwd: t.TempDir(), SessionID: "ctl-console"})
 	require.NoError(t, terr)
 	rig.hub.setToolsRegistry(toolsReg)
 
-	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active())}
+	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active(), 0)}
 	barrier := permit.NewBarrier(toolsReg.ReadOnly, permit.Options{
 		Mode: permit.ModeAllowRead, ModeSet: true,
 		Classifier:   func(context.Context, permit.Subject) permit.Class { return permit.ClassUnsure },

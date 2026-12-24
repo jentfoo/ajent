@@ -14,7 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/llm/loop"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -32,7 +33,7 @@ func newTestAgent(state *State, p llm.Provider, sink Sink) *Agent {
 		Env:      testEnv,
 	}
 	if state == nil {
-		state = &State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{Hide: false}, Tokens: tokens.New(llm.Model{ID: "test"})}
+		state = &State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 	}
 	return New(state, opts)
 }
@@ -571,7 +572,9 @@ func TestLoopMaxSteps(t *testing.T) {
 		a := newTestAgent(nil, p, catch)
 		a.opts.Tools = set
 		a.opts.MaxSteps = 2
-		a.opts.Compact = func(context.Context, CompactReason) (bool, error) { return true, nil }
+		a.opts.Compact = func(_ context.Context, _ loop.Transcript, r CompactReason) (bool, error) {
+			return r == CompactOverflow, nil
+		}
 
 		err := a.Prompt(t.Context(), Input{Text: "x"})
 		require.NoError(t, err)
@@ -683,9 +686,9 @@ func TestReasoningHiddenWhenHideTrue(t *testing.T) {
 	}}
 	sink := &recordingSink{}
 	a := newTestAgent(&State{
-		Model:     llm.Model{ID: "test"},
-		Reasoning: llm.ReasoningConfig{Hide: true},
-		Tokens:    tokens.New(llm.Model{ID: "test"}),
+		Model:        llm.Model{ID: "test"},
+		HideThinking: true,
+		Tokens:       tokens.New(llm.Model{ID: "test"}, 0),
 	}, p, sink)
 
 	err := a.Prompt(t.Context(), Input{Text: "x"})
@@ -852,8 +855,8 @@ func TestSteerLeftoverSurvivesErroredTurn(t *testing.T) {
 	}}
 	a := newTestAgent(nil, p, nil)
 	held := true // the loop goroutine is the only caller, no lock needed
-	a.opts.Compact = func(_ context.Context, r CompactReason) (bool, error) {
-		if r != CompactStep || !held {
+	a.opts.Compact = func(_ context.Context, _ loop.Transcript, r CompactReason) (bool, error) {
+		if r != CompactThreshold || !held {
 			return false, nil
 		}
 		held = false
@@ -946,12 +949,12 @@ func TestLoopStepCompactInterruptAppendsNothing(t *testing.T) {
 	release := make(chan struct{})
 	p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textOnly("late")}}}
 	catch := &resultCatcher{}
-	a := New(&State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"})}, Options{
+	a := New(&State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}, Options{
 		Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
 		Sinks:    []Sink{catch},
 		Env:      testEnv,
-		Compact: func(_ context.Context, r CompactReason) (bool, error) {
-			if r != CompactStep {
+		Compact: func(_ context.Context, _ loop.Transcript, r CompactReason) (bool, error) {
+			if r != CompactThreshold {
 				return false, nil
 			}
 			entered <- struct{}{}
@@ -1047,7 +1050,7 @@ func TestInterruptDuringCompaction(t *testing.T) {
 		turn   llm.ScriptedTurn
 	}{
 		{"overflow", CompactOverflow, llm.ScriptedTurn{Err: llm.ErrContextOverflow}},
-		{"step", CompactStep, llm.ScriptedTurn{Events: textOnly("hi")}},
+		{"turn", CompactThreshold, llm.ScriptedTurn{Events: textOnly("hi")}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1055,11 +1058,11 @@ func TestInterruptDuringCompaction(t *testing.T) {
 			catch := &resultCatcher{}
 
 			entered := make(chan struct{}, 1)
-			a := New(&State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"})}, Options{
+			a := New(&State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}, Options{
 				Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
 				Sinks:    []Sink{catch},
 				Env:      testEnv,
-				Compact: func(ctx context.Context, r CompactReason) (bool, error) {
+				Compact: func(ctx context.Context, _ loop.Transcript, r CompactReason) (bool, error) {
 					if r != tc.reason {
 						return false, nil
 					}
@@ -1106,7 +1109,7 @@ func TestBuildRequest(t *testing.T) {
 	st := &State{
 		Model:     m,
 		Reasoning: llm.ReasoningConfig{Level: llm.LevelMax}, // xhigh/max opt-in -> clamps
-		Tokens:    tokens.New(m),
+		Tokens:    tokens.New(m, 0),
 	}
 	a := newTestAgent(st, nil, NopSink{})
 
@@ -1120,7 +1123,7 @@ func TestBuildRequest(t *testing.T) {
 		st2 := &State{
 			Model:     m,
 			Reasoning: llm.ReasoningConfig{Level: llm.LevelHigh},
-			Tokens:    tokens.New(m),
+			Tokens:    tokens.New(m, 0),
 		}
 		a2 := newTestAgent(st2, nil, NopSink{})
 		req := a2.buildRequest()
@@ -1131,7 +1134,7 @@ func TestBuildRequest(t *testing.T) {
 		st3 := &State{
 			Model:     m,
 			Reasoning: llm.ReasoningConfig{Level: llm.LevelHigh},
-			Tokens:    tokens.New(m), // nothing recorded yet
+			Tokens:    tokens.New(m, 0), // nothing recorded yet
 		}
 		a3 := newTestAgent(st3, nil, NopSink{})
 		req := a3.buildRequest()
@@ -1349,4 +1352,328 @@ func TestPromptBatch(t *testing.T) {
 		}))
 		assert.Equal(t, []string{"", "controller", ""}, origins)
 	})
+}
+
+func TestStreamBareStopErrorFailsTurn(t *testing.T) {
+	t.Parallel()
+
+	p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: []llm.Event{
+		{Type: llm.EventTextStart, Index: 0},
+		{Type: llm.EventTextDelta, Index: 0, Text: "half an answer"},
+		{Type: llm.EventDone, StopReason: llm.StopError},
+	}}}}
+	catch := &resultCatcher{}
+	a := newTestAgent(nil, p, catch)
+
+	err := a.Prompt(t.Context(), Input{Text: "x"})
+	require.ErrorIs(t, err, llm.ErrStopError)
+	assert.Len(t, p.Requests(), 1) // a contract violation never re-requests
+	assert.Empty(t, assistantTexts(a.state.Messages))
+}
+
+func TestLoopRetriedUsageSpend(t *testing.T) {
+	t.Parallel()
+
+	p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+		failTurn(retryableErr(), []llm.Event{
+			{Type: llm.EventUsage, Usage: llm.Usage{Input: 1}}}),
+		{Events: append(textOnly("done"),
+			llm.Event{Type: llm.EventUsage, Usage: llm.Usage{Input: 10, Output: 2}})},
+	}}
+	a := newTestAgent(nil, p, nil)
+	noWaitAgent(a)
+
+	require.NoError(t, a.Prompt(t.Context(), Input{Text: "x"}))
+
+	total := a.state.Tokens.Total()
+	assert.Equal(t, llm.Usage{Input: 11, Output: 2}, total)
+	cs := a.state.Tokens.Context()
+	assert.Equal(t, 12, cs.Used)
+}
+
+func TestLoopFailedTurnSpendOnly(t *testing.T) {
+	t.Parallel()
+
+	boom := errors.New("wire failure")
+	usageOnly := []llm.Event{{Type: llm.EventUsage, Usage: llm.Usage{Output: 20}}}
+	run := func(turns ...llm.ScriptedTurn) *Agent {
+		a := newTestAgent(nil, &llm.ScriptedProvider{Turns: turns}, nil)
+		require.Error(t, a.Prompt(t.Context(), Input{Text: "x"}))
+		return a
+	}
+
+	failed := run(failTurn(boom, usageOnly))
+	silent := run(llm.ScriptedTurn{Err: boom}) // same shape, nothing billed
+
+	assert.Equal(t, llm.Usage{Output: 20}, failed.state.Tokens.Total())
+	assert.Equal(t, silent.state.Tokens.Context().Used, failed.state.Tokens.Context().Used)
+}
+
+func TestLoopFailedStepRetrySpend(t *testing.T) {
+	t.Parallel()
+
+	p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+		failTurn(retryableErr(), []llm.Event{{Type: llm.EventUsage, Usage: llm.Usage{Input: 1}}}),
+		failTurn(retryableErr(), []llm.Event{{Type: llm.EventUsage, Usage: llm.Usage{Input: 2}}}),
+		failTurn(errors.New("hard stop"), []llm.Event{{Type: llm.EventUsage, Usage: llm.Usage{Output: 4}}}),
+	}}
+	a := newTestAgent(nil, p, nil)
+	a.opts.TurnRetries = 2
+	noWaitAgent(a)
+
+	require.Error(t, a.Prompt(t.Context(), Input{Text: "x"}))
+
+	assert.Equal(t, llm.Usage{Input: 3, Output: 4}, a.state.Tokens.Total())
+}
+
+func TestLoopIncompleteStopErr(t *testing.T) {
+	t.Parallel()
+
+	p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+		{Events: append(textEvents("partial"),
+			llm.Event{Type: llm.EventDone, StopReason: llm.StopIncomplete, StopRaw: "content_filter"})},
+	}}
+	sink := &noticeCatcher{recordingSink: recordingSink{}}
+	a := newTestAgent(nil, p, sink)
+
+	err := a.Prompt(t.Context(), Input{Text: "x"})
+	require.ErrorIs(t, err, loop.ErrIncomplete)
+	assert.Equal(t, llm.StopIncomplete, sink.result.Stop)
+	// the partial reply stands, the same contract an interrupt uses
+	assert.Equal(t, []string{"partial"}, assistantTexts(a.state.Messages))
+	var noticed bool
+	for _, c := range sink.calls {
+		if strings.HasPrefix(c, "notice:turn failed:") && strings.Contains(c, "content_filter") {
+			noticed = true
+		}
+	}
+	assert.True(t, noticed)
+}
+
+// noticeCatcher adds the final TurnResult to the recording sink's captures.
+type noticeCatcher struct {
+	recordingSink
+	result TurnResult
+}
+
+func (c *noticeCatcher) TurnEnd(r TurnResult) {
+	c.result = r
+	c.calls = append(c.calls, "turn_end")
+}
+
+func TestOverflowRetry(t *testing.T) {
+	t.Parallel()
+
+	// a first request too big is compacted then retried successfully
+	t.Run("retries_after_compact", func(t *testing.T) {
+		var reasons []CompactReason
+		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+			{Err: llm.ErrContextOverflow},   // first request is too big
+			{Events: textOnly("recovered")}, // the compacted retry succeeds
+		}}
+		catch := &resultCatcher{}
+		a := New(&State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}, Options{
+			Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
+			Sinks:    []Sink{catch},
+			Env:      testEnv,
+			Compact: func(_ context.Context, _ loop.Transcript, r CompactReason) (bool, error) {
+				reasons = append(reasons, r)
+				return r == CompactOverflow, nil // the overflow retry needs a change
+			},
+		})
+
+		err := a.Prompt(t.Context(), Input{Text: "big"})
+		require.NoError(t, err)
+		assert.Equal(t, 1, catch.result.Steps) // the retry did not consume a step
+		// the turn's first occasion asks, the overflow retry fires mid-turn, then
+		// the rebuilt step asks at its own boundary.
+		assert.Equal(t, []CompactReason{
+			CompactThreshold, CompactOverflow, CompactStep,
+		}, reasons)
+
+		// the retried response landed as the assistant reply
+		var sb strings.Builder
+		for _, m := range a.state.Messages {
+			if m.Role != llm.RoleAssistant {
+				continue
+			}
+			for _, b := range m.Content {
+				if tb, ok := b.(llm.TextBlock); ok {
+					sb.WriteString(tb.Text)
+				}
+			}
+		}
+		assert.Equal(t, "recovered", sb.String())
+	})
+
+	// still overflowing after one compaction fails the turn
+	t.Run("retries_at_most_once", func(t *testing.T) {
+		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+			{Err: llm.ErrContextOverflow},
+			{Err: llm.ErrContextOverflow}, // still overflowing after one compaction
+		}}
+		var calls int
+		a := New(&State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}, Options{
+			Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
+			Env:      testEnv,
+			Compact: func(_ context.Context, _ loop.Transcript, r CompactReason) (bool, error) {
+				if r == CompactOverflow {
+					calls++
+				}
+				return r == CompactOverflow, nil
+			},
+		})
+
+		err := a.Prompt(t.Context(), Input{Text: "big"})
+		require.ErrorIs(t, err, llm.ErrContextOverflow)
+		assert.Equal(t, 1, calls) // one overflow retry per turn, then it fails
+	})
+
+	// with no compact hook wired the overflow fails the turn outright
+	t.Run("no_hook_fails_turn", func(t *testing.T) {
+		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Err: llm.ErrContextOverflow}}}
+		a := New(&State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}, Options{
+			Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
+			Env:      testEnv,
+		})
+		err := a.Prompt(t.Context(), Input{Text: "big"})
+		require.ErrorIs(t, err, llm.ErrContextOverflow)
+	})
+
+	// the abandoned attempt books as retry spend, so the turn's landed usage is
+	// the final attempt's bill alone, and the waste rides RetryUsage into the
+	// ledger's wasted total
+	t.Run("abandoned_attempt_is_retry_spend", func(t *testing.T) {
+		overflow := (&llm.APIError{Provider: "test", Status: 400}).Overflow()
+		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+			{Events: []llm.Event{ // billed, then rejected as oversized
+				{Type: llm.EventUsage, Usage: llm.Usage{Input: 111}},
+				{Type: llm.EventDone, Err: overflow},
+			}},
+			{Events: append([]llm.Event{{Type: llm.EventUsage, Usage: llm.Usage{Input: 22}}},
+				textOnly("recovered")...)}, // the compacted retry succeeds
+		}}
+		catch := &resultCatcher{}
+		a := New(&State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}, Options{
+			Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
+			Sinks:    []Sink{catch},
+			Env:      testEnv,
+			Compact: func(_ context.Context, _ loop.Transcript, r CompactReason) (bool, error) {
+				return r == CompactOverflow, nil
+			},
+		})
+
+		require.NoError(t, a.Prompt(t.Context(), Input{Text: "big"}))
+		assert.Equal(t, llm.Usage{Input: 22}, catch.result.Usage) // the attempt that landed
+		// both bills reached the ledger: the landed response plus the retry waste
+		assert.Equal(t, llm.Usage{Input: 133}, a.state.Tokens.Total())
+	})
+}
+
+func TestThresholdHookAtTurnBoundary(t *testing.T) {
+	t.Parallel()
+
+	var reasons []CompactReason
+	p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textOnly("hi")}}}
+	a := New(&State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}, Options{
+		Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
+		Env:      testEnv,
+		Compact: func(_ context.Context, _ loop.Transcript, r CompactReason) (bool, error) {
+			reasons = append(reasons, r)
+			return false, nil // below threshold, nothing to do
+		},
+	})
+
+	require.NoError(t, a.Prompt(t.Context(), Input{Text: "x"}))
+	assert.Equal(t, []CompactReason{CompactThreshold}, reasons)
+}
+
+func TestTurnBoundaryFiresOnErroredTurn(t *testing.T) {
+	t.Parallel()
+
+	var reasons []CompactReason
+	var boundaries int
+	p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Err: llm.ErrContextOverflow}}}
+	a := New(&State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}, Options{
+		Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
+		Env:      testEnv,
+		Compact: func(_ context.Context, _ loop.Transcript, r CompactReason) (bool, error) {
+			reasons = append(reasons, r)
+			return false, nil
+		},
+		TurnBoundary: func() { boundaries++ },
+	})
+
+	err := a.Prompt(t.Context(), Input{Text: "x"})
+	require.ErrorIs(t, err, llm.ErrContextOverflow)
+	assert.Equal(t, 1, boundaries) // the boundary re-arms per-turn state before the gate
+	assert.Equal(t, []CompactReason{CompactThreshold, CompactOverflow}, reasons)
+}
+
+func TestStepHookAtEveryStepBoundary(t *testing.T) {
+	t.Parallel()
+
+	var reasons []CompactReason
+	set := &mapSet{tools: map[string]Tool{"bash": &stubTool{name: "bash", result: "ok"}}}
+	p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+		{Events: toolCallEvents("c1", "bash")},
+		{Events: toolCallEvents("c2", "bash")},
+		{Events: textOnly("done")},
+	}}
+	a := New(&State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}, Options{
+		Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
+		Env:      testEnv,
+		Tools:    set,
+		Compact: func(_ context.Context, _ loop.Transcript, r CompactReason) (bool, error) {
+			reasons = append(reasons, r)
+			return false, nil
+		},
+	})
+
+	require.NoError(t, a.Prompt(t.Context(), Input{Text: "x"}))
+	assert.Equal(t, []CompactReason{
+		CompactThreshold, CompactStep, CompactStep,
+	}, reasons)
+}
+
+func TestStepHookReducesContextMidTurn(t *testing.T) {
+	t.Parallel()
+
+	var a *Agent
+	set := &mapSet{tools: map[string]Tool{"bash": &stubTool{name: "bash", result: "ok"}}}
+	p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+		{Events: toolCallEvents("c1", "bash")},
+		{Events: textOnly("done")},
+	}}
+	var swapped bool
+	a = New(&State{Model: llm.Model{ID: "test"}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}, Options{
+		Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
+		Env:      testEnv,
+		Tools:    set,
+		Compact: func(_ context.Context, _ loop.Transcript, r CompactReason) (bool, error) {
+			if r != CompactStep || swapped || len(a.state.Messages) == 0 {
+				return false, nil
+			}
+			// WithState refuses on the turn goroutine, the compactor writes directly
+			assert.False(t, a.WithState(func(*State) {}))
+			a.state.Messages = []llm.Message{llm.Text(llm.RoleUser, "<summary>")}
+			swapped = true
+			return true, nil
+		},
+	})
+
+	require.NoError(t, a.Prompt(t.Context(), Input{Text: "x"}))
+	require.True(t, swapped)
+	require.NotEmpty(t, a.state.Messages)
+	assert.Equal(t, "<summary>", firstText(a.state.Messages[0]))
+}
+
+// firstText returns m's first text block, or "" when it carries none.
+func firstText(m llm.Message) string {
+	for _, b := range m.Content {
+		if tb, ok := b.(llm.TextBlock); ok {
+			return tb.Text
+		}
+	}
+	return ""
 }

@@ -1,0 +1,1 @@
+{"role":"user","content":[{"type":"tool_result","data":{"callId":"t1","toolName":"read","content":[{"type":"text","data":{"text":"boom"}},{"type":"image","data":{"mediaType":"image/png","data":"AQI="}}],"display":"shown","details":{"lines":12},"isError":true,"addedToolNames":["read"]}}],"meta":{"turn":6}}

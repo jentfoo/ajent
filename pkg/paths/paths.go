@@ -1,6 +1,3 @@
-// Package paths resolves ajent's directories on disk: the configuration home
-// every other component derives its locations from, honoring AJENT_HOME.
-// Client-side packages import it directly so they never depend on pkg/config.
 package paths
 
 import (

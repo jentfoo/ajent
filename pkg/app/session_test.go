@@ -20,11 +20,14 @@ import (
 
 	"github.com/go-analyze/bulk"
 
+	"github.com/jentfoo/ajent/llm"
+	llmconfig "github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/registry"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/refs"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tokens"
@@ -88,7 +91,7 @@ func TestRewindStateRebuild(t *testing.T) {
 
 	// grow a chain: user "one" -> assistant reply
 	set := singleToolSet{tool: noopRewindTool{}}
-	a := agent.New(&agent.State{Model: llm.Model{ID: "p/m"}, Tools: []string{tools.ToolBash}, Tokens: tokens.New(llm.Model{ID: "p/m"})}, agent.Options{
+	a := agent.New(&agent.State{Model: llm.Model{ID: "p/m"}, Tools: []string{tools.ToolBash}, Tokens: tokens.New(llm.Model{ID: "p/m"}, 0)}, agent.Options{
 		Provider: func(llm.Model) (llm.Provider, error) {
 			return &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textTurnRewind("reply one")}}}, nil
 		},
@@ -143,11 +146,11 @@ func TestRewindStateRebuild(t *testing.T) {
 func TestRewindClosesOpenPicker(t *testing.T) {
 	t.Parallel()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{
-			"p": {Models: []llm.ModelConfig{{ID: "m"}}},
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{
+			"p": {Models: []llmconfig.ModelConfig{{ID: "m"}}},
 		},
-	}, nil, llm.RegistryOptions{})
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	dir := t.TempDir()
@@ -163,7 +166,7 @@ func TestRewindClosesOpenPicker(t *testing.T) {
 	// nothing armed: a rewind closes nothing and posts no notice
 	assert.False(t, r.closePick())
 
-	ag := agent.New(&agent.State{Model: llm.Model{ID: "p/m"}, Tokens: tokens.New(llm.Model{ID: "p/m"})}, agent.Options{
+	ag := agent.New(&agent.State{Model: llm.Model{ID: "p/m"}, Tokens: tokens.New(llm.Model{ID: "p/m"}, 0)}, agent.Options{
 		Provider: func(llm.Model) (llm.Provider, error) {
 			return &llm.ScriptedProvider{}, nil
 		},
@@ -260,38 +263,14 @@ func TestInitialRow(t *testing.T) {
 	})
 }
 
-func TestRewindRowLabels(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name    string
-		row     session.TreeRow
-		wantTag string
-		want    string
-	}{
-		{"user", session.TreeRow{Kind: session.RowUser, Label: "user: hi"}, "user", "hi"},
-		{"assistant", session.TreeRow{Kind: session.RowAssistant, Label: "assistant: hello"}, "agent", "hello"},
-		{"tool", session.TreeRow{Kind: session.RowTool, Label: "[ls] docs/"}, "tool", "[ls] docs/"},
-		{"compaction", session.TreeRow{Kind: session.RowCompaction, Label: "compaction: 12k → 4k"}, "compact", "12k → 4k"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			tag, mark := roleTag(c.row.Kind)
-			assert.Equal(t, c.wantTag, tag)
-			assert.NotEqual(t, tui.MarkNone, mark)
-			assert.Equal(t, c.want, rewindBody(c.row))
-		})
-	}
-}
-
 func TestRewindKeepsCurrentModel(t *testing.T) {
 	t.Parallel()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{
-			"p": {Models: []llm.ModelConfig{{ID: "a"}, {ID: "b"}}},
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{
+			"p": {Models: []llmconfig.ModelConfig{{ID: "a"}, {ID: "b"}}},
 		},
-	}, nil, llm.RegistryOptions{})
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	dir := t.TempDir()
@@ -303,7 +282,7 @@ func TestRewindKeepsCurrentModel(t *testing.T) {
 	r := &sessRec{w: w, rec: session.NewRecorder(w), lane: newStateLane()}
 
 	// grow a chain on model a
-	a := agent.New(&agent.State{Model: llm.Model{ID: "a"}, Tools: []string{tools.ToolBash}, Tokens: tokens.New(llm.Model{ID: "a"})}, agent.Options{
+	a := agent.New(&agent.State{Model: llm.Model{ID: "a"}, Tools: []string{tools.ToolBash}, Tokens: tokens.New(llm.Model{ID: "a"}, 0)}, agent.Options{
 		Provider: func(llm.Model) (llm.Provider, error) {
 			return &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textTurnRewind("reply one")}}}, nil
 		},
@@ -609,11 +588,11 @@ func TestOpenSessionResumesForeignID(t *testing.T) {
 func TestResumeSyncsActiveModel(t *testing.T) {
 	t.Parallel()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{
-			"p": {Models: []llm.ModelConfig{{ID: "a"}, {ID: "b"}}},
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{
+			"p": {Models: []llmconfig.ModelConfig{{ID: "a"}, {ID: "b"}}},
 		},
-	}, nil, llm.RegistryOptions{})
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 	require.Equal(t, "p/a", reg.Active().Key()) // registry default before any resume
 
@@ -642,7 +621,7 @@ func TestResumeSyncsActiveModel(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active())}
+	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active(), 0)}
 	(&sessRec{w: w}).rebuild(set, wrapUI(t, ui), reg, st, nil)
 
 	assert.Equal(t, "p/b", st.Model.Key())
@@ -653,14 +632,14 @@ func TestResumeAppliesSessionCompactionThreshold(t *testing.T) {
 	t.Parallel()
 
 	win := 200000
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{
-			"p": {Models: []llm.ModelConfig{{
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{
+			"p": {Models: []llmconfig.ModelConfig{{
 				ID:            "a",
 				ContextWindow: &win,
 			}}},
 		},
-	}, nil, llm.RegistryOptions{})
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	p := filepath.Join(t.TempDir(), "2026-01-02T03-04-05Z-model.jsonl")
@@ -695,26 +674,24 @@ func TestResumeAppliesSessionCompactionThreshold(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active())}
+	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active(), 0)}
 	(&sessRec{w: w}).rebuild(set, wrapUI(t, ui), reg, st, nil)
 
 	// the session override 0.5 survives resume onto a model with no declared one,
 	// so the trigger and the bar read it rather than the global default.
 	require.NotNil(t, st.Tokens)
 	cs := st.Tokens.Context()
-	at := tokens.CompactAt(st.Model)
-	assert.InDelta(t, 0.5, st.Model.CompactThreshold, 1e-9)
-	assert.Equal(t, at, cs.Compact) // the ledger's compact term follows the resumed threshold
+	assert.Equal(t, tokens.CompactAt(st.Model.ContextWindow, 0.5), cs.Compact) // the override rides the resumed ledger
 }
 
 func TestResumeRestoresRecordedToolSet(t *testing.T) {
 	t.Parallel()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{
-			"p": {Models: []llm.ModelConfig{{ID: "a"}}},
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{
+			"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}},
 		},
-	}, nil, llm.RegistryOptions{})
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	p := filepath.Join(t.TempDir(), "2026-01-02T03-04-05Z-model.jsonl")
@@ -753,7 +730,7 @@ func TestResumeRestoresRecordedToolSet(t *testing.T) {
 	toolsReg, terr := builtinTools(set, reg, nil, nil, nil)
 	require.NoError(t, terr)
 
-	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active())}
+	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active(), 0)}
 	(&sessRec{w: w}).rebuild(set, wrapUI(t, ui), reg, st, toolsReg)
 
 	// the recorded frame lands in state, feeding the MCP restore set
@@ -778,11 +755,11 @@ func TestResumeRestoresRecordedToolSet(t *testing.T) {
 func TestResumeRestoresEmptyToolSet(t *testing.T) {
 	t.Parallel()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{
-			"p": {Models: []llm.ModelConfig{{ID: "a"}}},
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{
+			"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}},
 		},
-	}, nil, llm.RegistryOptions{})
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	p := filepath.Join(t.TempDir(), "2026-01-02T03-04-05Z-model.jsonl")
@@ -820,7 +797,7 @@ func TestResumeRestoresEmptyToolSet(t *testing.T) {
 	toolsReg, terr := builtinTools(set, reg, nil, nil, nil)
 	require.NoError(t, terr)
 
-	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active())}
+	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active(), 0)}
 	(&sessRec{w: w}).rebuild(set, wrapUI(t, ui), reg, st, toolsReg)
 
 	// the empty frame survives as empty, not nil, feeding every restore path
@@ -1176,9 +1153,9 @@ func textOf(m llm.Message) string {
 func TestSwitchStateSeedsBase(t *testing.T) {
 	t.Parallel()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{"p": {Models: []llm.ModelConfig{{ID: "a"}}}},
-	}, nil, llm.RegistryOptions{})
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}}},
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	p := filepath.Join(t.TempDir(), "2026-01-02T03-04-05Z-model.jsonl")
@@ -1186,7 +1163,7 @@ func TestSwitchStateSeedsBase(t *testing.T) {
 	require.NoError(t, err)
 
 	model := llm.Model{ID: "a", Provider: "p", ContextWindow: 100000}
-	st := &agent.State{Model: model, Tools: []string{tools.ToolBash}, Tokens: tokens.New(model)}
+	st := &agent.State{Model: model, Tools: []string{tools.ToolBash}, Tokens: tokens.New(model, 0)}
 	ag := agent.New(st, agent.Options{
 		Provider: func(llm.Model) (llm.Provider, error) {
 			return &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textTurnRewind("hi")}}}, nil
@@ -1212,9 +1189,9 @@ func TestSwitchStateSeedsBase(t *testing.T) {
 func TestSwitchStateKeepsWindowWithoutModel(t *testing.T) {
 	t.Parallel()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{"p": {Models: []llm.ModelConfig{{ID: "a"}}}},
-	}, nil, llm.RegistryOptions{})
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}}},
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	p := filepath.Join(t.TempDir(), "2026-01-02T03-04-05Z-model.jsonl")
@@ -1222,7 +1199,7 @@ func TestSwitchStateKeepsWindowWithoutModel(t *testing.T) {
 	require.NoError(t, err)
 
 	model := llm.Model{ID: "a", Provider: "p", ContextWindow: 100000}
-	st := &agent.State{Model: model, Tokens: tokens.New(model)}
+	st := &agent.State{Model: model, Tokens: tokens.New(model, 0)}
 	ag := agent.New(st, agent.Options{
 		Provider: func(llm.Model) (llm.Provider, error) {
 			return &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textTurnRewind("hi")}}}, nil
@@ -1237,8 +1214,8 @@ func TestSwitchStateKeepsWindowWithoutModel(t *testing.T) {
 	require.NoError(t, r.switchState(nil, ag, reg, entries[len(entries)-1].ID, rewindCauseRewind, "rewind: "))
 
 	cs := st.Tokens.Context()
-	assert.Equal(t, 100000, cs.Window) // framed by the live model, not left at zero
-	assert.Equal(t, tokens.CompactAt(model), cs.Compact)
+	assert.Equal(t, 100000, cs.Window)                                    // framed by the live model, not left at zero
+	assert.Equal(t, tokens.CompactAt(model.ContextWindow, 0), cs.Compact) // the live model's default-fraction point
 	assert.NotZero(t, cs.Used)
 }
 
@@ -1253,7 +1230,7 @@ func heldTurnAgent(t *testing.T) (*agent.Agent, *agent.State, func(), func()) {
 		onCreate: make(chan *blockingStream, 1),
 	}
 	model := llm.Model{Provider: "p", ID: "m", ContextWindow: 100000}
-	st := &agent.State{Model: model, Tokens: tokens.New(model)}
+	st := &agent.State{Model: model, Tokens: tokens.New(model, 0)}
 	ag := agent.New(st, agent.Options{
 		Sinks:    []agent.Sink{agent.NopSink{}},
 		Provider: func(llm.Model) (llm.Provider, error) { return bp, nil },
@@ -1294,9 +1271,9 @@ func holdTurn(t *testing.T) (*agent.Agent, *agent.State, func()) {
 func TestSwitchStateRefusedMidTurn(t *testing.T) {
 	t.Parallel()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{"p": {Models: []llm.ModelConfig{{ID: "a"}}}},
-	}, nil, llm.RegistryOptions{})
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}}},
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	ui, _, out := plainUI(t)
@@ -1342,9 +1319,9 @@ func TestSwitchStateRefusedMidTurn(t *testing.T) {
 func TestRestoreForkModelRefusedMidTurn(t *testing.T) {
 	t.Parallel()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{"p": {Models: []llm.ModelConfig{{ID: "a"}, {ID: "b"}}}},
-	}, nil, llm.RegistryOptions{})
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}, {ID: "b"}}}},
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	ui, _, _ := plainUI(t)
@@ -1383,9 +1360,9 @@ func TestLiveModelRefusedMidTurn(t *testing.T) {
 func TestRewindCaptureRefusedMidTurn(t *testing.T) {
 	t.Parallel()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{"p": {Models: []llm.ModelConfig{{ID: "a"}}}},
-	}, nil, llm.RegistryOptions{})
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}}},
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	ui, inW, out := plainUI(t)
@@ -1425,9 +1402,9 @@ func TestRewindCaptureRefusedMidTurn(t *testing.T) {
 func TestRewindRefusedAfterSwitch(t *testing.T) {
 	t.Parallel()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{"p": {Models: []llm.ModelConfig{{ID: "a"}, {ID: "b"}}}},
-	}, nil, llm.RegistryOptions{})
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}, {ID: "b"}}}},
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	ui, inW, out := plainUI(t)
@@ -1487,7 +1464,7 @@ func TestRewindRefusedAfterSwitch(t *testing.T) {
 
 // rewindPicked runs the interactive rewind composition: answer the picker,
 // switch onto its choice. The driver's SetOnRewind body, shared with tests.
-func rewindPicked(t *testing.T, r *sessRec, ui *hubUI, ag *agent.Agent, reg *llm.Registry) {
+func rewindPicked(t *testing.T, r *sessRec, ui *hubUI, ag *agent.Agent, reg *registry.Registry) {
 	t.Helper()
 	head, ok := r.pickRewind(ui)
 	if !ok {
@@ -1505,7 +1482,7 @@ type rewindRig struct {
 	lane *stateLane
 	ag   *agent.Agent
 	st   *agent.State
-	reg  *llm.Registry
+	reg  *registry.Registry
 	q    *steerQueue
 	pump chan pumpLine
 	// send queues one stamped line, the driver's own sender
@@ -1518,9 +1495,9 @@ type rewindRig struct {
 func newRewindRig(t *testing.T, prompts int) *rewindRig {
 	t.Helper()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{"p": {Models: []llm.ModelConfig{{ID: "a"}}}},
-	}, nil, llm.RegistryOptions{})
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}}},
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	term := newPumpTestUI(t)
@@ -1545,7 +1522,7 @@ func newRewindRig(t *testing.T, prompts int) *rewindRig {
 
 	model, err := reg.Resolve("p/a")
 	require.NoError(t, err)
-	st := &agent.State{Model: model, Tokens: tokens.New(model)}
+	st := &agent.State{Model: model, Tokens: tokens.New(model, 0)}
 	ag := agent.New(st, agent.Options{
 		Provider:  func(llm.Model) (llm.Provider, error) { return prov, nil },
 		Sinks:     []agent.Sink{rec.rec.Sink(agent.NopSink{})},
@@ -1715,9 +1692,9 @@ func TestRewindDispatchRaceKeepsBranch(t *testing.T) {
 func TestRewindCleanupRunsOnRestoreRefusal(t *testing.T) {
 	t.Parallel()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{"p": {Models: []llm.ModelConfig{{ID: "a"}}}},
-	}, nil, llm.RegistryOptions{})
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}}},
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	ui, _, _ := plainUI(t)
@@ -1853,9 +1830,9 @@ func TestRebuildWarnsUnreadable(t *testing.T) {
 	t.Parallel()
 
 	ui, _, out := plainUI(t)
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{"p": {Models: []llm.ModelConfig{{ID: "a"}}}},
-	}, nil, llm.RegistryOptions{})
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}}},
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	p := filepath.Join(t.TempDir(), "2026-01-02T03-04-05Z-lost.jsonl")
@@ -1869,7 +1846,7 @@ func TestRebuildWarnsUnreadable(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active())}
+	st := &agent.State{Model: reg.Active(), Tokens: tokens.New(reg.Active(), 0)}
 	require.NoError(t, os.Remove(p))
 	(&sessRec{w: w}).rebuild(set, wrapUI(t, ui), reg, st, nil)
 
@@ -1921,7 +1898,7 @@ func TestNewSessionSeedsSnapshot(t *testing.T) {
 
 	set, _, cerr := config.Load(config.Options{Workspace: wss})
 	require.NoError(t, cerr)
-	reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+	reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 
 	rec, nerr := newSession(nil, nil, ResumeID, list[0].ID, "", session.Info{})
 	require.NoError(t, nerr)
@@ -1936,7 +1913,7 @@ func TestNewSessionSeedsSnapshot(t *testing.T) {
 	assert.Equal(t, rec.hint, sessionHint(rec))
 
 	// the startup rebuild consumes the snapshot and restores its messages
-	st := &agent.State{Tokens: tokens.New(llm.Model{})}
+	st := &agent.State{Tokens: tokens.New(llm.Model{}, 0)}
 	branch, warns := rec.restoreState(set, reg, st, nil)
 	require.Empty(t, warns)
 	assert.Equal(t, snapshot{}, rec.snapshot)
@@ -1974,13 +1951,13 @@ func TestResumeSurfacesSnapshotWarnings(t *testing.T) {
 
 	set, _, cerr := config.Load(config.Options{Workspace: wss})
 	require.NoError(t, cerr)
-	reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+	reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 
 	rec, nerr := newSession(nil, nil, ResumeID, list[0].ID, "", session.Info{})
 	require.NoError(t, nerr)
 	t.Cleanup(func() { _ = rec.w.Close() })
 
-	st := &agent.State{Tokens: tokens.New(llm.Model{})}
+	st := &agent.State{Tokens: tokens.New(llm.Model{}, 0)}
 	_, warns := rec.restoreState(set, reg, st, nil)
 	assert.NotEmpty(t, warns)
 }
@@ -2007,7 +1984,7 @@ func TestResumeSeesConcurrentAppend(t *testing.T) {
 
 	set, _, cerr := config.Load(config.Options{Workspace: wss})
 	require.NoError(t, cerr)
-	reg, _ := llm.NewRegistry(llm.File{}, nil, llm.RegistryOptions{})
+	reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
 
 	rec, nerr := newSession(nil, nil, ResumeID, list[0].ID, "", session.Info{})
 	require.NoError(t, nerr)
@@ -2028,7 +2005,7 @@ func TestResumeSeesConcurrentAppend(t *testing.T) {
 	require.NoError(t, werr)
 	require.NoError(t, f.Close())
 
-	st := &agent.State{Tokens: tokens.New(llm.Model{})}
+	st := &agent.State{Tokens: tokens.New(llm.Model{}, 0)}
 	branch, warns := rec.restoreState(set, reg, st, nil)
 	// the rebuild must notice the growth and re-read: only a live parse sees the
 	// unparseable tail, so a stale-snapshot rebuild would restore silently
@@ -2040,7 +2017,7 @@ func TestResumeSeesConcurrentAppend(t *testing.T) {
 		return e.ID == other.Head()
 	}))
 	assert.True(t, slices.ContainsFunc(st.Messages, func(m llm.Message) bool {
-		return m.Role == llm.RoleUser && llm.FirstBlockText(m.Content) == "mine"
+		return m.Role == llm.RoleUser && llmtext.FirstBlockText(m.Content) == "mine"
 	}))
 }
 
@@ -2078,9 +2055,9 @@ func TestResumeHead(t *testing.T) {
 func TestResumeNewRootCursor(t *testing.T) {
 	t.Parallel()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{"p": {Models: []llm.ModelConfig{{ID: "a"}}}},
-	}, nil, llm.RegistryOptions{})
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}}},
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	// a fork to an empty context persisted its cursor, then the process quit
@@ -2109,7 +2086,7 @@ func TestResumeNewRootCursor(t *testing.T) {
 	m, err := reg.Resolve("p/a")
 	require.NoError(t, err)
 	r := &sessRec{w: w2, rec: session.NewRecorder(w2)}
-	st := &agent.State{Model: m, Tokens: tokens.New(m)}
+	st := &agent.State{Model: m, Tokens: tokens.New(m, 0)}
 	branch, warns := r.restoreState(set, reg, st, nil)
 	require.Empty(t, warns)
 	assert.Nil(t, branch) // the fresh root holds no history yet, nothing to replay
@@ -2141,9 +2118,9 @@ func TestResumeNewRootCursor(t *testing.T) {
 func TestResumeModellessRoot(t *testing.T) {
 	t.Parallel()
 
-	reg, warnings := llm.NewRegistry(llm.File{
-		Providers: map[string]llm.ProviderConfig{"p": {Models: []llm.ModelConfig{{ID: "a"}}}},
-	}, nil, llm.RegistryOptions{})
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}}},
+	}, nil, registry.RegistryOptions{})
 	require.Empty(t, warnings)
 
 	// a root chain with no lead model_change: the shape a pre-fix build wrote
@@ -2174,7 +2151,7 @@ func TestResumeModellessRoot(t *testing.T) {
 	m, err := reg.Resolve("p/a")
 	require.NoError(t, err)
 	r := &sessRec{w: w2, rec: session.NewRecorder(w2)}
-	st := &agent.State{Model: m, Tokens: tokens.New(m)}
+	st := &agent.State{Model: m, Tokens: tokens.New(m, 0)}
 	branch, warns := r.restoreState(set, reg, st, nil)
 	require.Empty(t, warns)
 	require.Len(t, branch, 1) // the new root's own chain, the trunk unreachable

@@ -4,9 +4,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/ctl"
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/pkg/llmtext"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tui"
 )
@@ -73,7 +74,7 @@ func toolResultBody(display, streamed string, blocks llm.BlockList) string {
 	if strings.TrimSpace(streamed) != "" {
 		return streamed
 	}
-	return llm.FirstBlockText(blocks)
+	return llmtext.FirstBlockText(blocks)
 }
 
 func (s *ctlStreamSink) ToolOutput(id, d string) {

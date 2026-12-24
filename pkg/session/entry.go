@@ -3,8 +3,8 @@ package session
 import (
 	"encoding/json"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
-	"github.com/jentfoo/ajent/pkg/llm"
 )
 
 // Type discriminates an entry so its opaque payload decodes correctly and an
@@ -83,6 +83,10 @@ type CompactionData struct {
 	After            int             `json:"after,omitzero"`
 	Reduce           *Reduce         `json:"reduce,omitempty"` // structural plan replayed on every rebuild
 	Details          json.RawMessage `json:"details,omitempty"`
+	// Head is the checkpoint head the model saw, built by loop.SummaryHead. Zero
+	// on transcripts recorded before the field, which fall back to the inline
+	// header-plus-summary build at replay.
+	Head llm.Message `json:"head,omitempty"`
 }
 
 // rewritesHistory reports whether this compaction changes what the branch sends,

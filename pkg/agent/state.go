@@ -1,14 +1,10 @@
-// Package agent runs the prompt -> stream -> tool-call -> repeat loop that
-// turns a model provider into an interactive coding agent, and emits events on
-// a Sink so any front end (the interactive TUI, a JSON line writer in headless
-// mode, or nothing at all for a sub-agent) can render it.
 package agent
 
 import (
 	"context"
-	"encoding/json"
 
-	"github.com/jentfoo/ajent/pkg/llm"
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/llm/loop"
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
@@ -40,8 +36,12 @@ type State struct {
 	Messages  []llm.Message
 	Model     llm.Model
 	Reasoning llm.ReasoningConfig
-	Tools     []string           // active tool names, in declaration order
-	Tokens    *tokens.Accounting // spend ledger, constructed by the host before New
+	// HideThinking gates whether thinking streams to the UI. It is presentation
+	// policy owned by the harness: it never shapes a request, so it lives outside
+	// ReasoningConfig, which rides one.
+	HideThinking bool
+	Tools        []string           // active tool names, in declaration order
+	Tokens       *tokens.Accounting // spend ledger, constructed by the host before New
 }
 
 // Transform rewrites an assembled message list before it is sent, never by mutating State.
@@ -81,12 +81,9 @@ func BeforeMessages(infos []MessageInfo) []llm.Message {
 	return out
 }
 
-// ToolCall is one model-requested invocation handed to a Tool.
-type ToolCall struct {
-	ID    string
-	Name  string
-	Input json.RawMessage
-}
+// ToolCall is one model-requested invocation handed to a Tool. It aliases the
+// kernel's Call, so batches cross the seam without conversion.
+type ToolCall = loop.Call
 
 // ToolResult is what the loop feeds back to the model for one call. An erroring
 // tool still returns here with IsError set, so the turn continues rather than aborting.
