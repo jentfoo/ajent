@@ -68,7 +68,8 @@ func (c *compactor) overPoint(m llm.Model) bool {
 	return at > 0 && c.used() >= at
 }
 
-// resumeAuto re-arms the automatic triggers, for a model switch or a context-tree jump.
+// resumeAuto re-arms the automatic triggers: a model switch, a settings change or
+// a context-tree jump may reduce where the last attempt could not.
 func (c *compactor) resumeAuto() {
 	c.autoDisabled.Store(false)
 	c.stalled.Store(false)

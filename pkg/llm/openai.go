@@ -93,7 +93,7 @@ func buildResponsesBody(req Request) ([]byte, error) {
 	if caps.Dialect == DialectOpenAIResponses && caps.Reasoning {
 		// the responses dialect stays ungated by SupportsReasoningEffort. It
 		// clamps internally like every encoder so a bare build is self-contained.
-		level := clampLevel(caps, req.Reasoning.Level)
+		level := effectiveLevel(caps, req.Reasoning.Level)
 		if on := level != LevelOff; on {
 			if effort, ok := levelValue(caps, level); ok && effort != "" {
 				body.Reasoning = &respReasoning{Effort: effort, Summary: "auto"}
@@ -102,8 +102,8 @@ func buildResponsesBody(req Request) ([]byte, error) {
 				body.Include = []string{respEncryptedInclude}
 			}
 		} else if e, ok := offValue(caps, valueNone); ok {
-			// explicit off still names an effort so the model stops thinking.
-			// {off:null} suppresses the key entirely.
+			// explicit off still names an effort so the model stops thinking. A model
+			// that cannot stop resolved off to its lowest depth above instead.
 			body.Reasoning = &respReasoning{Effort: e}
 		}
 	}

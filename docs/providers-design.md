@@ -293,6 +293,18 @@ call instead of every turn. An error naming no usage key keeps surfacing, since
 eating an unrelated 400 would hide real breakage. Anthropic and Responses
 report usage unconditionally, so no flag exists on those dialects.
 
+Reasoning has the matching upgrade. An endpoint that mandates reasoning refuses
+the disable marker an `off` request sends. OpenRouter's catalogue publishes the
+mandate and discovery declares it as the `off: null` map entry (Levels, below),
+so the common case never sends the marker. The chat-completions adapter still
+matches the refusal like the usage latch, in case a cache is stale or another
+vendor mandates without saying so: it latches per **model id** for the adapter's
+lifetime (one router serves models on both sides of it) and retries once at the
+lowest depth. Declared or latched, the mandate reaches the encoders only through
+level resolution, so no caller above this package knows a vendor. Messages and
+Responses act on the declared entry alone, since neither vendor is known to
+refuse a disabled request.
+
 `Timeouts` fields are `*Duration` for the same reason: nil takes the dialect
 default, an explicit `"0s"` disables the bound. A plain zero cannot say
 "disabled", which is precisely what an lm-studio endpoint needs.
@@ -303,8 +315,10 @@ The feature with the least agreement between vendors, so it gets the most
 machinery.
 
 **Levels** form a fixed standard set, so a `thinkingLevelMap` written against
-them maps every key. A model may translate them with `Capabilities.LevelMap`, and a
-`null` entry omits the parameter entirely for that level.
+them maps every key. A model may translate them with `Capabilities.LevelMap`,
+where a `null` entry omits the parameter for that level, and `off: null`
+declares a model that cannot stop thinking, whose off requests resolve to its
+lowest supported depth instead of a disable marker.
 
 **Thinking formats** decide how reasoning is encoded and parsed, carried as
 `Capabilities.Thinking`. The canonical values are eleven (`openai`,
@@ -548,8 +562,9 @@ Discovery endpoints supply a subset of model metadata, and the rest must come fr
 reports the most (identifiers, context window, completion size, modalities,
 reasoning and tool support), while the local servers report less, and llama.cpp
 reports only the id and the context window. Reasoning is discovered at runtime
-only by openrouter, and every other chat-completions list cannot say whether a model
-reasons, so those flavors carry it in their baseline (see Capabilities). The
+only by openrouter, which also publishes the efforts a model takes and whether
+it mandates reasoning, and every other chat-completions list cannot say whether
+a model reasons, so those flavors carry it in their baseline (see Capabilities). The
 local endpoints report the context length the model was *loaded* with, which is
 often smaller than its maximum and which nothing else can know. Discovery also
 records whether an endpoint affirmatively reports a model as serving right now,
@@ -871,8 +886,8 @@ test's needs never leak into unrelated tests.
   in the background, so use the request's own headers, which merge over the
   client's.
 - **Anthropic always sends a thinking shape.** Reasoning models emit
-  `thinking:{"type":"disabled"}` when the level resolves to off (suppressed only
-  by an explicit `off:null` in the level map), the budget shape when on, and the
+  `thinking:{"type":"disabled"}` when the level resolves to off (see Levels for
+  the `off: null` exception), the budget shape when on, and the
   adaptive shape (`thinking:{"type":"adaptive"}` plus `output_config.effort`) on
   models that require it. `max_tokens` is inflated by the thinking budget first,
   capped at the model cap, so the reply keeps its full window. The budget clamps

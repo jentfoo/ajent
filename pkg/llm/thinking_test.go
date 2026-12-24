@@ -97,13 +97,31 @@ func TestApplyThinking(t *testing.T) {
 		})
 	}
 
+	t.Run("mandatory_off_renders_as_lowest_depth", func(t *testing.T) {
+		// a model that cannot stop thinking resolves off to its lowest depth, so
+		// every format emits its on shape and never a disable marker
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				caps := Capabilities{Reasoning: true, Thinking: tc.format,
+					SupportsReasoningEffort: tc.effort}
+				want := reasoningFragment(encodeThinking(t, thinkingModel(caps), LevelMinimal))
+
+				caps.LevelMap = map[Level]*string{LevelOff: nil}
+				got := reasoningFragment(encodeThinking(t, thinkingModel(caps), LevelOff))
+				assert.JSONEq(t, want, got)
+				assert.NotContains(t, got, "disabled") // never a disable marker
+			})
+		}
+	})
+
 	t.Run("regression_pins", func(t *testing.T) {
-		t.Run("off_null_omits_thinking_key", func(t *testing.T) {
+		t.Run("off_null_sends_the_enabled_shape", func(t *testing.T) {
 			caps := Capabilities{Reasoning: true, Thinking: ThinkingDeepSeek}
 			v := "on"
 			caps.LevelMap = map[Level]*string{LevelHigh: &v, LevelOff: nil}
 			m := thinkingModel(caps)
-			assert.NotContains(t, encodeThinking(t, m, LevelOff), "thinking")
+			got := reasoningFragment(encodeThinking(t, m, LevelOff))
+			assert.JSONEq(t, `{"thinking":{"type":"enabled"}}`, got)
 		})
 
 		t.Run("empty_reasoning_content_when_level_on", func(t *testing.T) {

@@ -137,7 +137,7 @@ Per model you can set:
 |---|---|
 | `id` (required) | the provider's model identifier, also how overrides address it |
 | `name` / `aliases` | display name and extra names the registry resolves. The picker shows the name when set, falling back to the id |
-| `reasoning` | a boolean: `true` enables reasoning with the model's resolved thinking format. There is no style-name form (see Reasoning levels) |
+| `reasoning` | a boolean: `true` enables reasoning with the model's resolved thinking format. `false` sends no reasoning parameter at all, for an endpoint that rejects the key itself. There is no style-name form (see Reasoning levels) |
 | `input` | accepted modalities (`text`, `image`). Declaring them is what enables image reads and pastes on providers whose defaults lack vision; omitting the field falls back to text plus image when the model's capabilities allow it. Images sent to a text-only model degrade to a placeholder note instead of failing the request |
 | `contextWindow` / `maxTokens` | input window and output cap in tokens. Discovery fills these when unset, so you typically declare them only to pin something discovery got wrong. A zero window leaves the context bar without a denominator and auto-compaction never fires |
 | `contextReserve` | tokens held back from the window for the response: a fraction below 1 (default 0.2) or an absolute count at 1 or more, clamped to 90% of the window |
@@ -219,14 +219,25 @@ them through their own effort vocabulary:
 
 - a model's `thinkingLevelMap` translates the seven names onto its provider's
   values, including the ones that are spelled differently (`"xhigh": "high"`)
-  or sent as numbers. A `null` entry omits the reasoning parameter entirely for
-  that level, and `"off": null` marks a model that cannot stop thinking (its
-  requests then never claim thinking is off)
+  or sent as numbers. A `null` entry omits the reasoning parameter for that
+  level, except `"off": null`, which marks a model that cannot stop thinking:
+  an `off` request then runs at its lowest depth instead
 - `xhigh` and `max` are opt-in: they appear in `/reasoning` only when the map
   gives them an explicit non-null entry
 - a level a model does not support snaps to the nearest one it does. `/reasoning`
-  warns about the snap rather than doing it silently, and `off` always stays
-  off
+  warns about the snap rather than doing it silently, and `off` stays off on a
+  model that can honor it
+
+OpenRouter models carry this map in their catalogue, so `/reasoning` offers
+what the model takes and an `off` request runs at its lowest depth. Another
+endpoint that mandates reasoning without saying so costs one refused call:
+ajent retries at the lowest depth and remembers for the rest of the run. Declare
+`"off": null` on the model to skip that call.
+
+The two declarations answer different endpoints. `"off": null` is for a model
+that cannot stop thinking but takes the parameter. `reasoning: false` is for an
+endpoint that rejects the parameter itself, so ajent never sends one whatever
+the session level. Reasoning text in the response is still parsed either way.
 
 Anthropic models always carry an explicit thinking marker: disabled when the
 level is off, a token budget when on. Temperature is dropped for those requests

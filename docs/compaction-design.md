@@ -180,12 +180,15 @@ trigger decides is whether compaction runs at all.
 
 ### Summarisation
 
-One call on the **active session model**. The request carries the dedicated
-summariser system prompt, then one user message: the serialised span, an
-optional prior summary when merging, the six-section format spec, and an
-optional focus line. The focus is the user's `/compact <instructions>`, else a
-caller-supplied default on an automatic run. An explicit `/compact
-<instructions>` always wins. The exact wording lives in `prompt-design.md`.
+One call on the **active session model** at reasoning `off`. A model or
+endpoint that cannot disable reasoning is raised to its lowest depth by the
+provider (`providers-design.md`), so no endpoint knowledge lives here. The
+request carries the dedicated summariser system prompt, then one user message:
+the serialised span, an optional prior summary when merging, the six-section
+format spec, and an optional focus line. The focus is the user's `/compact
+<instructions>`, else a caller-supplied default on an automatic run. An
+explicit `/compact <instructions>` always wins. The exact wording lives in
+`prompt-design.md`.
 
 - **Serialising flattens history to text**, one labelled line per message.
   This is what makes "do NOT continue the conversation" hold and sidesteps
@@ -252,11 +255,12 @@ fails. A rewind or a model switch recovers.
 
 Two guards keep the per-step trigger affordable:
 
-- **A fold attempt that reduces nothing latches automatic triggers off for the session**,
-  cleared by `/compact`, a successful run, a model switch or a context-tree
-  jump. An interrupt never sets it. It is session state, not a write to
-  `compaction.auto`. Only a summariser call that bought nothing or a hard
-  failure latches it, and "nothing worth folding yet" alone does not.
+- **A fold attempt that reduces nothing latches automatic triggers off for the
+  session**, cleared by `/compact`, a successful run, a compaction-threshold
+  change, a model switch or a context-tree jump: each may reduce where the last
+  attempt could not. An interrupt never sets it. It is session state, not a
+  write to `compaction.auto`. Only a summariser call that bought nothing or a
+  hard failure latches it, and "nothing worth folding yet" alone does not.
 - **A compaction that succeeds without clearing the point holds the step trigger
   until the turn boundary.**
   It cut as far as the band allows, so the next step would fold one more step

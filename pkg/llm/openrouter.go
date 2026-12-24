@@ -3,6 +3,8 @@ package llm
 import (
 	"encoding/json"
 	"slices"
+
+	"github.com/go-analyze/bulk"
 )
 
 // decorateOpenRouter adds the upstream routing preference and usage reporting that openrouter
@@ -72,6 +74,12 @@ type openRouterModels struct {
 			MaxCompletionTokens int `json:"max_completion_tokens"`
 		} `json:"top_provider"`
 		SupportedParameters []string `json:"supported_parameters"`
+		// Reasoning rides only on models that take the parameter. Non-reasoning
+		// models and the dynamic routers omit it, so absence says nothing.
+		Reasoning *struct {
+			SupportedEfforts []string `json:"supported_efforts"` // null accepts every gateway effort
+			Mandatory        bool     `json:"mandatory"`         // effort none is rejected
+		} `json:"reasoning"`
 	} `json:"data"`
 }
 
@@ -103,10 +111,46 @@ func parseOpenRouterModels(body []byte) ([]ModelConfig, error) {
 			slices.Contains(d.SupportedParameters, "include_reasoning") {
 			m.Reasoning = ptrOf(true)
 		}
+		if d.Reasoning != nil {
+			// the catalogue names the efforts taken and a mandate: the same map a
+			// models.json entry carries, so off resolves to the lowest depth without
+			// a refused call
+			m.LevelMap = levelMapForEfforts(d.Reasoning.SupportedEfforts)
+			if d.Reasoning.Mandatory {
+				if m.LevelMap == nil {
+					m.LevelMap = make(map[Level]*string, 1)
+				}
+				m.LevelMap[LevelOff] = nil
+			}
+		}
 		if slices.Contains(d.SupportedParameters, "tools") {
 			m.Compat = &Compat{SupportsToolChoice: ptrOf(true)}
 		}
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// levelMapForEfforts declares which standard levels a list of gateway efforts
+// covers: a listed level maps to its own name, an unlisted one to null, so the
+// picker hides it and the clamp skips it. Off is left to the caller, since the
+// catalogue carries it as a mandate flag rather than an effort. Empty is nil,
+// because a null list accepts every effort and an omitted one says nothing.
+func levelMapForEfforts(efforts []string) map[Level]*string {
+	if len(efforts) == 0 {
+		return nil
+	}
+	supported := bulk.SliceToSet(efforts)
+	out := make(map[Level]*string, len(allLevels()))
+	for _, l := range allLevels() {
+		if l == LevelOff {
+			continue
+		}
+		if _, ok := supported[l.String()]; ok {
+			out[l] = ptrOf(l.String())
+		} else {
+			out[l] = nil
+		}
+	}
+	return out
 }

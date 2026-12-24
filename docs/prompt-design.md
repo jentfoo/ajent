@@ -53,9 +53,10 @@ note:") are surfaced as **user** messages immediately after the tool call they
 govern, so they carry operator-level authority rather than being read as
 injected or tool output.
 
-**7. Background prompts are short.** Compaction calls reuse the provider client,
-use minimal reasoning, ask for exactly what is needed and no more. A long prompt
-on a call that runs every turn or per tool call is a tax paid forever.
+**7. Background prompts are short.** Compaction calls reuse the provider client
+at the lowest reasoning the model allows (`providers-design.md`), ask for
+exactly what is needed and no more. A long prompt on a call that runs every
+turn or per tool call is a tax paid forever.
 
 ## Prompt surfaces
 

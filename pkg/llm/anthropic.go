@@ -132,7 +132,7 @@ func buildAnthropicBody(req Request) ([]byte, error) {
 		return nil, err
 	}
 
-	level := clampLevel(caps, req.Reasoning.Level)
+	level := effectiveLevel(caps, req.Reasoning.Level)
 	on := caps.Dialect == DialectAnthropic && caps.Reasoning && level != LevelOff
 
 	maxTokens := req.MaxTokens
@@ -175,8 +175,8 @@ func buildAnthropicBody(req Request) ([]byte, error) {
 	case on && budget > 0:
 		body.Thinking = &antThinking{Type: antThinkEnabled, BudgetTokens: budget,
 			Display: "summarized"}
-	case !on && caps.Dialect == DialectAnthropic && caps.Reasoning && !offSuppressed(caps):
-		// an explicit off shape is sent and keeps the deepseek parity locked in B
+	case !on && caps.Dialect == DialectAnthropic && caps.Reasoning:
+		// a model that can honor off gets the explicit shape, keeping the deepseek parity
 		body.Thinking = &antThinking{Type: antThinkDisabled}
 	default:
 	}

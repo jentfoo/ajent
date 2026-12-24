@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/go-analyze/bulk"
@@ -32,6 +35,11 @@ type compatProvider struct {
 	// usageRejected latches a server that refused the usage key, so later
 	// requests stop sending it instead of repeating the refused round trip
 	usageRejected atomic.Bool
+	// mandatoryReasoning latches, per model id, an endpoint that refused a
+	// disabled-thinking request, so later requests to that model start at its
+	// lowest depth. Keyed by model: one router serves models on both sides of
+	// the mandate, and no catalogue reports which side a model is on.
+	mandatoryReasoning sync.Map // model id -> struct{}
 }
 
 // deferredToolsKimi is the deferredToolsMode value activating Kimi's
@@ -53,11 +61,19 @@ func usesCompatBody(caps Capabilities) bool {
 	return caps.Dialect == DialectOpenAIResponses && caps.MaxTokensField == fieldMaxCompletion
 }
 
-// Stream sends a request and returns its normalized event stream.
+// Stream sends a request and returns its normalized event stream. Each runtime
+// downgrade latches on its own refusal and retries once, so a first contact that
+// refuses both costs two extra calls and nothing after that.
 func (p *compatProvider) Stream(ctx context.Context, req Request) (Stream, error) {
 	if p.usageRejected.Load() {
 		req.Model.Caps.StreamUsage = false // the latched downgrade
 	}
+	if _, latched := p.mandatoryReasoning.Load(req.Model.ID); latched {
+		req = requireReasoning(req) // the latched upgrade
+	}
+	// a disable marker is on the wire only when the model can honor off: a
+	// declared or latched mandate already resolved off to the lowest depth
+	offSent := req.Model.Caps.Reasoning && !reasoningOn(req.Model.Caps, req.Reasoning.Level)
 	body, err := buildCompatBody(req, p.profile)
 	if err != nil {
 		return nil, err
@@ -77,10 +93,33 @@ func (p *compatProvider) Stream(ctx context.Context, req Request) (Stream, error
 			resp, err = p.open(ctx, req, path, retryBody)
 		}
 	}
+	if err != nil && offSent && refusedReasoningOff(err) {
+		// the endpoint mandates reasoning: latch it and retry once at the lowest
+		// depth, so one refused call teaches every later request to that model
+		p.mandatoryReasoning.Store(req.Model.ID, struct{}{})
+		req = requireReasoning(req)
+		if retryBody, berr := buildCompatBody(req, p.profile); berr == nil {
+			resp, err = p.open(ctx, req, path, retryBody)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 	return newCompatStream(ctx, resp, req.Model.Caps, p.profile), nil
+}
+
+// requireReasoning returns req with its caps copy declaring reasoning mandatory,
+// the same off:null a models.json entry carries, so effectiveLevel resolves off to
+// the lowest depth. The map is cloned first: the registry shares the original.
+func requireReasoning(req Request) Request {
+	caps := req.Model.Caps
+	caps.LevelMap = maps.Clone(caps.LevelMap)
+	if caps.LevelMap == nil {
+		caps.LevelMap = make(map[Level]*string)
+	}
+	caps.LevelMap[LevelOff] = nil
+	req.Model.Caps = caps
+	return req
 }
 
 // open posts one chat request and returns the response whose headers arrived.
@@ -107,6 +146,34 @@ func refusedStreamUsage(err error) bool {
 func namesStreamUsage(s string) bool {
 	lower := strings.ToLower(s)
 	return strings.Contains(lower, "stream_options") || strings.Contains(lower, "include_usage")
+}
+
+// mandatoryReasoningPhrases are the words a router's refusal of disabled
+// reasoning carries, matched once the body also names reasoning or thinking.
+// OpenRouter: "Reasoning is mandatory for this endpoint and cannot be disabled."
+var mandatoryReasoningPhrases = []string{"mandatory", "cannot be disabled"}
+
+// refusedReasoningOff reports whether err is the endpoint refusing a disabled
+// reasoning request. The body must name the mandate so an unrelated 400 keeps
+// surfacing.
+func refusedReasoningOff(err error) bool {
+	var ae *APIError
+	if !errors.As(err, &ae) ||
+		(ae.Status != http.StatusBadRequest && ae.Status != http.StatusUnprocessableEntity) {
+		return false
+	}
+	return namesMandatoryReasoning(ae.Message) || namesMandatoryReasoning(string(ae.Body))
+}
+
+// namesMandatoryReasoning reports whether s names reasoning and a mandate on it.
+func namesMandatoryReasoning(s string) bool {
+	lower := strings.ToLower(s)
+	if !strings.Contains(lower, "reasoning") && !strings.Contains(lower, "thinking") {
+		return false
+	}
+	return slices.ContainsFunc(mandatoryReasoningPhrases, func(phrase string) bool {
+		return strings.Contains(lower, phrase)
+	})
 }
 
 // buildCompatBody marshals a request into a chat-completions body. It is pure,

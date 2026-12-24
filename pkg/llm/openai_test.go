@@ -554,7 +554,7 @@ func TestBuildResponsesBody(t *testing.T) {
 
 	t.Run("level_off_names_the_none_effort", func(t *testing.T) {
 		// reasoning:{effort:"none"} is sent for off so the model stops
-		// thinking. Only {off:null} suppresses the key entirely.
+		// thinking. A model that cannot stop resolves off to its lowest depth.
 		req := baseReq()
 		req.Reasoning = ReasoningConfig{Level: LevelOff}
 
@@ -565,13 +565,14 @@ func TestBuildResponsesBody(t *testing.T) {
 		assert.Equal(t, "none", reasoning["effort"])
 	})
 
-	t.Run("off_null_suppresses_reasoning", func(t *testing.T) {
+	t.Run("off_null_uses_lowest_effort", func(t *testing.T) {
 		req := baseReq()
 		req.Model.Caps.LevelMap = map[Level]*string{LevelOff: nil}
 
 		body, err := buildResponsesBody(req)
 		require.NoError(t, err)
-		assert.NotContains(t, decode(t, body), "reasoning")
+		reasoning := decode(t, body)["reasoning"].(map[string]any)
+		assert.Equal(t, "minimal", reasoning["effort"])
 	})
 
 	t.Run("unsupported_level_clamps_internally", func(t *testing.T) {

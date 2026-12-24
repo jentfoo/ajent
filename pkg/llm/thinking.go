@@ -13,13 +13,15 @@ const (
 
 // applyThinking writes reasoning onto body in the wire shape caps.Thinking
 // expects: an effort level or budget when on, explicit off markers where the
-// format carries them. No-op when the model cannot reason.
+// format carries them. The level arrives already resolved, so off here means the
+// model can honor it and no format needs to know about a mandate. No-op when the
+// model cannot reason.
 func applyThinking(body *compatRequest, req Request) {
 	caps := req.Model.Caps
 	if !caps.Reasoning {
 		return
 	}
-	lvl := clampLevel(caps, req.Reasoning.Level)
+	lvl := effectiveLevel(caps, req.Reasoning.Level)
 	on := lvl != LevelOff
 
 	switch caps.Thinking {
@@ -65,7 +67,7 @@ func applyThinking(body *compatRequest, req Request) {
 		if on {
 			body.Thinking = compatThinking{Type: "enabled"}
 			setReasoningEffort(body, caps, lvl)
-		} else if !offSuppressed(caps) {
+		} else {
 			body.Thinking = compatThinking{Type: "disabled"}
 		}
 	case ThinkingOpenRouter:
@@ -75,10 +77,8 @@ func applyThinking(body *compatRequest, req Request) {
 			} else if e, ok := levelValue(caps, lvl); ok {
 				body.Reasoning = &compatReasoning{Effort: &e}
 			}
-		} else if !offSuppressed(caps) {
-			if e, ok := offValue(caps, valueNone); ok {
-				body.Reasoning = &compatReasoning{Effort: &e}
-			}
+		} else if e, ok := offValue(caps, valueNone); ok {
+			body.Reasoning = &compatReasoning{Effort: &e}
 		}
 	case ThinkingAntLing:
 		// ant-ling sends effort only when the map holds a non-null string
@@ -99,10 +99,8 @@ func applyThinking(body *compatRequest, req Request) {
 			if e, ok := levelValue(caps, lvl); ok {
 				body.Thinking = e
 			}
-		} else if !offSuppressed(caps) {
-			if e, ok := offValue(caps, valueNone); ok {
-				body.Thinking = e
-			}
+		} else if e, ok := offValue(caps, valueNone); ok {
+			body.Thinking = e
 		}
 	default: // none, openai, think-tags and anthropic all use top-level reasoning_effort
 		if on {

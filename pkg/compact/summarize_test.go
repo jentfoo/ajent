@@ -131,6 +131,26 @@ func TestSummariserPrompt(t *testing.T) {
 	})
 }
 
+func TestSummariserReasoning(t *testing.T) {
+	t.Parallel()
+
+	// a background call asks for the cheapest depth whatever the session runs at,
+	// and leaves the mandatory-model upgrade to the provider (prompt-design 7)
+	model := llm.Model{Provider: "test", ID: "m", ContextWindow: 200000, MaxOutput: 4000,
+		Caps: llm.Capabilities{Reasoning: true, Thinking: llm.ThinkingOpenRouter}}
+
+	var got llm.Request
+	run := func(_ context.Context, req llm.Request) (string, error) {
+		got = req
+		return sectionedGoal("reasoning settings"), nil
+	}
+	res, err := Compact(t.Context(), toolBranch(t, 8, 400), model, run, Options{VerbatimTokens: 1})
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	assert.Equal(t, llm.LevelOff, got.Reasoning.Level)
+	assert.Zero(t, got.Reasoning.Budget)
+}
+
 func TestMissingSections(t *testing.T) {
 	t.Parallel()
 

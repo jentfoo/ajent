@@ -162,7 +162,9 @@ func offValue(caps Capabilities, def string) (string, bool) {
 	return def, def != ""
 }
 
-// offSuppressed reports a model that cannot stop thinking (off maps to null).
+// offSuppressed reports a model that declares it cannot stop thinking. The compat
+// provider's runtime latch writes the same declaration after an endpoint refuses
+// a disabled request, so one predicate serves both sources.
 func offSuppressed(caps Capabilities) bool {
 	v, ok := caps.LevelMap[LevelOff]
 	return ok && v == nil
@@ -189,11 +191,11 @@ func levelsFor(caps Capabilities) []Level {
 }
 
 // clampLevel snaps a requested reasoning depth to the nearest supported one,
-// searching up then down and falling back to the first available. Off is never
-// escalated: it always means no reasoning, even on a model that cannot stop.
+// searching up then down and falling back to the first available. Off stays off
+// here, and effectiveLevel decides whether a model that cannot stop honors it.
 func clampLevel(caps Capabilities, l Level) Level {
 	if l == LevelOff {
-		return LevelOff // requesting off stays off, {off:null} emits nothing
+		return LevelOff // requesting off stays off, raising it is effectiveLevel's call
 	}
 	supported := levelsFor(caps)
 	idx, found := slices.BinarySearch(supported, l)
@@ -216,13 +218,35 @@ func clampLevel(caps Capabilities, l Level) Level {
 // LevelsFor returns the reasoning depths m offers, for menus and completion.
 func LevelsFor(m Model) []Level { return levelsFor(m.Caps) }
 
-// reasoningOn reports whether a requested level resolves to reasoning
-// enabled, clamped and gated on the capability.
-func reasoningOn(caps Capabilities, l Level) bool {
-	return caps.Reasoning && clampLevel(caps, l) != LevelOff
+// lowestLevel returns the shallowest depth above off a model supports, or off
+// when it offers none.
+func lowestLevel(caps Capabilities) Level {
+	supported := levelsFor(caps)
+	if i := slices.IndexFunc(supported, func(l Level) bool { return l != LevelOff }); i >= 0 {
+		return supported[i]
+	}
+	return LevelOff
 }
 
-// ClampLevel snaps a requested level onto one m actually supports.
+// effectiveLevel is the depth a request carries: clampLevel, except that off on a
+// model that cannot disable reasoning resolves to its lowest supported depth, so
+// the wire never claims thinking is off where the endpoint mandates it. Every
+// encoder and reasoningOn derive from it, so what is sent agrees everywhere.
+func effectiveLevel(caps Capabilities, l Level) Level {
+	if l == LevelOff && offSuppressed(caps) {
+		return lowestLevel(caps)
+	}
+	return clampLevel(caps, l)
+}
+
+// reasoningOn reports whether a requested level resolves to reasoning enabled on
+// the wire, so off counts as on for a model that cannot disable it.
+func reasoningOn(caps Capabilities, l Level) bool {
+	return caps.Reasoning && effectiveLevel(caps, l) != LevelOff
+}
+
+// ClampLevel snaps a requested level onto one m actually supports. Off stays off:
+// the request carries what the user chose, and the provider translates it.
 func ClampLevel(m Model, l Level) Level { return clampLevel(m.Caps, l) }
 
 // MaxOutputFor clamps an output cap to the tokens left in the window after input

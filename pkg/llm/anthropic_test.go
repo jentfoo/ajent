@@ -772,13 +772,17 @@ func TestBuildAnthropicBody(t *testing.T) {
 			assert.Equal(t, "summarized", think["display"])
 		})
 
-		t.Run("off_null_suppresses_the_thinking_key", func(t *testing.T) {
+		t.Run("off_null_sends_the_lowest_budget", func(t *testing.T) {
+			// a model that cannot stop thinking gets the budget shape at the
+			// minimal rung rather than a disabled marker
 			req := baseReq()
 			req.Reasoning = ReasoningConfig{Level: LevelOff}
 			req.Model.Caps.LevelMap = map[Level]*string{LevelOff: nil}
 
 			m := decode(t, buildBody(t, req))
-			assert.NotContains(t, m, "thinking")
+			think := m["thinking"].(map[string]any)
+			assert.Equal(t, "enabled", think["type"])
+			assert.InDelta(t, 1024, think["budget_tokens"], 0.001)
 		})
 
 		t.Run("budget_shape_sends_summarized_display", func(t *testing.T) {

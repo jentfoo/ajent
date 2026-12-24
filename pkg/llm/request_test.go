@@ -180,10 +180,52 @@ func TestReasoningOn(t *testing.T) {
 		assert.True(t, reasoningOn(caps, LevelMax))
 	})
 
-	t.Run("off_stays_off_when_suppressed", func(t *testing.T) {
+	t.Run("off_counts_on_when_suppressed", func(t *testing.T) {
 		caps := Capabilities{Reasoning: true}
 		caps.LevelMap = map[Level]*string{LevelOff: nil}
-		assert.False(t, reasoningOn(caps, LevelOff))
+		assert.True(t, reasoningOn(caps, LevelOff)) // the wire carries the lowest depth
+	})
+}
+
+func TestLowestLevel(t *testing.T) {
+	t.Parallel()
+
+	t.Run("bare_model_minimal", func(t *testing.T) {
+		assert.Equal(t, LevelMinimal, lowestLevel(Capabilities{Reasoning: true}))
+	})
+
+	t.Run("skips_nulled_rungs", func(t *testing.T) {
+		caps := Capabilities{Reasoning: true, LevelMap: map[Level]*string{
+			LevelOff: nil, LevelMinimal: nil, LevelLow: nil, LevelMedium: nil}}
+		assert.Equal(t, LevelHigh, lowestLevel(caps))
+	})
+
+	t.Run("non_reasoning_model_off", func(t *testing.T) {
+		assert.Equal(t, LevelOff, lowestLevel(Capabilities{}))
+	})
+}
+
+func TestEffectiveLevel(t *testing.T) {
+	t.Parallel()
+
+	mandatory := Capabilities{Reasoning: true, LevelMap: map[Level]*string{LevelOff: nil}}
+
+	t.Run("off_unmodified_when_honored", func(t *testing.T) {
+		assert.Equal(t, LevelOff, effectiveLevel(Capabilities{Reasoning: true}, LevelOff))
+	})
+
+	t.Run("off_raised_when_mandatory", func(t *testing.T) {
+		assert.Equal(t, LevelMinimal, effectiveLevel(mandatory, LevelOff))
+	})
+
+	t.Run("on_levels_clamp_unchanged", func(t *testing.T) {
+		// max is opt-in, so both a plain and a mandatory model clamp it down to high
+		assert.Equal(t, LevelHigh, effectiveLevel(Capabilities{Reasoning: true}, LevelMax))
+		assert.Equal(t, LevelHigh, effectiveLevel(mandatory, LevelMax))
+	})
+
+	t.Run("non_reasoning_model_stays_off", func(t *testing.T) {
+		assert.Equal(t, LevelOff, effectiveLevel(Capabilities{}, LevelHigh))
 	})
 }
 

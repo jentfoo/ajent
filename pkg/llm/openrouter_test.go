@@ -128,13 +128,15 @@ func TestDecorateOpenRouter(t *testing.T) {
 		assert.Equal(t, "none", m["reasoning"].(map[string]any)["effort"])
 	})
 
-	t.Run("off_suppressed_omits_reasoning", func(t *testing.T) {
+	t.Run("off_suppressed_uses_lowest_effort", func(t *testing.T) {
+		// a model that cannot stop thinking gets its lowest depth rather than a
+		// disable marker the endpoint would refuse
 		req := baseReq()
 		req.Reasoning = ReasoningConfig{Level: LevelOff}
-		req.Model.Caps.LevelMap = map[Level]*string{LevelOff: nil} // cannot stop thinking
+		req.Model.Caps.LevelMap = map[Level]*string{LevelOff: nil}
 
 		m := build(t, req, nil)
-		assert.NotContains(t, m, "reasoning")
+		assert.Equal(t, "minimal", m["reasoning"].(map[string]any)["effort"])
 	})
 
 	t.Run("routing_preference_passed_through", func(t *testing.T) {
@@ -180,6 +182,21 @@ func TestParseOpenRouterModels(t *testing.T) {
 		assert.Nil(t, got[1].Reasoning)
 	})
 
+	t.Run("reasoning_mandate_declared", func(t *testing.T) {
+		// the catalogue's mandatory flag lands as the off:null declaration, so off
+		// resolves to the lowest depth without a refused call
+		require.NotNil(t, got[0].LevelMap)
+		assert.Nil(t, got[0].LevelMap[LevelOff])
+		assert.Nil(t, got[1].LevelMap) // no reasoning object leaves the map alone
+	})
+
+	t.Run("supported_efforts_map_levels", func(t *testing.T) {
+		high := "high"
+		assert.Equal(t, &high, got[0].LevelMap[LevelHigh])
+		assert.Nil(t, got[0].LevelMap[LevelMinimal]) // unlisted hides the rung
+		assert.Nil(t, got[0].LevelMap[LevelMax])     // opt-in stays off without a listing
+	})
+
 	t.Run("tool_support_detected", func(t *testing.T) {
 		require.NotNil(t, got[0].Compat)
 		assert.True(t, *got[0].Compat.SupportsToolChoice)
@@ -197,6 +214,37 @@ func TestParseOpenRouterModels(t *testing.T) {
 	t.Run("malformed_body_errors", func(t *testing.T) {
 		_, err := parseOpenRouterModels([]byte("nope"))
 		assert.Error(t, err)
+	})
+}
+
+func TestLevelMapForEfforts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("empty_is_nil", func(t *testing.T) {
+		// a null list accepts every effort and an omitted one says nothing
+		assert.Nil(t, levelMapForEfforts(nil))
+		assert.Nil(t, levelMapForEfforts([]string{}))
+	})
+
+	t.Run("lists_each_effort", func(t *testing.T) {
+		got := levelMapForEfforts([]string{"max", "low"})
+		max, low := "max", "low"
+		assert.Equal(t, &max, got[LevelMax]) // an explicit listing opts the rung in
+		assert.Equal(t, &low, got[LevelLow])
+	})
+
+	t.Run("hides_unlisted_levels", func(t *testing.T) {
+		got := levelMapForEfforts([]string{"low"})
+		for _, l := range []Level{LevelMinimal, LevelMedium, LevelHigh, LevelXHigh} {
+			v, ok := got[l]
+			require.True(t, ok, l)
+			assert.Nil(t, v, l)
+		}
+	})
+
+	t.Run("off_left_to_caller", func(t *testing.T) {
+		// the catalogue carries off as a mandate flag, not an effort
+		assert.NotContains(t, levelMapForEfforts([]string{"none", "low"}), LevelOff)
 	})
 }
 

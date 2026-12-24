@@ -6,7 +6,13 @@
       "context_length": 200000,
       "architecture": { "input_modalities": ["text", "image"] },
       "top_provider": { "max_completion_tokens": 64000 },
-      "supported_parameters": ["reasoning", "tools", "temperature"]
+      "supported_parameters": ["reasoning", "tools", "temperature"],
+      "reasoning": {
+        "supported_efforts": ["high", "medium", "low"],
+        "default_effort": "medium",
+        "default_enabled": true,
+        "mandatory": true
+      }
     },
     {
       "id": "z-ai/glm-5.2",

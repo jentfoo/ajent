@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -781,7 +782,7 @@ func TestBuildCompatBody(t *testing.T) {
 		assert.Equal(t, "high", decode(t, body)["reasoning_effort"])
 	})
 
-	t.Run("null_level_entry_omits_param", func(t *testing.T) {
+	t.Run("null_off_entry_uses_lowest_effort", func(t *testing.T) {
 		req := baseReq()
 		req.Model.Caps.Reasoning, req.Model.Caps.Thinking = true, ThinkingOpenAI
 		req.Model.Caps.LevelMap = map[Level]*string{LevelOff: nil}
@@ -789,7 +790,7 @@ func TestBuildCompatBody(t *testing.T) {
 
 		body, err := buildCompatBody(req, compatProfile{})
 		require.NoError(t, err)
-		assert.NotContains(t, decode(t, body), "reasoning_effort")
+		assert.Equal(t, "minimal", decode(t, body)["reasoning_effort"])
 	})
 
 	t.Run("extra_body_is_merged", func(t *testing.T) {
@@ -1320,5 +1321,131 @@ func TestCompatStreamUsageDowngrade(t *testing.T) {
 		mu.Lock()
 		assert.Equal(t, 1, calls)
 		mu.Unlock()
+	})
+}
+
+// mandatoryRefusal is OpenRouter's 400 for a request that disables reasoning on
+// an endpoint mandating it.
+const mandatoryRefusal = `{"error":{"message":"Reasoning is mandatory for this endpoint and cannot be disabled."}}`
+
+func TestCompatMandatoryReasoningLatch(t *testing.T) {
+	t.Parallel()
+
+	// refusingServer answers the first request with status+body, then streams,
+	// returning every request body seen so far
+	refusingServer := func(t *testing.T, status int, refusal string) (*compatProvider, func() []string) {
+		t.Helper()
+
+		var mu sync.Mutex
+		var bodies []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			call := len(bodies)
+			bodies = append(bodies, string(body))
+			mu.Unlock()
+			if call == 0 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, refusal)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, usageSSE)
+		}))
+		t.Cleanup(srv.Close)
+		return newCompatTestProvider(t, srv.URL), func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(bodies)
+		}
+	}
+
+	t.Run("refusal_retries_and_latches", func(t *testing.T) {
+		p, bodies := refusingServer(t, http.StatusBadRequest, mandatoryRefusal)
+
+		// the refused first attempt retries at the lowest depth and still streams
+		s, err := p.Stream(t.Context(), Request{Model: compatModel(nil)})
+		require.NoError(t, err)
+		assert.Contains(t, eventKinds(collect(t, s)), "usage")
+
+		got := bodies()
+		require.Len(t, got, 2)
+		assert.Contains(t, got[0], `"thinking":{"type":"disabled"}`)
+		assert.Contains(t, got[1], `"thinking":{"type":"enabled"}`)
+		assert.Contains(t, got[1], `"reasoning_effort":"minimal"`)
+
+		// the latch holds: the next request to this model starts at the lowest depth
+		s, err = p.Stream(t.Context(), Request{Model: compatModel(nil)})
+		require.NoError(t, err)
+		collect(t, s)
+
+		got = bodies()
+		require.Len(t, got, 3)
+		assert.NotContains(t, got[2], "disabled")
+		assert.Contains(t, got[2], `"thinking":{"type":"enabled"}`)
+	})
+
+	t.Run("thinking_wording_422_retries", func(t *testing.T) {
+		// routers word the mandate around thinking too, some as a 422
+		p, bodies := refusingServer(t, http.StatusUnprocessableEntity,
+			`{"error":{"message":"Thinking is mandatory for this model and cannot be disabled"}}`)
+
+		s, err := p.Stream(t.Context(), Request{Model: compatModel(nil)})
+		require.NoError(t, err)
+		collect(t, s)
+
+		got := bodies()
+		require.Len(t, got, 2)
+		assert.Contains(t, got[1], `"thinking":{"type":"enabled"}`)
+	})
+
+	t.Run("latch_is_per_model", func(t *testing.T) {
+		// one router serves models on both sides of the mandate
+		p, bodies := refusingServer(t, http.StatusBadRequest, mandatoryRefusal)
+
+		s, err := p.Stream(t.Context(), Request{Model: compatModel(nil)})
+		require.NoError(t, err)
+		collect(t, s)
+
+		other := compatModel(nil)
+		other.ID = "m2"
+		s, err = p.Stream(t.Context(), Request{Model: other})
+		require.NoError(t, err)
+		collect(t, s)
+
+		got := bodies()
+		require.Len(t, got, 3)
+		assert.Contains(t, got[2], `"thinking":{"type":"disabled"}`) // m2 still asks for off
+	})
+
+	t.Run("unrelated_rejection_surfaces", func(t *testing.T) {
+		p, bodies := refusingServer(t, http.StatusBadRequest, `{"error":{"message":"model not found"}}`)
+
+		_, err := p.Stream(t.Context(), Request{Model: compatModel(nil)})
+		require.Error(t, err) // a 400 that names no mandate is not ours to eat
+		assert.Len(t, bodies(), 1)
+	})
+
+	t.Run("reasoning_on_never_retries", func(t *testing.T) {
+		// no disable marker was sent, so even the mandate wording is not ours to act on
+		p, bodies := refusingServer(t, http.StatusBadRequest, mandatoryRefusal)
+
+		_, err := p.Stream(t.Context(), Request{Model: compatModel(nil),
+			Reasoning: ReasoningConfig{Level: LevelHigh}})
+		require.Error(t, err)
+		assert.Len(t, bodies(), 1)
+	})
+
+	t.Run("declared_mandatory_never_retries", func(t *testing.T) {
+		// off:null already resolved the request to the lowest depth
+		p, bodies := refusingServer(t, http.StatusBadRequest, mandatoryRefusal)
+		m := compatModel(func(c *Capabilities) { c.LevelMap = map[Level]*string{LevelOff: nil} })
+
+		_, err := p.Stream(t.Context(), Request{Model: m})
+		require.Error(t, err)
+		got := bodies()
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], `"thinking":{"type":"enabled"}`)
 	})
 }

@@ -174,11 +174,15 @@ func summariseRegion(ctx context.Context, v *branchView, start, end int, prev st
 		}
 
 		prompt := buildPrompt(v, from, end, plan.prev, opts.Instructions, stubs, plan.clip, from > start)
+		// a background call asks for the cheapest depth (prompt-design principle 7).
+		// The provider raises off to the lowest depth on a model that cannot
+		// disable reasoning, so no endpoint knowledge lives here
 		req := llm.Request{
 			Model:     model,
 			System:    llm.BlockList{llm.TextBlock{Text: summarizerSystem}},
 			Messages:  []llm.Message{{Role: llm.RoleUser, Content: llm.BlockList{llm.TextBlock{Text: prompt}}}},
 			MaxTokens: maxOut,
+			Reasoning: llm.ReasoningConfig{Level: llm.LevelOff},
 		}
 		out, err := run(ctx, req)
 		if err != nil {
