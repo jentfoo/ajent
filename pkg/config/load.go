@@ -114,7 +114,7 @@ func (s *Set) readLayers() ([]string, error) {
 		user = Layer{Name: "user", Path: s.userPath, Data: data}
 	}
 
-	project, w, err := readSharedLayer("project", s.projPath, "project files get committed")
+	project, w, err := readSharedLayer("project", s.projPath)
 	warns = append(warns, w...)
 	if err != nil {
 		return warns, err
@@ -128,19 +128,29 @@ func (s *Set) readLayers() ([]string, error) {
 	return warns, nil
 }
 
-// readSharedLayer loads a committed or shared layer file, stripping any literal
-// apiKey and warning with reason. A missing file yields a zero Layer.
-func readSharedLayer(name, path, reason string) (Layer, []string, error) {
+// readSharedLayer loads a committed or shared layer file, dropping any literal
+// apiKey with a warning. A missing file yields a zero Layer.
+func readSharedLayer(name, path string) (Layer, []string, error) {
 	data, warns, err := loadFile(path)
 	if err != nil || data == nil {
 		return Layer{}, warns, err
 	}
-	stripped, keys := stripKeys(data, "providers.*.apiKey")
-	for _, k := range keys {
-		warns = append(warns, fmt.Sprintf("%s: ignored apiKey at %q; %s", path, k, reason))
-	}
+	stripped, warns := stripSharedKeys(path, warns, data)
 	return Layer{Name: name, Path: path, Data: stripped}, warns, nil
 }
+
+// stripSharedKeys removes literal apiKeys from a shared file's data, appending
+// one ignored-key warning per removal.
+func stripSharedKeys(path string, warns []string, data []byte) ([]byte, []string) {
+	stripped, keys := stripKeys(data, "providers.*.apiKey")
+	for _, k := range keys {
+		warns = append(warns, fmt.Sprintf("%s: ignored apiKey at %q; %s", path, k, sharedKeyReason))
+	}
+	return stripped, warns
+}
+
+// sharedKeyReason explains why a shared file's literal apiKey is ignored.
+const sharedKeyReason = "project files get committed"
 
 // layers returns the configuration stack lowest to highest precedence. Callers
 // hold the lock.
@@ -274,7 +284,8 @@ func (s *Set) SeedSession(overrides map[string]json.RawMessage) []string {
 
 // Save writes key into the named file layer ("user" or "project") and
 // re-resolves. Warnings report content a landed save dropped, such as //
-// comments; an error means nothing was written, so no warnings ride one.
+// comments or a shared file's apiKey; an error means nothing was written, so
+// no warnings ride one.
 func (s *Set) Save(layer, key string, value any) ([]string, error) {
 	target := s.layerForSave(layer)
 	if target == nil {
@@ -300,11 +311,14 @@ func (s *Set) Save(layer, key string, value any) ([]string, error) {
 	if err != nil {
 		return nil, JSONError(path, raw, err)
 	}
+
+	var warns []string
+	if target.shared { // a raw read sees keys load stripped, so the save strips again
+		out, warns = stripSharedKeys(path, warns, out)
+	}
 	if err = WriteFileAtomic(path, out, SecretPerm); err != nil {
 		return nil, err
 	}
-
-	var warns []string
 	if droppedComments {
 		warns = append(warns, path+" has comments; saving removed them")
 	}
@@ -322,7 +336,7 @@ func (s *Set) layerForSave(layer string) *fileLayer {
 			set: func(d []byte) { s.user = Layer{Name: "user", Path: s.userPath, Data: d}; s.valid = false }}
 	case "project":
 		// unlocked: a .lock sidecar here is permanent untracked clutter in the user's repo
-		return &fileLayer{path: s.projPath,
+		return &fileLayer{path: s.projPath, shared: true,
 			set: func(d []byte) { s.project = Layer{Name: "project", Path: s.projPath, Data: d}; s.valid = false }}
 	default:
 		return nil
@@ -336,6 +350,9 @@ type fileLayer struct {
 	// locked holds the cross-process sidecar lock across the read-modify-write;
 	// off for layers whose directory must not grow stray files.
 	locked bool
+	// shared marks a committed file: a save strips literal apiKeys the way its
+	// load did, so an unrelated edit cannot resurrect one.
+	shared bool
 }
 
 // loadFile reads and validates one config file into relaxed data. A missing,

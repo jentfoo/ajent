@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -360,6 +361,53 @@ func TestSave(t *testing.T) {
 
 		_, err = os.Stat(filepath.Join(ProjectDir(ws), ConfigFileName) + ".lock")
 		assert.True(t, os.IsNotExist(err)) // no lockfile litter in the user's repo
+	})
+
+	t.Run("project_save_strips_api_keys", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("AJENT_HOME", home)
+		ws := filepath.Join(home, "proj")
+		projFile := filepath.Join(ProjectDir(ws), ConfigFileName)
+		writeConfig(t, projFile, `{"model":"project-model","providers":{"openai":{"apiKey":"sk-project-secret","model":"gpt"}}}`)
+
+		s, loadWarns, err := Load(Options{Workspace: ws})
+		require.NoError(t, err)
+		assert.Contains(t, strings.Join(loadWarns, "\n"), `ignored apiKey at "providers.openai.apiKey"`)
+
+		// an unrelated save must not resurrect the key load stripped
+		warns, err := s.Save("project", "reasoning.level", "high")
+		require.NoError(t, err)
+		require.Len(t, warns, 1)
+		assert.Contains(t, warns[0], `ignored apiKey at "providers.openai.apiKey"`)
+
+		_, _, ok := s.Explain("providers.openai.apiKey")
+		assert.False(t, ok)
+		_, src, ok := s.Explain("providers.openai.model")
+		require.True(t, ok)
+		assert.Equal(t, "project", src)
+		assert.Equal(t, "high", s.Settings().Reasoning.Level)
+
+		b, err := os.ReadFile(projFile)
+		require.NoError(t, err)
+		assert.NotContains(t, string(b), "sk-project-secret")
+		var raw map[string]any
+		require.NoError(t, json.Unmarshal(b, &raw))
+		assert.Equal(t, "gpt", raw["providers"].(map[string]any)["openai"].(map[string]any)["model"])
+	})
+
+	t.Run("project_save_of_api_key_strips", func(t *testing.T) {
+		t.Setenv("AJENT_HOME", t.TempDir())
+		s, _, err := Load(Options{Workspace: t.TempDir()})
+		require.NoError(t, err)
+
+		// saving the key itself is dropped too, never honored
+		warns, err := s.Save("project", "providers.openai.apiKey", "sk-new-secret")
+		require.NoError(t, err)
+		require.Len(t, warns, 1)
+		assert.Contains(t, warns[0], `ignored apiKey at "providers.openai.apiKey"`)
+
+		_, _, ok := s.Explain("providers.openai.apiKey")
+		assert.False(t, ok)
 	})
 
 	t.Run("save_proceeds_when_sibling_holds_lock", func(t *testing.T) {
