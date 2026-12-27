@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -426,6 +427,87 @@ func TestLoopMalformedArgsFailsCall(t *testing.T) {
 	tb, ok = a.state.Messages[3].Content[0].(llm.TextBlock)
 	require.True(t, ok)
 	assert.Equal(t, "recovered", tb.Text)
+}
+
+func TestLoopReusedIndexFailsCall(t *testing.T) {
+	t.Parallel()
+
+	// strayEnd frames the boundary's reused-index report: a valid-looking block
+	// and valid arguments beside the failure, so the block alone rules nothing out
+	strayEnd := func(id, name string) llm.Event {
+		return llm.Event{
+			Type: llm.EventToolCallEnd, Index: 1, ToolCallID: id, ToolName: name,
+			Block: llm.ToolCallBlock{ID: id, Name: name, Input: json.RawMessage(`{"path":"b.go"}`)},
+			Err: fmt.Errorf("%w: arguments arrived on index 0 after its call closed, "+
+				"with no id or name to attribute them by", llm.ErrReusedToolIndex),
+		}
+	}
+
+	for _, tc := range []struct {
+		name  string
+		stray llm.Event
+	}{
+		// real accumulator shape: fragments no id or name could attribute
+		// open an unnamed call, empty id and all
+		{"unnamed_stray_call", strayEnd("", "")},
+		// contract shape: the failure rides a call the model did name
+		{"named_stray_call", strayEnd("call_2", "read")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := &stubTool{name: "read", result: "ok"}
+			set := &mapSet{tools: map[string]Tool{"read": tool}}
+			p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+				{Events: []llm.Event{
+					{Type: llm.EventToolCallStart, Index: 0, ToolCallID: "call_1", ToolName: "read"},
+					{Type: llm.EventToolCallDelta, Index: 0, Text: `{"path":"a.go"}`},
+					{Type: llm.EventToolCallEnd, Index: 0, Block: llm.ToolCallBlock{
+						ID: "call_1", Name: "read", Input: json.RawMessage(`{"path":"a.go"}`)}},
+					tc.stray,
+					doneEvent(),
+				}},
+				{Events: textOnly("recovered")},
+			}}
+			a := newTestAgent(nil, p, nil)
+			a.opts.Tools = set
+
+			require.NoError(t, a.Prompt(t.Context(), Input{Text: "x"}))
+
+			require.Len(t, tool.calls, 1) // the failed call never invoked the tool
+			assert.Equal(t, "call_1", tool.calls[0].ID)
+
+			var results []llm.ToolResultBlock
+			for _, blk := range a.state.Messages[2].Content {
+				if trb, ok := blk.(llm.ToolResultBlock); ok {
+					results = append(results, trb)
+				}
+			}
+			require.Len(t, results, 2) // in call order
+
+			// the valid sibling keeps its normal behavior
+			assert.False(t, results[0].IsError)
+			assert.Equal(t, "call_1", results[0].CallID)
+			sb, ok := results[0].Content[0].(llm.TextBlock)
+			require.True(t, ok)
+			assert.Equal(t, "ok", sb.Text)
+
+			// answered, never lost: an id still pairs it with its result, and the
+			// error names the reuse rather than the arguments
+			assert.True(t, results[1].IsError)
+			assert.NotEmpty(t, results[1].CallID)
+			fb, ok := results[1].Content[0].(llm.TextBlock)
+			require.True(t, ok)
+			assert.Contains(t, fb.Text, "tool call index reused")
+			assert.NotContains(t, fb.Text, "malformed")
+
+			assert.True(t, wellFormed(a.state.Messages))
+
+			// the call failed, not the turn: the loop continues to the recovery step
+			require.Len(t, a.state.Messages, 4)
+			rb, ok := a.state.Messages[3].Content[0].(llm.TextBlock)
+			require.True(t, ok)
+			assert.Equal(t, "recovered", rb.Text)
+		})
+	}
 }
 
 func TestLoopRepairsDegenerateCallIDs(t *testing.T) {
