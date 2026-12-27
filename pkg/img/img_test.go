@@ -179,6 +179,24 @@ func gifFrames(t *testing.T, w, h, n int) []byte {
 	return b.Bytes()
 }
 
+// gifFramesAt encodes a gif whose logical screen is w by h carrying one solid
+// opaque frame per given rect: a canvas the frames do not fill, the shape that
+// crops wrongly when decode keeps only the first frame's descriptor bounds.
+func gifFramesAt(t *testing.T, w, h int, rects ...image.Rectangle) []byte {
+	t.Helper()
+
+	var g gif.GIF
+	g.Config = image.Config{Width: w, Height: h}
+	pal := color.Palette{color.RGBA{R: 250, G: 30, B: 40, A: 255}}
+	for _, r := range rects {
+		g.Image = append(g.Image, image.NewPaletted(r, pal))
+		g.Delay = append(g.Delay, 0)
+	}
+	var b bytes.Buffer
+	require.NoError(t, gif.EncodeAll(&b, &g))
+	return b.Bytes()
+}
+
 func TestSniff(t *testing.T) {
 	t.Parallel()
 
@@ -330,6 +348,50 @@ func TestPrepare(t *testing.T) {
 		assert.Equal(t, typePNG, res.MediaType)
 		assert.False(t, res.Flattened)
 		assert.Contains(t, res.Note(), "format converted")
+	})
+
+	t.Run("gif_small_frame_keeps_canvas", func(t *testing.T) {
+		// the logical screen is the source size: one small frame must not crop it
+		src := gifFramesAt(t, 2600, 100, image.Rect(100, 20, 140, 50))
+		res, err := Prepare(src)
+		require.NoError(t, err)
+		assert.Equal(t, typePNG, res.MediaType)
+		assert.Equal(t, 2600, res.SrcWidth)
+		assert.Equal(t, 100, res.SrcHeight)
+		assert.LessOrEqual(t, res.Width, MaxPixels)
+		assert.LessOrEqual(t, res.Height, MaxPixels)
+		assert.Contains(t, res.Note(), "original 2600x100")
+
+		dec, err := png.Decode(bytes.NewReader(res.Data))
+		require.NoError(t, err)
+		assert.Equal(t, res.Width, dec.Bounds().Dx())
+		assert.Equal(t, res.Height, dec.Bounds().Dy())
+		// the frame's interior lands where the canvas scale puts it
+		red := color.NRGBA{R: 250, G: 30, B: 40, A: 255}
+		assert.Equal(t, red, dec.At(120*res.Width/2600, 35*res.Height/100))
+		// the canvas the frame never covered stays transparent
+		assert.Equal(t, color.NRGBA{}, dec.At(0, 0))
+	})
+
+	t.Run("gif_small_frame_flattens", func(t *testing.T) {
+		// frame two covers the screen, frame one never does: the flattened still
+		// keeps frame one on the full canvas, not its descriptor bounds
+		src := gifFramesAt(t, 600, 400,
+			image.Rect(300, 200, 340, 230), image.Rect(0, 0, 600, 400))
+		res, err := Prepare(src)
+		require.NoError(t, err)
+		assert.Equal(t, typePNG, res.MediaType)
+		assert.Equal(t, 600, res.SrcWidth)
+		assert.Equal(t, 400, res.SrcHeight)
+		assert.Equal(t, 600, res.Width)
+		assert.Equal(t, 400, res.Height)
+		assert.True(t, res.Flattened)
+		assert.Equal(t, 2, res.Frames)
+
+		dec, err := png.Decode(bytes.NewReader(res.Data))
+		require.NoError(t, err)
+		assert.Equal(t, color.NRGBA{R: 250, G: 30, B: 40, A: 255}, dec.At(320, 215))
+		assert.Equal(t, color.NRGBA{}, dec.At(100, 100))
 	})
 
 	t.Run("rejects_vast_dimensions", func(t *testing.T) {
@@ -543,4 +605,38 @@ func TestFixOrientation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDecodeGIF(t *testing.T) {
+	t.Parallel()
+
+	red := color.NRGBA{R: 250, G: 30, B: 40, A: 255}
+
+	t.Run("full_frame_untouched", func(t *testing.T) {
+		// a frame covering the screen needs no canvas work
+		m, err := decodeGIF(gifFrames(t, 4, 3, 1), 4, 3)
+		require.NoError(t, err)
+		assert.Equal(t, image.Rect(0, 0, 4, 3), m.Bounds())
+	})
+
+	t.Run("small_frame_composes", func(t *testing.T) {
+		m, err := decodeGIF(gifFramesAt(t, 10, 8, image.Rect(4, 2, 7, 5)), 10, 8)
+		require.NoError(t, err)
+		assert.Equal(t, image.Rect(0, 0, 10, 8), m.Bounds())
+		n, ok := m.(*image.NRGBA)
+		require.True(t, ok)
+		assert.Equal(t, red, n.NRGBAAt(5, 3))
+		assert.Equal(t, color.NRGBA{}, n.NRGBAAt(0, 0))
+		assert.Equal(t, color.NRGBA{}, n.NRGBAAt(9, 7))
+	})
+
+	t.Run("bad_header", func(t *testing.T) {
+		_, err := decodeGIF([]byte("GIF8"), 10, 8)
+		assert.Error(t, err)
+	})
+
+	t.Run("no_frame", func(t *testing.T) {
+		_, err := decodeGIF([]byte("GIF89a\x01\x00\x01\x00\x00\x00\x00"), 1, 1)
+		assert.Error(t, err)
+	})
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"image"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
 
@@ -133,7 +134,7 @@ func Prepare(data []byte) (Result, error) {
 
 	// decode even a sendable format that busts a limit: the header dimensions
 	// ignore EXIF rotation, so the oriented bounds are the honest source size
-	src, err := decode(data)
+	src, err := decode(data, cfg.Width, cfg.Height)
 	if err != nil {
 		return Result{}, ErrUnsupported
 	}
@@ -151,9 +152,17 @@ func Prepare(data []byte) (Result, error) {
 	}, nil
 }
 
+// gifMagic begins both gif versions the sniff accepts.
+var gifMagic = []byte("GIF8")
+
 // decode reads one frame from data, applying the JPEG EXIF orientation tag so
-// a camera shot that needed fitting comes out upright.
-func decode(data []byte) (image.Image, error) {
+// a camera shot that needed fitting comes out upright. A gif instead composites
+// its first frame onto the logical screen canvas, w by h from the sniffed
+// header, so the frame never crops that canvas.
+func decode(data []byte, w, h int) (image.Image, error) {
+	if bytes.HasPrefix(data, gifMagic) {
+		return decodeGIF(data, w, h)
+	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
@@ -162,6 +171,24 @@ func decode(data []byte) (image.Image, error) {
 		return fixOrientation(src, o), nil
 	}
 	return src, nil
+}
+
+// decodeGIF composites the first frame onto a transparent canvas w by h, the
+// logical screen, so a frame smaller than the screen keeps the area its
+// descriptor leaves out rather than cropping the canvas down to the frame.
+func decodeGIF(data []byte, w, h int) (image.Image, error) {
+	src, err := gif.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	fb := src.Bounds()
+	if fb == image.Rect(0, 0, w, h) {
+		return src, nil
+	}
+	canvas := image.NewNRGBA(image.Rect(0, 0, w, h))
+	// frame bounds carry the descriptor offset: drawing at fb keeps the place
+	draw.Draw(canvas, fb, src, fb.Min, draw.Over)
+	return canvas, nil
 }
 
 // EXIF orientation tags, per the JPEG standard.
