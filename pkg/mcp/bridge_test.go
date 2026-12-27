@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -76,5 +77,24 @@ func TestBridge(t *testing.T) {
 		assert.Equal(t, text, res.Display)   // history renders the same one-line failure
 		require.Len(t, logged, 1)            // the failure reaches /mcp logs exactly once
 		assert.Contains(t, logged[0], `call "tool_00"`)
+	})
+
+	t.Run("execute_failure_nil_diag", func(t *testing.T) {
+		c, err := Connect(t.Context(), "fake", stdioConfig(t))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = c.Close() })
+		defs, err := c.Tools(t.Context())
+		require.NoError(t, err)
+
+		b := Bridge("fake", defs[0], c, BridgeOptions{})
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel() // fail the call while options stay zero-value
+		res, err := b.Execute(ctx, agent.ToolCall{ID: "x"}, agent.NewOutput(agent.NopSink{}, "c"))
+		require.NoError(t, err)
+		assert.True(t, res.IsError)
+		text, ok := llmtext.AsText(res.Content)
+		require.True(t, ok)
+		assert.Contains(t, text, "mcp fake")
 	})
 }
