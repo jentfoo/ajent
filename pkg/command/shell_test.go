@@ -406,6 +406,53 @@ func TestStagerDiscard(t *testing.T) {
 	assert.Zero(t, last)
 }
 
+func TestStagerFlushCancelledConsumesNothing(t *testing.T) {
+	t.Parallel()
+
+	// stageFinishedAndStuck starts one finished and one parked included run: the
+	// shape where a cancelled flush must not consume the finished output
+	stageFinishedAndStuck := func(t *testing.T) *Stager {
+		t.Helper()
+		block := make(chan struct{})
+		reg := tools.New()
+		reg.Register(&parkingBash{parkCmd: "stuck", block: block}, true)
+		s := NewStager(t.Context(), reg, agent.NopSink{})
+		t.Cleanup(func() { close(block) })
+		s.Run("echo done", false)
+		s.Run("echo stuck", false)
+		require.Eventually(t, func() bool { return isDone(s.runs[0].done) }, time.Second, time.Millisecond)
+		return s
+	}
+
+	t.Run("cancelled_wait_consumes_nothing", func(t *testing.T) {
+		s := stageFinishedAndStuck(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel() // cancelled before the wait: the flush must consume nothing
+
+		assert.Empty(t, s.Flush(ctx))
+		assert.Len(t, s.runs, 2) // the finished output stays staged
+
+		// the held output recovers on the next normal flush, in submission order
+		s.Cancel()
+		require.Eventually(t, func() bool { return !s.Pending() }, time.Second, time.Millisecond)
+		msgs := s.Flush(t.Context())
+		require.Len(t, msgs, 2)
+		assert.Contains(t, llmtext.JoinText(msgs[0].Message.Content), "User Ran: echo done")
+		assert.Contains(t, llmtext.JoinText(msgs[1].Message.Content), "User Ran: echo stuck")
+	})
+
+	t.Run("normal_flush_still_delivers", func(t *testing.T) {
+		s := stageFinishedAndStuck(t)
+		s.Cancel() // release the parked run so the wait completes normally
+		require.Eventually(t, func() bool { return !s.Pending() }, time.Second, time.Millisecond)
+
+		msgs := s.Flush(t.Context())
+		require.Len(t, msgs, 2)
+		assert.Contains(t, llmtext.JoinText(msgs[0].Message.Content), "User Ran: echo done")
+		assert.Contains(t, llmtext.JoinText(msgs[1].Message.Content), "User Ran: echo stuck")
+	})
+}
+
 func TestStagerWaitReady(t *testing.T) {
 	t.Parallel()
 
@@ -467,6 +514,29 @@ func TestStagerTakeReady(t *testing.T) {
 		msgs = s.TakeReady() // the released run delivers on the next consume
 		require.Len(t, msgs, 1)
 		assert.Contains(t, llmtext.JoinText(msgs[0].Message.Content), "User Ran: echo stuck")
+		assert.Empty(t, s.TakeReady()) // nothing left, and no excluded message ever
+	})
+
+	t.Run("slow_first_holds_fast_second", func(t *testing.T) {
+		block := make(chan struct{})
+		reg := tools.New()
+		reg.Register(&parkingBash{parkCmd: "stuck", block: block}, true)
+		s := NewStager(t.Context(), reg, agent.NopSink{})
+
+		s.Run("echo stuck", false) // parks: an earlier included run still running
+		s.Run("echo fast", false)  // finishes first: must not overtake the stuck run
+		s.Run("echo hidden", true) // excluded: drops even while the stuck run parks
+		require.Eventually(t, func() bool { return isDone(s.runs[1].done) }, time.Second, time.Millisecond)
+
+		assert.Empty(t, s.TakeReady()) // the fast result waits behind the pending first run
+		assert.Len(t, s.runs, 2)       // the excluded run dropped, both included runs stay staged
+
+		close(block)
+		require.Eventually(t, func() bool { return !s.Pending() }, time.Second, time.Millisecond)
+		msgs := s.TakeReady()
+		require.Len(t, msgs, 2) // both deliver now, in submission order
+		assert.Contains(t, llmtext.JoinText(msgs[0].Message.Content), "User Ran: echo stuck")
+		assert.Contains(t, llmtext.JoinText(msgs[1].Message.Content), "User Ran: echo fast")
 		assert.Empty(t, s.TakeReady()) // nothing left, and no excluded message ever
 	})
 

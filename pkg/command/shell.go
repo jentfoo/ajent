@@ -223,9 +223,14 @@ func (s *Stager) Cancel() {
 // completed run's output ahead of the next prompt. Excluded runs never produce a
 // message: finished ones drop outright and still-running ones stay in s.runs so
 // Pending/Cancel keep tracking them. Their output goes nowhere, so Flush must not
-// hold the next prompt hostage waiting for them.
+// hold the next prompt hostage waiting for them. A cancelled wait consumes
+// nothing: the output stays staged for a later flush instead of riding an
+// aborted prompt.
 func (s *Stager) Flush(ctx context.Context) []agent.MessageInfo {
 	s.WaitReady(ctx)
+	if ctx.Err() != nil {
+		return nil
+	}
 	return s.TakeReady()
 }
 
@@ -245,22 +250,36 @@ func (s *Stager) WaitReady(ctx context.Context) {
 	}
 }
 
-// TakeReady consumes every included staged command that already finished and
-// returns its message. Still-running ones stay staged for a later delivery.
-// Non-blocking, so a caller may hold another lock across it.
+// TakeReady consumes finished included staged commands in submission order: a
+// finished run waits behind any earlier included run still running, so later
+// output never delivers before earlier output. Finished excluded runs drop
+// outright. Non-blocking, so a caller may hold another lock across it.
 func (s *Stager) TakeReady() []agent.MessageInfo {
 	s.mu.Lock()
-	// the split rewrites the input backing array, so s.runs becomes the running
-	// tail and done is a fresh slice, never aliased
-	running, done := bulk.SliceSplitInPlace(func(r *stageRun) bool { return !isDone(r.done) }, s.runs)
-	s.runs = running
-	done = bulk.SliceFilterInPlace(func(r *stageRun) bool { return !r.excluded }, done)
-	s.mu.Unlock()
-
-	out := make([]agent.MessageInfo, 0, len(done))
-	for _, r := range done {
+	var out []agent.MessageInfo
+	kept := s.runs[:0] // rewritten in place, submission order preserved
+	blocked := false   // an unfinished included run holds later included runs back
+	for _, r := range s.runs {
+		if !isDone(r.done) {
+			if !r.excluded {
+				blocked = true
+			}
+			kept = append(kept, r)
+			continue
+		}
+		if r.excluded { // output goes nowhere, nothing waits on it
+			continue
+		}
+		if blocked { // finished behind a pending earlier run: a later flush delivers it
+			kept = append(kept, r)
+			continue
+		}
+		// the message is built under the lock, so out never aliases s.runs
 		out = append(out, r.message())
 	}
+	s.runs = kept
+	s.mu.Unlock()
+
 	s.reportStaged() // the consumed results are the delivery's to account for now
 	return out
 }
