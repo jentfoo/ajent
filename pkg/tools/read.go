@@ -50,6 +50,11 @@ func (t *readTool) Close()                    {}
 // selfBounding: read bounds its own window and pages with offset, no spill.
 func (*readTool) selfBounding() {}
 
+// ReadTruncatedDetail is the Details key a read result sets when the tool's own
+// bound cut the window short of the file's end: a caller treating the result as
+// a whole file must refuse rather than assume completeness.
+const ReadTruncatedDetail = "truncated"
+
 // Execute reads path, observing it in the tracker and returning line-numbered
 // content bounded by ReadFile. Oversized output never spills: the footer pages
 // with offset instead. A range wider than the limit is an error result.
@@ -113,10 +118,14 @@ func (t *readTool) Execute(ctx context.Context, call agent.ToolCall, _ agent.Out
 		display = fmt.Sprintf("%s:%d-%d\n", relTo(t.policy.Cwd, full), start, lastEmitted) + content
 	}
 
-	return agent.ToolResult{
+	result := agent.ToolResult{
 		Content: llmBlock(content),
 		Display: display,
-	}, nil
+	}
+	if truncatedAt > 0 { // a tool-bound cut never poses as the whole file
+		result.Details = map[string]string{ReadTruncatedDetail: "true"}
+	}
+	return result, nil
 }
 
 // readImage fits one image file and returns it as model content. A rejected

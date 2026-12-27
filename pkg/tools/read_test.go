@@ -89,6 +89,37 @@ func TestRead(t *testing.T) {
 			ReadFileLimit().Lines, 3000-ReadFileLimit().Lines, ReadFileLimit().Lines+1))
 	})
 
+	// a read cut at the tool's own bound marks its result, so a caller treating
+	// it as a whole file can refuse
+	t.Run("truncated_result_marks_detail", func(t *testing.T) {
+		e := newToolEnv(t.TempDir())
+		var b strings.Builder
+		for i := 1; i <= 3000; i++ {
+			_, _ = fmt.Fprintf(&b, "line %d\n", i)
+		}
+		e.writeFile("big.txt", b.String())
+
+		res := e.readExec(t.Context(), `{"path":"big.txt"}`)
+		assert.False(t, res.IsError)
+		d, ok := res.Details.(map[string]string)
+		require.True(t, ok)
+		assert.Equal(t, "true", d[ReadTruncatedDetail])
+	})
+
+	// neither a complete read nor a caller-requested window was cut unasked, so
+	// neither carries the mark
+	t.Run("complete_result_has_no_detail", func(t *testing.T) {
+		e := newToolEnv(t.TempDir())
+		e.writeFile("a.txt", "line one\nline two\n")
+
+		res := e.readExec(t.Context(), `{"path":"a.txt"}`)
+		assert.False(t, res.IsError)
+		assert.Nil(t, res.Details)
+
+		res = e.readExec(t.Context(), `{"path":"a.txt","limit":1}`)
+		assert.Nil(t, res.Details)
+	})
+
 	// an explicitly scoped window that is fully delivered is not truncation: the
 	// tool handed over exactly what was asked, so no offset nudge is needed
 	t.Run("scoped_read_has_no_marker", func(t *testing.T) {
@@ -266,5 +297,8 @@ func TestReadByteBoundNoDedupe(t *testing.T) {
 	res := e.readExec(t.Context(), `{"path":"a.txt"}`)
 	assert.False(t, res.IsError)
 	assert.Contains(t, textOf(res), "... truncated at line") // the window was cut
+	d, ok := res.Details.(map[string]string)
+	require.True(t, ok)
+	assert.Equal(t, "true", d[ReadTruncatedDetail]) // the byte axis marks too
 	assert.False(t, e.tracker.Unchanged(path))
 }

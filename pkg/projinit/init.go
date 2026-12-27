@@ -30,6 +30,10 @@ var (
 	// ErrAgentsUnreadable reports an existing AGENTS.md whose read failed: /init
 	// cannot correct what it never saw, and drafting anew would replace it.
 	ErrAgentsUnreadable = errors.New("the existing AGENTS.md could not be read")
+
+	// ErrAgentsIncomplete reports an existing AGENTS.md larger than one read: /init
+	// saw only its head, and a whole-file rewrite would drop the unread tail.
+	ErrAgentsIncomplete = errors.New("the existing AGENTS.md is larger than one read (trim it or raise tools.limits.read)")
 )
 
 // Options configures a Runner. Registry supplies the real read and agent_* tools,
@@ -129,7 +133,8 @@ func (r *Runner) Survey(ctx context.Context) (agent.Input, error) {
 
 // readDocs does one real read per README and any existing AGENTS.md, reporting
 // whether that file was found. A directory listing or an AGENTS.md read that
-// fails stops the survey: /init must not draft from less than it can see.
+// fails or truncates stops the survey: /init must not draft from less than it
+// can see.
 func (r *Runner) readDocs(ctx context.Context, tool agent.Tool, run int64) ([]llm.Message, bool, error) {
 	paths, existing, err := docFiles(r.opts.Cwd)
 	if err != nil {
@@ -155,6 +160,10 @@ func (r *Runner) readDocs(ctx context.Context, tool agent.Tool, run int64) ([]ll
 			return out, existing, fmt.Errorf("%w: %s", ErrAgentsUnreadable, reason)
 		}
 		return out, existing, ErrAgentsUnreadable
+	}
+	// a truncated read saw only the file's head, and the update drafts a whole-file write
+	if existing && detail(agentsRes, tools.ReadTruncatedDetail) != "" {
+		return out, existing, ErrAgentsIncomplete
 	}
 	return out, existing, nil
 }

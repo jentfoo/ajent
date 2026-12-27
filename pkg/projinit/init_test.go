@@ -2,6 +2,7 @@ package projinit
 
 import (
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -126,6 +127,80 @@ func TestSurvey(t *testing.T) {
 		require.ErrorIs(t, err, ErrAgentsUnreadable)
 		assert.Contains(t, err.Error(), "permission denied")
 		assert.Empty(t, start.inputs()) // the survey stops before spawning anything
+	})
+
+	t.Run("truncated_agents_file_fails", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTree(t, dir, "README.md", "AGENTS.md", "pkg/a.go")
+		start := startStub()
+		// a successful read that still hid the file's tail: the mark, not an error.
+		// Every read carries it, and the gate only inspects the AGENTS.md one
+		read := &stubTool{name: "read", exec: func(agent.ToolCall) agent.ToolResult {
+			return agent.ToolResult{
+				Content: llm.BlockList{llm.TextBlock{Text: "... truncated at line 1000 of 2000"}},
+				Details: map[string]string{tools.ReadTruncatedDetail: "true"},
+			}
+		}}
+		r := New(Options{
+			Cwd: dir, Sink: agent.NopSink{}, Notify: func(string, agent.Level) {}, Started: nopStarted,
+			Registry: stubRegistry(read, start, pollStub()),
+		})
+
+		// the update drafts a whole-file write, so a read that hid the tail must not pick it
+		_, err := r.Survey(t.Context())
+		require.ErrorIs(t, err, ErrAgentsIncomplete)
+		assert.Empty(t, start.inputs()) // the survey stops before spawning anything
+	})
+
+	t.Run("oversized_agents_file_fails", func(t *testing.T) {
+		dir := t.TempDir()
+		// sized past both read bounds, so whichever axis cuts the read comes back partial
+		lim := tools.ReadFileLimit()
+		n := 2 * lim.Lines
+		lineLen := lim.Bytes/n + 1
+		body := strings.Repeat(strings.Repeat("x", lineLen)+"\n", n)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, agentsFile), []byte(body), 0o644))
+		start := startStub()
+		r := New(Options{
+			Cwd: dir, Sink: agent.NopSink{}, Notify: func(string, agent.Level) {}, Started: nopStarted,
+			Registry: newRegistry(t, dir, start, pollStub()),
+		})
+
+		_, err := r.Survey(t.Context())
+		require.ErrorIs(t, err, ErrAgentsIncomplete)
+		assert.Empty(t, start.inputs()) // no investigation runs on a head the file outgrew
+	})
+
+	t.Run("byte_bound_agents_file_fails", func(t *testing.T) {
+		dir := t.TempDir()
+		// half the line bound but double the byte one, so the byte axis alone refuses
+		lim := tools.ReadFileLimit()
+		n := lim.Lines / 2
+		lineLen := 2*lim.Bytes/n + 1
+		body := strings.Repeat(strings.Repeat("y", lineLen)+"\n", n)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, agentsFile), []byte(body), 0o644))
+		start := startStub()
+		r := New(Options{
+			Cwd: dir, Sink: agent.NopSink{}, Notify: func(string, agent.Level) {}, Started: nopStarted,
+			Registry: newRegistry(t, dir, start, pollStub()),
+		})
+
+		_, err := r.Survey(t.Context())
+		require.ErrorIs(t, err, ErrAgentsIncomplete)
+		assert.Empty(t, start.inputs())
+	})
+
+	t.Run("file_at_read_limit_corrects", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTree(t, dir, "README.md", "pkg/a.go")
+		// exactly the line bound reads whole: the limit itself is not truncation
+		body := strings.Repeat(strings.Repeat("x", 39)+"\n", tools.ReadFileLimit().Lines)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, agentsFile), []byte(body), 0o644))
+		r := New(Options{Cwd: dir, Sink: agent.NopSink{}, Notify: func(string, agent.Level) {}, Started: nopStarted, Registry: newRegistry(t, dir, startStub(), pollStub())})
+
+		in, err := r.Survey(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, distillUpdate, in.Text)
 	})
 
 	t.Run("failed_readme_keeps_correction", func(t *testing.T) {
