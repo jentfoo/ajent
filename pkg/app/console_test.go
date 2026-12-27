@@ -300,7 +300,7 @@ type deferRig struct {
 	c       *uiConsole
 	st      *agent.State
 	q       *steerQueue
-	applied []string // landing order; read only after every writer joined
+	applied []string // landing order, read only after every writer joined
 }
 
 func newDeferRig(t *testing.T) *deferRig {
@@ -358,14 +358,14 @@ func TestUIConsoleDeferredWriteOrder(t *testing.T) {
 		assert.Equal(t, "m2", r.st.Model.ID)
 	})
 
-	t.Run("batch_claim_holds_off_inline_write", func(t *testing.T) {
+	t.Run("batch_holds_off_inline_write", func(t *testing.T) {
 		r := newDeferRig(t)
 
 		r.q.offer(agent.Input{Text: "run"}, "run", 0) // marks draining, like the pump
 		r.c.queueState("model one", r.switchTo("one", "m1"))
 		r.q.stopDrain()
 
-		// the hook parks the first claimant, the batch; later claims run free
+		// the hook parks the first claimant (the batch), later claims run free
 		parked := make(chan struct{})
 		release := make(chan struct{})
 		var first atomic.Bool
@@ -390,8 +390,8 @@ func TestUIConsoleDeferredWriteOrder(t *testing.T) {
 			r.c.queueState("model two", r.switchTo("two", "m2"))
 		}()
 		// deferMu held across the claim parks the inline writer behind the
-		// batch; deferMu already free means the racy order, where the inline
-		// write completes here and the batch then lands on top of it
+		// batch. deferMu already free means the racy order: the inline write
+		// completes here and the batch lands on top of it
 		if r.c.deferMu.TryLock() {
 			r.c.deferMu.Unlock()
 			<-wrote

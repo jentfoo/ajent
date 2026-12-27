@@ -17,10 +17,9 @@ var ErrNewerFormat = errors.New("session format is newer than this build support
 
 // Read parses every complete line of a transcript into entries, tolerating
 // garbage. A trailing partial write is skipped silently unless it declares a
-// newer format, while an unparseable middle line becomes a warning and never
-// makes the session unopenable. Only a newer major format version is a hard
-// error, returned together with the parsed entries so a blocked file stays
-// identifiable.
+// newer format, while an unparseable middle line becomes a warning. Only a
+// newer major format version is a hard error, returned together with the
+// parsed entries so a blocked file stays identifiable.
 func Read(path string) ([]Entry, []string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -79,8 +78,7 @@ func versionErr(entries []Entry) error {
 }
 
 // tornVersionErr returns the version refusal a torn trailing line declares,
-// nil when its bytes carry none. Only a session entry stamps the format, and
-// only a version that fully landed counts, so a crash before either marker
+// nil when its bytes carry none. A crash before the type or version marker
 // leaves the tail repairable.
 func tornVersionErr(torn []byte) error {
 	if !bytes.Contains(torn, []byte(`"type":"`+string(TypeSession)+`"`)) {
@@ -92,9 +90,9 @@ func tornVersionErr(torn []byte) error {
 		return nil
 	}
 	digits := torn[i+len(verMark):]
-	end := 0
-	for end < len(digits) && digits[end] >= '0' && digits[end] <= '9' {
-		end++
+	end := bytes.IndexFunc(digits, func(r rune) bool { return r < '0' || r > '9' })
+	if end < 0 { // the tail ends inside the digits
+		end = len(digits)
 	}
 	v, err := strconv.Atoi(string(digits[:end]))
 	if err != nil || v <= sessionVersion {

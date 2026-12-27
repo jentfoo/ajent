@@ -59,11 +59,10 @@ func ParseLine(s string) Line {
 	return Line{Kind: KindPrompt, Rest: s}
 }
 
-// SplitCommand splits a command line's rest into name and argument. A space or
-// tab separates, matching the completion token boundary, so a tab-separated
-// command dispatches exactly like its space-separated form. The name is
-// lowercased, while the argument keeps its original case, trimmed of surrounding
-// whitespace. An empty name (e.g. a bare `/`) classifies as no command.
+// SplitCommand splits a command line's rest into name and argument at the
+// first space or tab, the completion token boundary. The name is lowercased,
+// the argument keeps its case, trimmed. An empty name (a bare /) classifies
+// as no command.
 func SplitCommand(rest string) (name, arg string, ok bool) {
 	if i := strings.IndexAny(rest, " \t"); i >= 0 {
 		name, arg = rest[:i], rest[i+1:]

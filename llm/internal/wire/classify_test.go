@@ -77,6 +77,10 @@ func TestCompatClassifier(t *testing.T) {
 			body   string
 		}{
 			{"status_413", http.StatusRequestEntityTooLarge, `{"error":{"message":"request entity too large"}}`},
+			// RFC 7231 renamed 413 and gateways send that text or an empty HTML body:
+			// the status alone carries the overflow, no prose needed
+			{"status_413_payload_too_large", http.StatusRequestEntityTooLarge, `<html><body>Payload Too Large</body></html>`},
+			{"status_413_empty_body", http.StatusRequestEntityTooLarge, ``},
 			{"decoded_body_400", http.StatusBadRequest, `{"error":{"message":"decoded body exceeds 50331648 bytes"}}`},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -276,9 +280,9 @@ func TestFrameAPIError(t *testing.T) {
 		assert.False(t, llm.IsOverflow(retryable)) // a 500 without llama.cpp wording retries on
 	})
 
-	t.Run("request_too_large_frame_is_overflow", func(t *testing.T) {
-		// the frame maps to 413, which carries an overflow when the prose names
-		// the size failure; the verdict keeps Retryable cleared
+	t.Run("request_too_large_overflow", func(t *testing.T) {
+		// the frame maps to 413, which carries an overflow on the status alone,
+		// and the verdict keeps Retryable cleared
 		err := frameAPIError("anthropic", "request_too_large", "decoded body exceeds 50331648 bytes")
 		assert.True(t, llm.IsOverflow(err))
 		var ae *llm.APIError
@@ -289,6 +293,14 @@ func TestFrameAPIError(t *testing.T) {
 
 	t.Run("numeric_413_frame_is_overflow", func(t *testing.T) {
 		err := frameAPIError("gateway", "413", "request entity too large")
+		assert.True(t, llm.IsOverflow(err))
+		var ae *llm.APIError
+		require.ErrorAs(t, err, &ae)
+		assert.False(t, ae.Retryable)
+	})
+
+	t.Run("numeric_413_empty_message", func(t *testing.T) {
+		err := frameAPIError("gateway", "413", "")
 		assert.True(t, llm.IsOverflow(err))
 		var ae *llm.APIError
 		require.ErrorAs(t, err, &ae)

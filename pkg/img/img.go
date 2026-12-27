@@ -156,9 +156,8 @@ func Prepare(data []byte) (Result, error) {
 var gifMagic = []byte("GIF8")
 
 // decode reads one frame from data, applying the JPEG EXIF orientation tag so
-// a camera shot that needed fitting comes out upright. A gif instead composites
-// its first frame onto the logical screen canvas, w by h from the sniffed
-// header, so the frame never crops that canvas.
+// a camera shot that needed fitting comes out upright. w and h are the
+// sniffed header size, the logical screen a gif frame is drawn onto.
 func decode(data []byte, w, h int) (image.Image, error) {
 	if bytes.HasPrefix(data, gifMagic) {
 		return decodeGIF(data, w, h)

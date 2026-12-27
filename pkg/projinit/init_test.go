@@ -146,7 +146,7 @@ func TestSurvey(t *testing.T) {
 			Registry: stubRegistry(read, start, pollStub()),
 		})
 
-		// the update drafts a whole-file write, so a read that hid the tail must not pick it
+		// the update drafts a whole-file write, so a read that hid the tail must not be used
 		_, err := r.Survey(t.Context())
 		require.ErrorIs(t, err, ErrAgentsIncomplete)
 		assert.Empty(t, start.inputs()) // the survey stops before spawning anything

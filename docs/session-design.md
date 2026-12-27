@@ -48,9 +48,10 @@ classifies such a file as `Info.Blocked` and fills only the fields that identify
 the file (id, name, timestamps), never branch-derived ones. Blocked rows stay
 visible to every selection surface (`List`, `Find`, `FindNamed`, `NameConflict`)
 so they can be named, deleted or explained, but no path may hand one to `Open`:
-an append-open would repair a torn tail before it could refuse, and appending
-must never happen at all. Selection returns the fact (`Info.Blocked`), and each
-entry point owns its own surfacing policy (detailed in the resume table below).
+appending must never happen at all. `Open` enforces the refusal itself, so
+even a direct open attempt leaves a blocked file byte-identical. Selection returns
+the fact (`Info.Blocked`), and each entry point owns its own surfacing policy
+(detailed in the resume table below).
 
 ### Entry types
 
@@ -292,7 +293,9 @@ a fresh session falls back to the Ctrl+R scope until it has some. The keys live 
 
 `Read(path)` parses every complete line tolerantly: a trailing partial write is
 skipped silently, an unparseable middle line becomes a warning that never makes
-the session unopenable. Only a newer major format version is a hard error.
+the session unopenable. Only a newer major format version is a hard error, and
+a torn tail that already carries one refuses too, so no repair can damage a
+blocked file into looking openable.
 
 Two consumers read the transcript back:
 

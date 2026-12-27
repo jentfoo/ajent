@@ -135,10 +135,8 @@ type UI struct {
 	spinnerCh chan struct{}
 
 	// input-change notification for token accounting while composing. editKick
-	// and editText are a latest-wins mailbox: each edit overwrites editText
-	// before kicking the drain, so a burst coalesces and the last delivery always
-	// matches the editor. editText is also the change mark, so cursor moves do
-	// not refire.
+	// and editText are a latest-wins mailbox: a burst coalesces to the newest
+	// editText, which doubles as the change mark so cursor moves do not refire.
 	onEdit   func(string)  // never invoked under u.mu, see drainEdits
 	editKick chan struct{} // cap-1 wake for drainEdits, nil until OnEdit is installed
 	editText string        // editor text as last offered to onEdit
@@ -431,7 +429,7 @@ func (u *UI) Close() {
 	u.cancelInteractions()
 	u.pastes = nil // the session is over, nothing can expand them now
 	if u.editKick != nil {
-		close(u.editKick) // ends drainEdits; an undelivered edit dies with the session
+		close(u.editKick) // ends drainEdits: an undelivered edit dies with the session
 		u.editKick = nil  // notifyEditLocked's guard drops further edits
 	}
 	close(u.done)
@@ -1307,9 +1305,7 @@ func (u *UI) SetOnEdit(fn func(string)) {
 	u.installOnEditLocked(fn)
 }
 
-// installOnEditLocked arms fn as the input-change callback, starting its drain
-// goroutine on first install and swapping the callback in place afterwards.
-// Caller holds the lock.
+// installOnEditLocked arms fn as the input-change callback. Caller holds the lock.
 func (u *UI) installOnEditLocked(fn func(string)) {
 	if u.editKick != nil {
 		u.onEdit = fn // swap: the running drain reads the new callback on its next wake
@@ -1323,6 +1319,9 @@ func (u *UI) installOnEditLocked(fn func(string)) {
 // notifyEditorEditLocked offers the paste-expanded editor text for OnEdit.
 // Caller holds the lock.
 func (u *UI) notifyEditorEditLocked() {
+	if u.editKick == nil { // no OnEdit installed: skip the O(buffer) paste expansion
+		return
+	}
 	u.notifyEditLocked(u.expandPastes(u.editor.Value()))
 }
 

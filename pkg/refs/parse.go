@@ -177,9 +177,8 @@ func absorbNote(text string, pos int) (end int, ok bool) {
 }
 
 // looksLikeNote reports whether inner matches a measurement shape like
-// (N lines, SIZE), (binary, SIZE), (special) or (dir), with SIZE a byte count
-// like 64kb or 1.2mb. Strict enough that ordinary parenthetical prose after a
-// path is never treated as an annotation: a bare number is never a measurement.
+// (N lines, SIZE), (binary, SIZE), (special) or (dir), SIZE being 64kb or
+// 1.2mb. A bare number is prose, never a measurement.
 func looksLikeNote(inner string) bool {
 	parts := strings.Split(inner, ",")
 	for i := range parts {

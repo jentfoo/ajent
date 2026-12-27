@@ -181,11 +181,10 @@ func (a *Agent) FollowUp(in Input) bool {
 	return true
 }
 
-// Interrupt cancels the running turn and drops anything queued, invoking each
-// discarded input's Dropped callback so host state held for it releases. It is
-// safe to call at any time, an idle agent ignores it. An interrupt landing after
-// a turn's input is claimed but before its turn starts aborts that turn before
-// anything streams.
+// Interrupt cancels the running turn and drops anything queued, firing each
+// dropped input's Dropped callback unlocked after the cancel. Safe at any
+// time: an idle agent ignores it, and one landing after the claim but before
+// the turn starts aborts that turn before anything streams.
 func (a *Agent) Interrupt() {
 	a.mu.Lock()
 	cancel := a.cancel

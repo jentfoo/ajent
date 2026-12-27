@@ -16,7 +16,8 @@ type stateLane struct {
 	mu    sync.Mutex    // the lane itself: one holder at a time
 	state sync.Mutex    // guards gen and the idle signal; a leaf, safe nested under mu
 	idle  chan struct{} // closed while no holder, for shutdown's bounded wait
-	gen   uint64        // bumped per rewind; pump lines carry the value queued at
+	gen   uint64        // bumped per rewind, pump lines carry the generation they were queued at
+
 	// hook, when set, runs at the top of lock before the claim: tests park a
 	// claimant there to stage a race around the unclaimed lane
 	hook func()

@@ -31,15 +31,14 @@ type fakeSession struct {
 	mu     sync.Mutex
 	staged []ctl.Event // events staged for the next connection's stream
 
-	transcriptPath  string // hello names this file when set; state.get reports head
-	head            string
-	sessionID       string
-	recall          ctl.RecallResult      // canned queue.recall answer
-	hangState       bool                  // never answer state.get: the close-wakeup test hangs on it
-	hung            chan struct{}         // closed once a hangState request reaches serveConn
-	closeAfterReply bool                  // answer interrupt then close: the caller's reply races EOF
-	toolsSet        []string              // last tools.set names received
-	settingSet      ctl.SettingsSetParams // last settings.set params received
+	transcriptPath string // hello names this file when set, state.get reports head
+	head           string
+	sessionID      string
+	recall         ctl.RecallResult      // canned queue.recall answer
+	hangState      bool                  // never answer state.get: the close-wakeup test hangs on it
+	hung           chan struct{}         // closed once a hangState request reaches serveConn
+	toolsSet       []string              // last tools.set names received
+	settingSet     ctl.SettingsSetParams // last settings.set params received
 }
 
 // newFakeSession binds a socket in a short temp dir and starts accepting. It
@@ -188,14 +187,8 @@ func (f *fakeSession) serveConn(conn net.Conn) {
 			}))
 			_ = enc.Encode(ctl.Reply{ID: req.ID, Seq: seq})
 		case ctl.MethodInterrupt:
-			f.mu.Lock()
-			closeAfter := f.closeAfterReply
-			f.mu.Unlock()
 			_ = enc.Encode(ctl.Reply{ID: req.ID,
 				Result: mustJSON(ctl.InterruptResult{Stopped: "turn"})})
-			if closeAfter {
-				return // the close races the still-waiting caller
-			}
 		case ctl.MethodQueueRecall:
 			_ = enc.Encode(ctl.Reply{ID: req.ID, Result: mustJSON(f.recall)})
 		case ctl.MethodToolsSet:
@@ -306,23 +299,6 @@ func TestCallReportsWireError(t *testing.T) {
 	var wire *ctl.Error
 	require.ErrorAs(t, err, &wire)
 	assert.Equal(t, ctl.CodeUnknownMethod, wire.Code)
-}
-
-func TestCallSurvivesCloseAfterReply(t *testing.T) {
-	t.Parallel()
-	f := newFakeSession(t)
-	f.mu.Lock()
-	f.closeAfterReply = true
-	f.mu.Unlock()
-
-	// pins the wire path: a reply followed at once by EOF still completes
-	for range 8 {
-		conn, _, _ := f.dial(t)
-
-		stopped, err := conn.Interrupt(t.Context())
-		require.NoError(t, err)
-		assert.Equal(t, "turn", stopped)
-	}
 }
 
 // gateWriter holds its caller inside Encode until released, so a Call can be

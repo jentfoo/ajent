@@ -435,9 +435,12 @@ func TestGrepCapNotes(t *testing.T) {
 	// narrows the shared grep limit: sequential, not parallel with limit readers
 	applyTestLimits(t, Limits{Grep: Limit{Lines: 3, Bytes: 16 << 10}})
 
-	for name, forceGo := range map[string]bool{"rg-or-go": false, "go-only": true} {
-		t.Run(name, func(t *testing.T) {
-			if !forceGo && !rgOnPath() {
+	for _, tc := range []struct {
+		name    string
+		forceGo bool
+	}{{"rg_or_go", false}, {"go_only", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !tc.forceGo && !rgOnPath() {
 				t.Skip("ripgrep not on PATH")
 			}
 			// run searches a fresh tree shaped by mk, returning the model-visible text
@@ -445,7 +448,7 @@ func TestGrepCapNotes(t *testing.T) {
 				t.Helper()
 				dir, policy := newSearchEnv(t)
 				mk(dir)
-				res, err := (&grepTool{policy: policy, forceGo: forceGo}).Execute(t.Context(),
+				res, err := (&grepTool{policy: policy, forceGo: tc.forceGo}).Execute(t.Context(),
 					callWith([]byte(args)), agent.NewOutput(agent.NopSink{}, "c"))
 				require.NoError(t, err)
 				assert.False(t, res.IsError)

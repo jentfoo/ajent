@@ -114,7 +114,7 @@ func TestEditToleratesArgumentShape(t *testing.T) {
 func TestEditRequiredArgs(t *testing.T) {
 	t.Parallel()
 
-	// every rejection leaves the file byte-identical; empty oldText keeps its
+	// every rejection leaves the file byte-identical. An empty oldText keeps its
 	// applyEdits error rather than the missing-argument one
 	cases := []struct {
 		name string

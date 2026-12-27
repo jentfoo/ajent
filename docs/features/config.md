@@ -32,7 +32,9 @@ that differ only in letter case are normalized to each key's declared name.
 
 One secret rule: a literal `apiKey` is honored in the user layer only.
 The project layer has any `providers.*.apiKey` stripped with a warning,
-because those files end up where other people can read them.
+because those files end up where other people can read them. A `/config set`
+that targets the project layer still writes the key, so expect that warning
+on the next start.
 
 ## Env bindings
 

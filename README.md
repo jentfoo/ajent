@@ -247,7 +247,7 @@ The CLI is deliberately small. Run `ajent --help` for the full list, and the imp
     --delete <id|name> delete that saved session from disk, then exit
     --delete-old [days] delete every unnamed session unused for 28 days,
                        or the given number of days, after confirmation
-    --update           reinstall ajent from @latest in the foreground, then exit
+    --update           install the latest release, then exit
     --allow-all        barrier mode set to allow-all
     --read-only        start in auto read-only mode
     --allow-auto       start in auto mode: unverifiable calls are model-

@@ -149,7 +149,7 @@ func stripSharedKeys(path string, warns []string, data []byte) ([]byte, []string
 	return stripped, warns
 }
 
-// sharedKeyReason explains why a shared file's literal apiKey is ignored.
+// sharedKeyReason closes each ignored-apiKey warning.
 const sharedKeyReason = "project files get committed"
 
 // layers returns the configuration stack lowest to highest precedence. Callers
@@ -283,9 +283,8 @@ func (s *Set) SeedSession(overrides map[string]json.RawMessage) []string {
 }
 
 // Save writes key into the named file layer ("user" or "project") and
-// re-resolves. Warnings report content a landed save dropped, such as //
-// comments or a shared file's apiKey; an error means nothing was written, so
-// no warnings ride one.
+// re-resolves. Warnings report content a landed save dropped, such as
+// comments. An error means nothing was written, so no warnings ride one.
 func (s *Set) Save(layer, key string, value any) ([]string, error) {
 	target := s.layerForSave(layer)
 	if target == nil {
@@ -313,9 +312,6 @@ func (s *Set) Save(layer, key string, value any) ([]string, error) {
 	}
 
 	var warns []string
-	if target.shared { // a raw read sees keys load stripped, so the save strips again
-		out, warns = stripSharedKeys(path, warns, out)
-	}
 	if err = WriteFileAtomic(path, out, SecretPerm); err != nil {
 		return nil, err
 	}
@@ -336,7 +332,7 @@ func (s *Set) layerForSave(layer string) *fileLayer {
 			set: func(d []byte) { s.user = Layer{Name: "user", Path: s.userPath, Data: d}; s.valid = false }}
 	case "project":
 		// unlocked: a .lock sidecar here is permanent untracked clutter in the user's repo
-		return &fileLayer{path: s.projPath, shared: true,
+		return &fileLayer{path: s.projPath,
 			set: func(d []byte) { s.project = Layer{Name: "project", Path: s.projPath, Data: d}; s.valid = false }}
 	default:
 		return nil
@@ -350,9 +346,6 @@ type fileLayer struct {
 	// locked holds the cross-process sidecar lock across the read-modify-write;
 	// off for layers whose directory must not grow stray files.
 	locked bool
-	// shared marks a committed file: a save strips literal apiKeys the way its
-	// load did, so an unrelated edit cannot resurrect one.
-	shared bool
 }
 
 // loadFile reads and validates one config file into relaxed data. A missing,
@@ -419,7 +412,7 @@ func hasAPIKey(data []byte) bool {
 				continue
 			}
 			var s string
-			if k == "apiKey" && json.Unmarshal(cv.raw, &s) == nil && s != "" {
+			if strings.EqualFold(k, "apiKey") && json.Unmarshal(cv.raw, &s) == nil && s != "" {
 				found = true
 			}
 		}
@@ -450,7 +443,7 @@ func stripMatch(o *object, parts []string, path []string, removed *[]string) {
 	}
 	for _, key := range o.keys {
 		cv := o.m[key]
-		if parts[0] != "*" && parts[0] != key {
+		if parts[0] != "*" && !strings.EqualFold(parts[0], key) {
 			continue
 		}
 		p := append(append([]string{}, path...), key)

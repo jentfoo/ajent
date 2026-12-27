@@ -702,20 +702,22 @@ response. The frame's error code resolves to the HTTP status the same
 condition carries before first byte, and the shared status table plus the
 overflow checks decide the verdict, so a mid-stream `overloaded_error`
 retries like the pre-stream 529 it mirrors. Only the server-directed wait
-is unavailable mid-stream. A frame whose code resolves to nothing stays
-unrecoverable, and known non-retryables (overflow, auth) keep their
-verdicts, because the status table decides rather than the frame. A verdict of
-their own is what would let one failure turn retryable before first byte and
-permanent mid-stream.
+is unavailable mid-stream. A frame whose code resolves to nothing consults
+the message's prose before giving up: transient wording (a dropped connection,
+a reset, a gateway out of capacity) retries with no wait, prose implying the
+request must not be repeated never retries, and unrecognized prose stays
+unrecoverable. A verdict of their own is what would let one failure turn
+retryable before first byte and permanent mid-stream.
 
 Every provider signals "too many input tokens" differently, so `classify.go`
 keeps one merged phrase table every flavor matches, with a 500 gated on
-llama.cpp's wording, and maps its form to `ErrContextOverflow`, which callers
-catch with `errors.Is`. Matching vendor prose is fragile by nature, so a
-harness that acts on the verdict pairs it with its own token estimate, and the
-table will need additions. A second table maps a 4xx whose prose rejected the
-message array, not its content, to `ErrMessageShape`, which a harness replaying
-a store answers by dropping the offending turn and retrying once.
+llama.cpp's wording, a 413 on status alone, and request-size wording on a
+400, and maps its form to `ErrContextOverflow`, which callers catch with
+`errors.Is`. Matching vendor prose is fragile by nature, so a harness that
+acts on the verdict pairs it with its own token estimate, and the table will
+need additions. A second table maps a 4xx whose prose rejected the message
+array, not its content, to `ErrMessageShape`, which a harness replaying a
+store answers by dropping the offending turn and retrying once.
 
 Timeouts are five separate bounds (connect, TLS, header, idle and total),
 enforced by `llm/httputil`, because one `http.Client.Timeout` covers the body
@@ -786,6 +788,11 @@ reasoning on turns without tool calls.
   id carrying no captured payload is dropped rather than stubbed.
 - Falls back to chat-completions per model, decided from resolved capabilities
   rather than sniffed.
+- Refusal output is the assistant's own text: `response.refusal.delta` streams
+  as text deltas, and a terminal response's `refusal` content parts re-surface
+  as a text block when no text delta streamed for their item, so a refusal-only
+  reply is neither empty nor duplicated. Stop reasons stay untouched by either
+  path, and completed `output_text` content without deltas does not backfill.
 - A terminal `incomplete` stop is output-token truncation (`StopMaxTokens`) only
   when `incomplete_details.reason` says so. Any other reason maps to
   `StopIncomplete`, so a content-filtered turn is not retried as though it ran

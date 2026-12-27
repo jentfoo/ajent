@@ -102,7 +102,7 @@ func (c *Controller) Restore() bool {
 	landed := c.h.Landed == nil || c.h.Landed()
 
 	c.planner, c.implementor, c.savedModel = planner, implementor, saved
-	// a captured set restores exactly as recorded, empty included; entries
+	// a captured set restores exactly as recorded, empty included. Entries
 	// predating the capture flag declare themselves through a non-empty set
 	c.savedTools, c.toolsCaptured = nil, false
 	if p.SavedToolsCaptured || len(p.SavedTools) > 0 {

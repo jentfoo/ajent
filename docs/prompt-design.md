@@ -324,8 +324,9 @@ then stop. A fresh draft asks for `## Project Overview`, `## Commands` and
 and the instruction becomes a correction pass instead: the survey is source of
 truth, correct what it contradicts, add what is missing, keep existing
 structure and wording where still right. That choice gates on the read's result,
-never the stat alone, so an existing file whose read failed fails the survey
-rather than instructing corrections over content no one saw.
+never the stat alone, so an existing file whose read failed or came back
+truncated fails the survey rather than instructing corrections over content no
+one saw in full.
 
 ---
 

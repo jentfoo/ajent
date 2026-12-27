@@ -57,9 +57,9 @@ type uiConsole struct {
 	// snap is the settled transcript copy mid-turn readers use
 	snap *turnSnapshot
 	// deferred holds state writes queued while a turn owned State: command
-	// handlers append from the pump goroutine, control verbs from the executor
-	// goroutine. Appends and batch landings share deferMu, which orders before
-	// the state lane; no lane holder (branch swaps) ever takes it.
+	// handlers from the pump goroutine, control verbs from the executor
+	// goroutine. deferMu orders before the state lane, which no lane holder
+	// (branch swaps) ever takes.
 	deferred []func()
 	deferMu  sync.Mutex
 
@@ -142,16 +142,15 @@ func (c *uiConsole) stateOwned() bool {
 	return c.q.drainLive()
 }
 
-// queueState runs fn now when State is at rest, else queues it for the pump to
-// land once the drain exits, and says so. Nothing of the change lands until it
-// applies. An at-rest run lands older queued writes ahead of itself, so a
-// queued batch can never overtake it. The drain check runs under the state
-// lane: dispatch commits the queue's draining mark there, so a caller holding
-// the lane either lands before the next dispatch reads State or sees the drain
-// and defers. The control executor relies on that to mutate console state off
-// the pump.
+// queueState runs fn now when State is at rest, landing any older queued writes
+// ahead of it, else queues it for the pump to land once the drain exits and
+// says so. Nothing lands until it applies.
 func (c *uiConsole) queueState(label string, fn func()) {
 	c.deferMu.Lock()
+	// the drain check runs under the state lane: dispatch commits the queue's
+	// draining mark there, so a caller holding the lane either lands before the
+	// next dispatch reads State or sees the drain and defers. The control
+	// executor relies on that to mutate console state off the pump.
 	c.lane.lock()
 	if !c.stateOwned() {
 		defer c.lane.unlock() // a panicking fn must not wedge the lane

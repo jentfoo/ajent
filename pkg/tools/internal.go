@@ -27,12 +27,10 @@ func decodeRequired[T any](raw json.RawMessage) (T, error) {
 	return p, requireStrings[T](raw)
 }
 
-// requireStrings refuses raw when a required string field of T is absent or
-// null, naming the first offender. Both arrive as "" after a decode, which a
-// tool may give a destructive meaning, so they are refused where an explicit
-// empty string stays valid. Required follows the same json tags SchemaOf marks
-// required, so enforcement cannot drift from the declared schema. Callers
-// decode raw first, so only an object or null root reaches here.
+// requireStrings refuses raw when a required string field of T, as SchemaOf
+// marks required, is absent or null, naming the first offender. An explicit
+// "" stays valid. Callers decode raw first, so only an object or null root
+// reaches here.
 func requireStrings[T any](raw json.RawMessage) error {
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields) // shape errors surfaced in decode already

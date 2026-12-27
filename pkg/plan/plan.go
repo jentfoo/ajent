@@ -198,9 +198,10 @@ func (c *Controller) Start(ctx context.Context, prefill string) string {
 	}
 	c.planner, c.implementor = planner, implementor
 	c.savedModel = implementor
-	c.savedTools, c.toolsCaptured = nil, false
 	if c.h.ToolNames != nil {
 		c.savedTools, c.toolsCaptured = c.h.ToolNames(), true
+	} else {
+		c.savedTools, c.toolsCaptured = nil, false
 	}
 	c.approvedPlan, c.revisionRounds, c.execSummary = "", nil, ""
 	c.draftPlan = ""
@@ -289,7 +290,7 @@ func (c *Controller) stopLocked(msg string) {
 	if target != "" {
 		c.fork(target, c.savedModel)
 	}
-	// a capture restores verbatim, empty included; no capture leaves the phase
+	// a capture restores verbatim, empty included. No capture leaves the phase
 	// scope as-is, since applying nothing would disable every tool
 	if c.h.SetTools != nil && c.toolsCaptured {
 		c.h.SetTools(c.savedTools)

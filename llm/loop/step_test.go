@@ -369,7 +369,7 @@ func TestStep(t *testing.T) { //nolint:gocyclo // one table of exit paths, each 
 
 	t.Run("cancel_queued_parallel", func(t *testing.T) {
 		// a serial gate blocks the step while eight parallel calls queue for one
-		// slot; the tail launches only after the cancel, and none of it may start
+		// slot. The tail launches only after the cancel, and none may start
 		release, open := newRelease()
 		t.Cleanup(open)
 		var entered atomic.Int32

@@ -22,11 +22,12 @@ version, while a bare `go build .` reports `dev`.
 
 ## Update
 
-- `ajent --update` resolves the latest published version from the Go module
-  proxy and reinstalls it with `go install github.com/jentfoo/ajent@latest`,
-  in the foreground. It never opens a session. Exit 0 on success (including
-  "already up to date") and exit 1 when resolution or install fails. The
-  outcome prints as one line.
+- `ajent --update` resolves the latest clean release and installs exactly that
+  tag with `go install`, in the foreground. It installs only when that release
+  is newer than the running build: a dev build always updates, a pre-release or
+  dirty build of the same release updates to the clean one, anything else
+  prints one "update skipped" line and exits 0. It never opens a session. Exit
+  1 when resolution or install fails. The outcome prints as one line.
 - `/update` is the same thing from inside an interactive session.
 
 At startup, interactive runs check for a newer release and print one notice:
@@ -72,7 +73,7 @@ actions exit before any session opens:
 | Action | Behavior |
 |---|---|
 | `-v`, `--version` | print the version, exit 0. Works regardless of every other flag or a broken home dir |
-| `--update` | reinstall from @latest, then exit (see above) |
+| `--update` | install the latest release, then exit (see above) |
 | `--delete <id\|name>`, `--delete-old [days]` | remove saved sessions, then exit (see below) |
 
 Everything else picks a front end:

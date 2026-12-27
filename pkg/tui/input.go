@@ -629,10 +629,7 @@ func (r *inputReader) emit(k key) {
 		default:
 		}
 	case keyColorReport:
-		select {
-		case r.colors <- k.text:
-		default:
-		}
+		sendLatest(r.colors, k.text)
 	case keyDeviceAttrs:
 		select {
 		case r.attrs <- struct{}{}:
@@ -644,10 +641,10 @@ func (r *inputReader) emit(k key) {
 	}
 }
 
-// sendLatest leaves ch holding the newest value, dropping an older one to make room: a cursor
-// report is a position, and only the last one is true. Bounded (one drain, one retry) so the
-// reader never spins. Single writer only, so a second would need its own lock.
-func sendLatest(ch chan int, v int) {
+// sendLatest leaves ch holding the newest value, dropping an older one to make room: a report
+// describes the current state, so only the last one is true. Bounded (one drain, one retry)
+// so the reader never spins. Single writer only, so a second would need its own lock.
+func sendLatest[T any](ch chan T, v T) {
 	select {
 	case ch <- v:
 		return

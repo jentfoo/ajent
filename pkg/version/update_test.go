@@ -67,13 +67,12 @@ func TestSelfUpdate(t *testing.T) {
 		assert.Equal(t, []string{"v1.2.3"}, f.installs)
 	})
 
-	t.Run("pre_release_local_never_installs", func(t *testing.T) {
+	t.Run("pre_release_local_installs", func(t *testing.T) {
 		f := updateFakes{latest: "v1.2.3"}
-		res := selfUpdateWith(t.Context(), "v9.0.0-rc1", f.cmds())
+		res := selfUpdateWith(t.Context(), "v1.2.3-rc1", f.cmds())
 		require.NoError(t, res.Err)
-		assert.False(t, res.Installed)
-		assert.Empty(t, f.installs)
-		assert.Equal(t, "update skipped: cannot compare local build v9.0.0-rc1 with the latest published v1.2.3", res.Notice())
+		assert.True(t, res.Installed)
+		assert.Equal(t, []string{"v1.2.3"}, f.installs)
 	})
 
 	t.Run("resolve_error_reported", func(t *testing.T) {
@@ -145,8 +144,10 @@ func TestDecideUpdate(t *testing.T) {
 		{"equal_versions", "v1.2.3", "v1.2.3", alreadyCurrent},
 		{"older_patch_local", "v1.2.4", "v1.2.3", newerLocal},
 		{"older_minor_local", "v2.0.0", "v1.9.9", newerLocal},
-		{"pre_release_local", "v1.2.3-rc1", "v1.2.3", uncomparable},
-		{"dirty_local", "v1.2.3-dirty", "v1.3.0", uncomparable},
+		{"pre_release_local", "v1.2.3-rc1", "v1.2.3", installUpdate},
+		{"dirty_local", "v1.2.3-dirty", "v1.3.0", installUpdate},
+		{"pre_release_local_ahead", "v1.2.4-rc1", "v1.2.3", newerLocal},
+		{"dirty_local_same", "v1.2.3-dirty", "v1.2.3", installUpdate},
 		{"pre_release_remote", "v1.2.3", "v1.2.3-rc1", uncomparable},
 	}
 	for _, tc := range cases {
@@ -186,8 +187,8 @@ func TestUpdateResultNotice(t *testing.T) {
 		},
 		{
 			"uncomparable_local_skipped",
-			UpdateResult{Current: "v0.2.0-rc1", Latest: "v0.1.5"},
-			"update skipped: cannot compare local build v0.2.0-rc1 with the latest published v0.1.5",
+			UpdateResult{Current: "abc1234", Latest: "v0.1.5"},
+			"update skipped: cannot compare local build abc1234 with the latest published v0.1.5",
 		},
 		{
 			"error_printed",

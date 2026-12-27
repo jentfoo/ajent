@@ -58,6 +58,7 @@ func TestSessionAffinityHeaders(t *testing.T) {
 		collect(t, s)
 
 		assert.Equal(t, "sess-1", got.Header.Get("session-id"))
+		assert.Equal(t, "sess-1", got.Header.Get("x-session-id"))
 		assert.Equal(t, "sess-1", got.Header.Get("x-client-request-id"))
 		assert.Empty(t, got.Header.Get("session_id")) // underscore spelling dropped
 	})
@@ -73,8 +74,8 @@ func TestSessionAffinityHeaders(t *testing.T) {
 
 		assert.Equal(t, "sess-1", got.Header.Get("x-session-id"))
 		assert.Equal(t, "sess-1", got.Header.Get("x-client-request-id"))
+		assert.Equal(t, "sess-1", got.Header.Get("x-session-affinity"))
 		assert.Empty(t, got.Header.Get("session_id"))
-		assert.Empty(t, got.Header.Get("x-session-affinity"))
 	})
 
 	t.Run("compat_openrouter_format", func(t *testing.T) {
@@ -149,10 +150,10 @@ func TestSessionAffinityKeys(t *testing.T) {
 		format  string
 		want    []string
 	}{
-		{"responses_openai", llm.DialectOpenAIResponses, "", []string{"session-id", "x-client-request-id"}},
+		{"responses_openai", llm.DialectOpenAIResponses, "", []string{"session-id", "x-session-id", "x-client-request-id"}},
 		{"responses_openrouter", llm.DialectOpenAIResponses, llm.AffinityOpenRouter, []string{"x-session-id"}},
 		{"responses_nosession", llm.DialectOpenAIResponses, affinityNoSession, []string{"x-client-request-id"}},
-		{"completions_openai", llm.DialectOpenAICompletions, "", []string{"x-session-id", "x-client-request-id"}},
+		{"completions_openai", llm.DialectOpenAICompletions, "", []string{"x-session-id", "x-client-request-id", "x-session-affinity"}},
 		{"completions_openrouter", llm.DialectOpenAICompletions, llm.AffinityOpenRouter, []string{"x-session-id"}},
 		{"completions_nosession", llm.DialectOpenAICompletions, affinityNoSession, []string{"x-client-request-id"}},
 		{"anthropic_openai", llm.DialectAnthropic, "", []string{"x-session-affinity"}},

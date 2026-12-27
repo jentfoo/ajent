@@ -151,8 +151,9 @@ rings a serving instance's accept log.
 
 Target resolution (what `client.Resolve` implements) is worth matching in other
 implementations: an existing socket path wins outright, then an exact session name
-(case-insensitive), then a full id or any prefix of one. Several matches all return so the
-caller picks among them rather than guessing. An empty target means every live instance.
+(case-insensitive), then a full id or any prefix of one, matched over live records only.
+Several matches all return so the caller picks among them rather than guessing. An empty
+target means every live instance.
 
 ## Methods
 
@@ -587,7 +588,7 @@ error (`*ctl.Error`) rather than a transport failure.
 | `Discover() ([]Instance, error)` | every live instance's registry record, sorted by session id. A corrupt or truncated file reads as absent, and nothing here dials |
 | `DiscoverLive() ([]Instance, error)` | Discover without the dead records: every instance whose recorded pid still answers signal zero past its first minute. It never dials and never collects. Removing a dead record stays the serving instances' passive sweep |
 | `InstanceDead(in Instance) bool` | the record-only liveness test: a record at least one minute old whose recorded pid fails signal zero. Anything undecidable (no usable pid, a permission error, a reused pid) reads as alive, so a caller only drops a record on proof of death |
-| `Resolve(target string) (matches, live []Instance, err error)` | Discovery's target-resolution order over the registry. An empty target returns every instance in both slices, a socket-path target wins outright as one record with only `Socket` filled, and a miss is an error naming the target while the second slice carries the full live set for a picker |
+| `Resolve(target string) (matches, live []Instance, err error)` | Discovery's target-resolution order over `DiscoverLive`'s records, so both slices hold live instances only: a proven-dead record never matches, a fresh one still starting stays available. An empty target returns every live instance in both slices, a socket-path target wins outright as one record with only `Socket` filled, and a miss is an error naming the target while the second slice carries the full live set for a picker |
 | `Followable(live []Instance, sessionID, token string) []Instance` | what a reconnecting controller follows: the same token when it still serves, else a sole surviving instance of that session, else nil so several candidates never become a silent swap onto a sibling's head |
 | `SavedSessions() ([]session.Listed, error)` | every saved session under the ajent home across all workspaces through ajent's own store (`session.Store.ListAll`), most recently used first. Each row carries the workspace its transcript recorded for resume targets to derive from. A newer-format transcript still lists marked `Blocked`, one without decodable identity never lists, and opening the store creates the sessions root when missing |
 | `Instance` | alias of `ctl.Instance`, with `Label()` (name or id), `Started()` and `String()` for listing rows |

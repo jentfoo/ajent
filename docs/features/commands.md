@@ -12,7 +12,7 @@ Every submitted line is classified once, at submit:
 | You type | It becomes |
 |---|---|
 | `text` | a prompt for the model |
-| `/name args` | a slash command |
+| `/name args` | a slash command, name and args separated by a space or Tab |
 | `!cmd` | a shell run whose output joins your context (below) |
 | `!!cmd` | a shell run shown only to you |
 
@@ -168,7 +168,9 @@ overridden.
 
 Runs a read-only project survey in the background (it may delegate to
 sub-agents), then submits the result as an ordinary turn that writes
-`AGENTS.md`. One survey at a time, and cancellable.
+`AGENTS.md`. One survey at a time, and cancellable. It refuses when an
+existing AGENTS.md is larger than one read and names the limit, since a
+correction pass must see the whole file.
 
 ### Project instructions
 

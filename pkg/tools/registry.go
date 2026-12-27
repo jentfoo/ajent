@@ -707,13 +707,11 @@ func (b *boundTool) Mode() agent.ExecutionMode {
 // must reach through it.
 func (b *boundTool) Close() { b.t.Close() }
 
-// Execute delegates and then bounds each text block's model-visible content.
-// Bounding runs per block so one non-text block cannot disable it for the whole
-// result: images and other blocks pass through untouched, and a text block
-// within the bound stays byte-identical. Error results are bounded like clean
-// ones, since the loop still ships their content to the model, and the error
-// itself passes through intact. Display, Details, IsError and EndTurn are
-// preserved as the inner tool set them.
+// Execute delegates and then bounds each text block's model-visible content,
+// per block, so a non-text block passes through untouched and an in-bound
+// text block stays byte-identical. Error results are bounded the same, the
+// error passing through intact. Display, Details, IsError and EndTurn are
+// preserved as set.
 func (b *boundTool) Execute(ctx context.Context, c agent.ToolCall, out agent.Output) (agent.ToolResult, error) {
 	res, err := b.t.Execute(ctx, c, out)
 	if len(res.Content) == 0 {

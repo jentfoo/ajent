@@ -74,11 +74,10 @@ func Discover() ([]Instance, error) {
 	return out, nil
 }
 
-// Resolve turns an --attach-style target into its live instances, reading
-// names like --resume does: an exact session name first (case insensitive),
-// then a full id or any prefix of one; several matches all return, for the
-// caller to pick among. Both slices hold live records only: a proven-dead one
-// never matches, a fresh one still starting stays. An existing socket path
+// Resolve turns an --attach-style target into its live instances over
+// DiscoverLive's records: an exact session name first (case insensitive), then
+// a full id or any prefix of one. Several matches all return, for the caller
+// to pick among. Both slices hold live records only. An existing socket path
 // wins outright, the escape hatch tests and scripts use. The second slice
 // covers every live instance, for failure messages and pickers.
 func Resolve(target string) ([]Instance, []Instance, error) {

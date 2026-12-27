@@ -223,9 +223,8 @@ func (s *Stager) Cancel() {
 // completed run's output ahead of the next prompt. Excluded runs never produce a
 // message: finished ones drop outright and still-running ones stay in s.runs so
 // Pending/Cancel keep tracking them. Their output goes nowhere, so Flush must not
-// hold the next prompt hostage waiting for them. A cancelled wait consumes
-// nothing: the output stays staged for a later flush instead of riding an
-// aborted prompt.
+// hold the next prompt hostage waiting for them.
+// A cancelled wait consumes nothing, the output stays staged for a later flush.
 func (s *Stager) Flush(ctx context.Context) []agent.MessageInfo {
 	s.WaitReady(ctx)
 	if ctx.Err() != nil {
@@ -250,15 +249,14 @@ func (s *Stager) WaitReady(ctx context.Context) {
 	}
 }
 
-// TakeReady consumes finished included staged commands in submission order: a
-// finished run waits behind any earlier included run still running, so later
-// output never delivers before earlier output. Finished excluded runs drop
-// outright. Non-blocking, so a caller may hold another lock across it.
+// TakeReady consumes finished included staged commands in submission order, a
+// finished run waits behind an earlier running one, and drops finished excluded
+// runs. Non-blocking, so a caller may hold another lock across it.
 func (s *Stager) TakeReady() []agent.MessageInfo {
 	s.mu.Lock()
 	var out []agent.MessageInfo
 	kept := s.runs[:0] // rewritten in place, submission order preserved
-	blocked := false   // an unfinished included run holds later included runs back
+	var blocked bool   // an unfinished included run holds later included runs back
 	for _, r := range s.runs {
 		if !isDone(r.done) {
 			if !r.excluded {

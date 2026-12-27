@@ -265,8 +265,12 @@ Interruption is cancellation, not draining:
   `runTurn` registering the cancel. An interrupt landing in that claim window
   pends under the agent mutex and is consumed by the claim: the freshly derived
   context cancels before anything appends or streams, so those inputs resolve
-  through the same abort path as any other interrupt. With nothing claimed an
-  interrupt is a no-op, so an idle agent ignores it.
+  through the same abort path as any other interrupt. With nothing claimed and
+  both queues empty an interrupt is a no-op, so an idle agent ignores it.
+- An interrupt discarding queued steer or follow-up inputs fires each one's
+  `Dropped` callback once, after the cancel and without the agent lock, so host
+  state held for an input that never lands releases. A dropped input gets no
+  `Delivered` or `Settled`.
 - The stream starts one watcher goroutine that closes it on cancellation, via
   the shared `llm.CloseOnDone` helper. Close abandons buffered
   events rather than draining them, so in-flight tokens are dropped at the

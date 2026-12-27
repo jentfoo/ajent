@@ -47,9 +47,9 @@ func Create(path string, d SessionData) (*Writer, error) {
 
 // Open reopens an existing file for append and recovers the head from the
 // file (see resolveHead). A torn tail from a crashed partial write is
-// quarantined to <path>.torn and truncated before the first append, under the
-// cross-writer flock. A transcript declaring a newer format is refused
-// untouched before any repair runs.
+// quarantined to <path>.torn and truncated before the first append. A
+// transcript declaring a newer format is refused untouched before any repair
+// runs.
 func Open(path string) (*Writer, error) {
 	w, _, _, err := OpenEntries(path)
 	return w, err

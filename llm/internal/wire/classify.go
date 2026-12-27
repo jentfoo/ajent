@@ -100,7 +100,7 @@ func compatClassifier(provider string, flavor llm.Flavor) func(int, []byte) erro
 			Provider: provider, Status: status, Code: code, Message: msg, Body: body,
 		}
 		text := msg + " " + code
-		if isOverflowStatus(status, text) && matchesOverflow(text) {
+		if carriesOverflow(status, text) {
 			return err.Overflow()
 		}
 		// an upstream engine failure answers as a 400 but rides the retry ladder, and
@@ -117,15 +117,24 @@ func compatClassifier(provider string, flavor llm.Flavor) func(int, []byte) erro
 	}
 }
 
-// isOverflowStatus reports whether status can carry an overflow: a 400 or a
-// 413 from anyone, or a 500 only when the text names llama.cpp's wording, the
-// one server that reports it as a server error. Other 5xx stay retryable even
+// isOverflowStatus reports whether status can carry an overflow: a 400 from
+// anyone, or a 500 only when the text names llama.cpp's wording, the one
+// server that reports it as a server error. Other 5xx stay retryable even
 // when a body echoes a prompt.
 func isOverflowStatus(status int, text string) bool {
-	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge {
+	if status == http.StatusBadRequest {
 		return true
 	}
 	return status == http.StatusInternalServerError && matchesLlamaCppOverflow(text)
+}
+
+// carriesOverflow reports whether a response is a request-size failure: a
+// 413 always is, a 400 or llama.cpp's 500 only when the prose says so.
+func carriesOverflow(status int, text string) bool {
+	if status == http.StatusRequestEntityTooLarge {
+		return true
+	}
+	return isOverflowStatus(status, text) && matchesOverflow(text)
 }
 
 // matchesOverflow reports whether text carries any vendor's overflow wording.
@@ -180,9 +189,7 @@ func frameStatus(code string) (int, bool) {
 
 // transientFramePhrases are the word-bounded substrings a dropped or briefly
 // unavailable connection leaves in an error frame's prose, consulted only when
-// the frame's code named no status: the prose alone never overrides a code
-// that resolved. Errno tokens match as complete words, so an identifier like
-// EXECONNRESET never does.
+// the code named no status. Errno tokens match as whole words, so EXECONNRESET never does.
 var transientFramePhrases = []string{
 	"connection reset by peer",
 	"connection closed",
@@ -220,9 +227,8 @@ func matchesUnrepeatable(text string) bool {
 }
 
 // frameAPIError builds a mid-stream error frame's error, verdicted like a
-// pre-stream response when the code parses to a status. A code naming no
-// status falls to the message's prose: transient connection wording retries
-// with no status, anything else stays unrecoverable.
+// pre-stream response, or from transient wording in the prose when the code
+// names no status.
 func frameAPIError(provider, code, message string) *llm.APIError {
 	e := &llm.APIError{Provider: provider, Code: code, Message: message}
 	text := message + " " + code
@@ -232,7 +238,7 @@ func frameAPIError(provider, code, message string) *llm.APIError {
 		return e
 	}
 	e.Status = status
-	if isOverflowStatus(status, text) && matchesOverflow(text) {
+	if carriesOverflow(status, text) {
 		return e.Overflow()
 	}
 	// a mid-stream shape frame classifies like the pre-stream response would

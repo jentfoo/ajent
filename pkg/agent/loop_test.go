@@ -170,6 +170,17 @@ func (s *mapSet) Names() []string {
 	return names
 }
 
+// toolResults returns the message's tool result blocks in order.
+func toolResults(m llm.Message) []llm.ToolResultBlock {
+	var out []llm.ToolResultBlock
+	for _, blk := range m.Content {
+		if trb, ok := blk.(llm.ToolResultBlock); ok {
+			out = append(out, trb)
+		}
+	}
+	return out
+}
+
 func TestLoopTextOnly(t *testing.T) {
 	t.Parallel()
 
@@ -348,12 +359,7 @@ func TestLoopToolFailureContinues(t *testing.T) {
 
 		require.NoError(t, a.Prompt(t.Context(), Input{Text: "x"}))
 
-		var results []llm.ToolResultBlock
-		for _, blk := range a.state.Messages[2].Content {
-			if tr, ok := blk.(llm.ToolResultBlock); ok {
-				results = append(results, tr)
-			}
-		}
+		results := toolResults(a.state.Messages[2])
 		require.Len(t, results, 3)
 		for i, tr := range results {
 			assert.True(t, tr.IsError)
@@ -396,12 +402,7 @@ func TestLoopMalformedArgsFailsCall(t *testing.T) {
 	require.Len(t, tool.calls, 1) // only the valid sibling ran
 	assert.Equal(t, "c2", tool.calls[0].ID)
 
-	var results []llm.ToolResultBlock
-	for _, blk := range a.state.Messages[2].Content {
-		if trb, ok := blk.(llm.ToolResultBlock); ok {
-			results = append(results, trb)
-		}
-	}
+	results := toolResults(a.state.Messages[2])
 	require.Len(t, results, 2) // in call order
 	assert.True(t, results[0].IsError)
 	assert.False(t, results[1].IsError)
@@ -475,12 +476,7 @@ func TestLoopReusedIndexFailsCall(t *testing.T) {
 			require.Len(t, tool.calls, 1) // the failed call never invoked the tool
 			assert.Equal(t, "call_1", tool.calls[0].ID)
 
-			var results []llm.ToolResultBlock
-			for _, blk := range a.state.Messages[2].Content {
-				if trb, ok := blk.(llm.ToolResultBlock); ok {
-					results = append(results, trb)
-				}
-			}
+			results := toolResults(a.state.Messages[2])
 			require.Len(t, results, 2) // in call order
 
 			// the valid sibling keeps its normal behavior

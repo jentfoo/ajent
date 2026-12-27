@@ -599,7 +599,9 @@ Recovery is one shared path with a single exception:
   partial file.
 - **Native paging** (read). The source file is the recovery: the footer names the
   next offset and nothing is written to disk. A range wider than the limit is
-  refused rather than truncated.
+  refused rather than truncated. The result also carries a
+  `ReadTruncatedDetail` mark in `Details`, so a caller injecting it as a whole
+  file refuses instead of drafting over a partial view.
 
 `Elide`, rune-capped head and tail with a marker, survives for compaction's
 structural reduction and edit feedback only.

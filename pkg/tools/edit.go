@@ -183,11 +183,9 @@ func (t *editTool) target(path, full string, data []byte) editTarget {
 	return editTarget{Path: path, Edited: t.tracker.editedFor(full, data)}
 }
 
-// decodeEditParams decodes edit's arguments, tolerating what models emit in place
-// of the declared schema: a double-encoded argument object, edits as one JSON
-// string, or a single edit where an array is declared. A required string the
-// call omits or sets to null is refused, since both decode to ""; an explicit
-// empty string is not.
+// decodeEditParams decodes edit's arguments, tolerating what models emit in
+// place of the declared schema: a double-encoded argument object, edits as one
+// JSON string, or a single edit where an array is declared.
 func decodeEditParams(raw json.RawMessage) (editParams, error) {
 	body := unquoteJSON(raw)
 	var shim struct {

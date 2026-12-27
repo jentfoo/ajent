@@ -132,9 +132,8 @@ func (r *Runner) Survey(ctx context.Context) (agent.Input, error) {
 }
 
 // readDocs does one real read per README and any existing AGENTS.md, reporting
-// whether that file was found. A directory listing or an AGENTS.md read that
-// fails or truncates stops the survey: /init must not draft from less than it
-// can see.
+// whether that file was found. A directory listing or a failed or truncated
+// AGENTS.md read stops the survey.
 func (r *Runner) readDocs(ctx context.Context, tool agent.Tool, run int64) ([]llm.Message, bool, error) {
 	paths, existing, err := docFiles(r.opts.Cwd)
 	if err != nil {

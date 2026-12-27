@@ -128,15 +128,9 @@ func (t *grepTool) Execute(ctx context.Context, call agent.ToolCall, _ agent.Out
 }
 
 // capNote names a spent match budget so a stopped search is never mistaken for
-// complete. Both engines probe one match past the budget before naming a cut
-// on plain content and files results, so spent means proven withholding and an
-// exact fill ends naturally unnamed. The fallback's count output and context
-// blocks always name a spent budget: a trimmed count reads as authoritative in
-// a way cut-off content lines do not, and a block cut withholds whole matches
-// even under an explicit limit. Plain content and files results stay silent
-// under an explicit limit because that cap is the model's own choice. The
-// budget counts matches, never output lines, so context-heavy results are not
-// falsely named when they complete naturally.
+// complete. Count and context blocks always name it, plain content and files
+// only on proven withholding and never under an explicit limit. The budget
+// counts matches, never output lines.
 func (p grepParams) capNote(mode string, spent bool, max int) string {
 	blocks := contentMode(mode) && p.Context > 0
 	if !spent || (p.Limit > 0 && mode != grepCount && !blocks) {
@@ -179,9 +173,7 @@ const maxGrepWorkers = 8
 
 // goSearch walks cwd with the compiled matcher when rg is unavailable. Scans
 // run concurrently in walk order. The assembled output matches the sequential
-// walk byte for byte, budget included. Plain content and files searches scan
-// one match past the budget, so an exact fill ends naturally instead of
-// claiming the cap.
+// walk byte for byte, budget included.
 func (t *grepTool) goSearch(ctx context.Context, cwd string, p grepParams, mode string, re *regexp.Regexp, max int) agent.ToolResult {
 	type fileMatch struct {
 		rel  string
@@ -195,7 +187,7 @@ func (t *grepTool) goSearch(ctx context.Context, cwd string, p grepParams, mode 
 	}, repoFiles(ctx, cwd)) // .gitignore semantics on the fallback too
 
 	// count and context-block results always name a spent budget, so only plain
-	// content and files probe; an explicit limit names nothing and probes never
+	// content and files probe. An explicit limit names nothing and probes never
 	probe := p.Limit <= 0 && (mode == grepFiles || (contentMode(mode) && p.Context <= 0))
 
 	workers := min(runtime.GOMAXPROCS(0), maxGrepWorkers)

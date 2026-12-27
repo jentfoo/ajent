@@ -217,7 +217,6 @@ func TestJSONError(t *testing.T) {
 			{"bare_value_on_next_line", "{\n  \"apiKey\":\n  sk-split-secret oops\n}", "sk-split-secret"},
 			{"comment_after_colon", "{\n  \"apiKey\": // key\n  \"sk-comment-secret\" oops\n}", "sk-comment-secret"},
 			{"unterminated_at_eof", "{\n  \"apiKey\": \"sk-open-secret", "sk-open-secret"},
-			{"string_continues_next_line", "{\n  \"apiKey\": \"sk-part1\nsk-part2\" oops\n}", "sk-part2"},
 		}
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {

@@ -191,7 +191,10 @@ terminal, so a later resume never resurrects a finished run, and a model that
 no longer resolves abandons the restore with a notice. Tool sets are
 runtime-only, so a resume re-applies the phase scope rather than reconstructing
 it from `setting_change` entries, and that re-application happens before the
-resume's free `/tools` window opens.
+resume's free `/tools` window opens. The saved set carries a captured flag
+alongside it, so a workflow started with every tool disabled restores that
+empty set on every exit path, including a resume. Entries predating the flag
+infer a capture from a non-empty set.
 
 The entry also persists the awaiting draft (`draftPlan`) at the gate and the
 implementation summary (`execSummary`) a reviewing resume's repair kickoff

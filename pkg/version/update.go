@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -19,10 +21,10 @@ type UpdateResult struct {
 	Err       error  // non-nil on any resolve or install failure
 }
 
-// SelfUpdate resolves the latest published ajent release and, when it is newer
-// than the running build (Version), installs exactly that release via
-// `go install`. Dev builds always update. Failures land in the result's Err.
-// The context cancels the underlying go commands.
+// SelfUpdate resolves the latest published ajent release and, when it is
+// newer than the running build (Version), installs exactly that release via
+// go install. Dev builds always update. Failures land in Err.
+// The context cancels the go commands.
 func SelfUpdate(ctx context.Context) UpdateResult {
 	return selfUpdateWith(ctx, Version, updateCmds{})
 }
@@ -75,34 +77,53 @@ const (
 	uncomparable                         // running build cannot be ordered against a release
 )
 
+// releasePrefix matches the clean release a build string starts with, so a
+// pre-release or dirty build compares as the release it was cut from.
+var releasePrefix = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)`)
+
+// parseRelease parses the clean release s starts with. exact is false when a
+// suffix follows, as in v1.2.3-rc1 or v1.2.3-dirty.
+func parseRelease(s string) (v semver, ok, exact bool) {
+	trimmed := strings.TrimSpace(s)
+	m := releasePrefix.FindStringSubmatch(trimmed)
+	if m == nil {
+		return semver{}, false, false
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	patch, _ := strconv.Atoi(m[3])
+	return semver{major: major, minor: minor, patch: patch}, true, m[0] == trimmed
+}
+
 // decideUpdate compares the running build against one resolved release and
-// names the action to take. Dev and empty builds sit behind every release,
-// while any other build that does not parse as a clean tag cannot be ordered
-// and never installs, so a pre-release or dirty local build is not downgraded.
+// names the action to take. Install unless the running build is provably
+// newer: a newer release, a dev or empty build, or a pre-release or dirty
+// build of the same release all install. Only a build that is no release at
+// all cannot be ordered and never installs.
 func decideUpdate(current, latest string) updateDecision {
 	remote, ok := parseVersion(latest)
 	if !ok {
 		return uncomparable
 	}
-	if cur, ok := parseVersion(current); ok {
-		if cur.less(remote) {
+	cur, ok, exact := parseRelease(current)
+	if !ok {
+		if current == "" || current == "dev" {
 			return installUpdate
 		}
-		if remote.less(cur) {
-			return newerLocal
-		}
+		return uncomparable
+	}
+	switch {
+	case remote.less(cur):
+		return newerLocal
+	case cur.less(remote) || !exact:
+		return installUpdate
+	default:
 		return alreadyCurrent
 	}
-	if current == "" || current == "dev" {
-		return installUpdate
-	}
-	return uncomparable
 }
 
 // selfUpdateWith is SelfUpdate with the current version and go commands
-// injected, so tests exercise every outcome without a toolchain. Install runs
-// only when the resolved release is newer than the running build, and always
-// pins that exact release.
+// injected, so tests exercise every outcome without a toolchain.
 func selfUpdateWith(ctx context.Context, current string, cmds updateCmds) UpdateResult {
 	if current == "" {
 		current = Version

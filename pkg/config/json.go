@@ -173,11 +173,11 @@ func isSecretKey(name string) bool {
 // redactSecretLine masks the value of every known-secret key on the line, so a
 // malformed file's echoed source cannot leak credentials into logs. Minified
 // files carry many members per line, so keys are matched anywhere on it.
-// valuePending says the line begins the value of a key named on an earlier
-// line, so the line's leading value is masked too.
+// valuePending masks a leading value that continues a secret key named on an
+// earlier line.
 func redactSecretLine(line string, valuePending bool) string {
 	var b strings.Builder
-	i := 0
+	var i int
 	if valuePending {
 		if start, end, ok := valueSpan(line, 0); ok {
 			b.WriteString(line[:start])
@@ -204,16 +204,14 @@ func redactSecretLine(line string, valuePending bool) string {
 	return b.String()
 }
 
-// secretValuePending reports whether the document before a line leaves a
-// known-secret key's value outstanding: the key dangles after its name and
-// optional colon, or its string value is still open across the line break.
-// The value then begins or continues on the line a syntax error reports, so
-// the redactor masks that line's leading value too.
+// secretValuePending reports whether data ends inside or just after a
+// known-secret key's value (name or colon dangling, or its string still open),
+// so the next line's leading value must be masked too.
 func secretValuePending(data []byte) bool {
 	s := string(data)
 	var inString, escaped, inSecret, pending bool
 	var sigil, openSigil byte // last significant byte outside strings, and the one before an open
-	content := 0
+	var content int
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if inString {
@@ -277,9 +275,8 @@ func secretValueSpan(line string, i int) (start, end int, ok bool) {
 }
 
 // valueSpan reports the span of text to mask for the value starting at
-// line[i]: a closed string exactly, anything else to the end of the line,
-// since a bare or broken value has no reliable end. ok is false when the line
-// ends before any value begins.
+// line[i]: a closed string exactly, anything else to the end of the line.
+// ok is false when the line ends before any value begins.
 func valueSpan(line string, i int) (start, end int, ok bool) {
 	start = skipSpace(line, i)
 	if start >= len(line) {

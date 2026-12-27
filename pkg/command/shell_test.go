@@ -526,7 +526,10 @@ func TestStagerTakeReady(t *testing.T) {
 		s.Run("echo stuck", false) // parks: an earlier included run still running
 		s.Run("echo fast", false)  // finishes first: must not overtake the stuck run
 		s.Run("echo hidden", true) // excluded: drops even while the stuck run parks
+		// each finishes on its own goroutine, and only a finished excluded run drops
+		// from the next consume: wait for both before taking
 		require.Eventually(t, func() bool { return isDone(s.runs[1].done) }, time.Second, time.Millisecond)
+		require.Eventually(t, func() bool { return isDone(s.runs[2].done) }, time.Second, time.Millisecond)
 
 		assert.Empty(t, s.TakeReady()) // the fast result waits behind the pending first run
 		assert.Len(t, s.runs, 2)       // the excluded run dropped, both included runs stay staged

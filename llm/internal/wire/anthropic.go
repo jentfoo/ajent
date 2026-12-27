@@ -43,7 +43,7 @@ const (
 	sessionIDHeader = "session-id"
 	// routerSessionIDHeader is read by routing proxies on OpenAI-compatible endpoints.
 	routerSessionIDHeader = "x-session-id"
-	// affinityHeader is the Anthropic-dialect session header.
+	// affinityHeader is the cache-routing name gateways and the Anthropic dialect read.
 	affinityHeader = "x-session-affinity"
 )
 
@@ -423,10 +423,11 @@ func sessionAffinityKeys(caps llm.Capabilities) []string {
 	case affinityNoSession:
 		return []string{clientRequestIDHeader}
 	}
-	if caps.Dialect == llm.DialectOpenAIResponses { // the name the Codex backend reads
-		return []string{sessionIDHeader, clientRequestIDHeader}
+	if caps.Dialect == llm.DialectOpenAIResponses {
+		// the Codex backend name plus the gateway routing names
+		return []string{sessionIDHeader, routerSessionIDHeader, clientRequestIDHeader}
 	}
-	return []string{routerSessionIDHeader, clientRequestIDHeader} // completions: the routing ecosystem
+	return []string{routerSessionIDHeader, clientRequestIDHeader, affinityHeader} // completions: the routing ecosystem
 }
 
 // requestHeaders overlays the session-affinity keys and the request's own

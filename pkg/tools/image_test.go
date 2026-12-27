@@ -191,7 +191,7 @@ func TestNormalizeImages(t *testing.T) {
 		assert.Equal(t, agent.ModeParallel, wrapped.Mode())
 	})
 
-	t.Run("close delegates once", func(t *testing.T) {
+	t.Run("close_delegates_once", func(t *testing.T) {
 		inner := &closeCountTool{}
 		wrapped := NormalizeImages(inner)
 

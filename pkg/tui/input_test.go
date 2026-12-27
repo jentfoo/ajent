@@ -616,6 +616,23 @@ func TestInputReaderPasteOverflow(t *testing.T) {
 	})
 }
 
+func TestSendLatest(t *testing.T) {
+	t.Parallel()
+
+	t.Run("delivers_to_empty", func(t *testing.T) {
+		ch := make(chan string, 1)
+		sendLatest(ch, "a")
+		assert.Equal(t, "a", <-ch)
+	})
+
+	t.Run("full_replaces_oldest", func(t *testing.T) {
+		ch := make(chan string, 1)
+		sendLatest(ch, "a")
+		sendLatest(ch, "b")
+		assert.Equal(t, "b", <-ch)
+	})
+}
+
 func TestDecodeOSC(t *testing.T) {
 	t.Parallel()
 
