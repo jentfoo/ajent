@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"regexp"
 	"strings"
@@ -568,10 +569,12 @@ func entryWrapped(r *Registry, name string) bool {
 	return wrapped
 }
 
-// stubTool returns a fixed result, so tests can drive the generic output bound.
+// stubTool returns a fixed result and error, so tests can drive the generic
+// output bound.
 type stubTool struct {
 	name string
 	res  agent.ToolResult
+	err  error
 }
 
 func (s *stubTool) Name() string { return s.name }
@@ -585,23 +588,21 @@ func (s *stubTool) Mode() agent.ExecutionMode {
 }
 func (s *stubTool) Close() {}
 func (s *stubTool) Execute(context.Context, agent.ToolCall, agent.Output) (agent.ToolResult, error) {
-	return s.res, nil
+	return s.res, s.err
 }
 
 func TestRegistryGenericOutputBound(t *testing.T) {
 	t.Parallel()
 
-	exec := func(res agent.ToolResult) agent.ToolResult {
+	exec := func(res agent.ToolResult, resErr error) (agent.ToolResult, error) {
 		t.Helper()
 
 		r := New()
 		r.sessionID = "bound-test"
-		r.Register(&stubTool{name: "srv__dump", res: res}, true)
+		r.Register(&stubTool{name: "srv__dump", res: res, err: resErr}, true)
 		tool, ok := r.Get("srv__dump")
 		require.True(t, ok)
-		out, err := tool.Execute(t.Context(), callWith([]byte(`{}`)), agent.NewOutput(agent.NopSink{}, "c"))
-		require.NoError(t, err)
-		return out
+		return tool.Execute(t.Context(), callWith([]byte(`{}`)), agent.NewOutput(agent.NopSink{}, "c"))
 	}
 
 	// oversized text spills and the footer names the file, fields surviving
@@ -610,11 +611,12 @@ func TestRegistryGenericOutputBound(t *testing.T) {
 		for i := 0; i < OtherLimit().Lines+50; i++ {
 			b.WriteString("row\n")
 		}
-		res := exec(agent.ToolResult{
+		res, err := exec(agent.ToolResult{
 			Content: llmBlock(b.String()),
 			Display: "display",
 			Details: "details",
-		})
+		}, nil)
+		require.NoError(t, err)
 		out := textOf(res)
 		assert.Contains(t, out, "truncated: 200/250 lines shown")
 		m := regexp.MustCompile(`@([^;\s]+)`).FindStringSubmatch(out)
@@ -626,15 +628,45 @@ func TestRegistryGenericOutputBound(t *testing.T) {
 		assert.Equal(t, "details", res.Details)
 	})
 
+	// an oversized result returned alongside an error is bounded like a clean
+	// one, the original error passing through intact
+	t.Run("oversized_error_result_bounded", func(t *testing.T) {
+		var b strings.Builder
+		for i := 0; i < OtherLimit().Lines+50; i++ {
+			b.WriteString("row\n")
+		}
+		boom := errors.New("boom")
+		res, err := exec(agent.ToolResult{Content: llmBlock(b.String())}, boom)
+		require.ErrorIs(t, err, boom)
+		out := textOf(res)
+		assert.Contains(t, out, "truncated: 200/250 lines shown")
+		m := regexp.MustCompile(`@([^;\s]+)`).FindStringSubmatch(out)
+		require.NotNil(t, m)
+		dat, err := os.ReadFile(m[1])
+		require.NoError(t, err)
+		assert.Equal(t, b.String(), string(dat)) // spill holds the complete text
+	})
+
 	// within the bound the original blocks pass through byte-identical
 	t.Run("in_bound_result_unchanged", func(t *testing.T) {
-		res := exec(agent.ToolResult{
+		res, err := exec(agent.ToolResult{
 			Content: llm.BlockList{llm.TextBlock{Text: "one"}, llm.TextBlock{Text: "two"}},
-		})
+		}, nil)
+		require.NoError(t, err)
 		require.Len(t, res.Content, 2)
 		joined, ok := llmtext.AsText(res.Content)
 		require.True(t, ok)
 		assert.Equal(t, "one\ntwo", joined)
+	})
+
+	// an in-bound error result keeps its content byte-identical, error intact
+	t.Run("in_bound_error_unchanged", func(t *testing.T) {
+		boom := errors.New("boom")
+		res, err := exec(agent.ToolResult{Content: llm.BlockList{llm.TextBlock{Text: "partial"}}}, boom)
+		require.ErrorIs(t, err, boom)
+		joined, ok := llmtext.AsText(res.Content)
+		require.True(t, ok)
+		assert.Equal(t, "partial", joined)
 	})
 
 	// a tool registered through the SelfBounded adapter never spills: the payload
@@ -664,9 +696,10 @@ func TestRegistryGenericOutputBound(t *testing.T) {
 	// non-text content cannot be rebuilt faithfully, so it stays whole, an
 	// image block that is not a decodable image kept with a note beside it
 	t.Run("non_text_content_untouched", func(t *testing.T) {
-		res := exec(agent.ToolResult{
+		res, err := exec(agent.ToolResult{
 			Content: llm.BlockList{llm.ImageBlock{Data: []byte{1}}},
-		})
+		}, nil)
+		require.NoError(t, err)
 		_, ok := llmtext.AsText(res.Content)
 		assert.False(t, ok)
 		require.Len(t, res.Content, 2)
@@ -680,10 +713,11 @@ func TestRegistryGenericOutputBound(t *testing.T) {
 		for i := 0; i < OtherLimit().Lines+50; i++ {
 			b.WriteString("row\n")
 		}
-		res := exec(agent.ToolResult{Content: llm.BlockList{
+		res, err := exec(agent.ToolResult{Content: llm.BlockList{
 			llm.ImageBlock{Data: []byte{1}},
 			llm.TextBlock{Text: b.String()},
-		}})
+		}}, nil)
+		require.NoError(t, err)
 
 		require.NotEmpty(t, res.Content)
 		img, ok := res.Content[0].(llm.ImageBlock) // image first, untouched by the bound

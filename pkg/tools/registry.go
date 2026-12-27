@@ -710,11 +710,13 @@ func (b *boundTool) Close() { b.t.Close() }
 // Execute delegates and then bounds each text block's model-visible content.
 // Bounding runs per block so one non-text block cannot disable it for the whole
 // result: images and other blocks pass through untouched, and a text block
-// within the bound stays byte-identical. Display, Details, IsError and EndTurn
-// are preserved as the inner tool set them.
+// within the bound stays byte-identical. Error results are bounded like clean
+// ones, since the loop still ships their content to the model, and the error
+// itself passes through intact. Display, Details, IsError and EndTurn are
+// preserved as the inner tool set them.
 func (b *boundTool) Execute(ctx context.Context, c agent.ToolCall, out agent.Output) (agent.ToolResult, error) {
 	res, err := b.t.Execute(ctx, c, out)
-	if err != nil || len(res.Content) == 0 {
+	if len(res.Content) == 0 {
 		return res, err
 	}
 	var bounded llm.BlockList
@@ -733,11 +735,10 @@ func (b *boundTool) Execute(ctx context.Context, c agent.ToolCall, out agent.Out
 		bounded = append(bounded, llm.TextBlock{Text: text})
 		cut = true
 	}
-	if !cut {
-		return res, nil // nothing dropped: original blocks stay byte-identical
+	if cut {
+		res.Content = bounded
 	}
-	res.Content = bounded
-	return res, nil
+	return res, err
 }
 
 // unwrap returns the tool beneath any generic-bound wrappers.
