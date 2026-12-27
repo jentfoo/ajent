@@ -195,11 +195,7 @@ func (a *Agent) runTurn(ctx context.Context, head Input, leads []Input) error {
 	if turnCtx.Err() != nil {
 		// interrupt released the hold: nothing appends, so dropped inputs resolve
 		// their own pending rows instead of waiting on a boundary that never comes
-		for _, in := range promptInputs {
-			if in.Dropped != nil {
-				in.Dropped()
-			}
-		}
+		dropInputs(promptInputs)
 		sink.Notice(interruptNotice, LevelInfo)
 		sink.TurnEnd(TurnResult{Stop: llm.StopAborted})
 		return nil
@@ -264,11 +260,7 @@ func (a *Agent) loopOptions(sink Sink, open *openBlocks, prog *toolProgress,
 		if ctx.Err() != nil {
 			// interrupt released the hold: nothing appends, so dropped inputs resolve
 			// their own pending rows instead of waiting on a boundary that never comes
-			for _, in := range promptInputs {
-				if in.Dropped != nil {
-					in.Dropped()
-				}
-			}
+			dropInputs(promptInputs)
 			return
 		}
 		// the turn's own prompt lands once, before any stream

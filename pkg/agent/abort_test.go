@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"context"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -188,5 +190,190 @@ func TestInterrupt(t *testing.T) {
 
 		require.NoError(t, a.Prompt(t.Context(), Input{Text: "x"}))
 		assert.Equal(t, []string{"ok"}, assistantTexts(a.state.Messages))
+	})
+
+	// a steer queued behind a running turn drops with its callbacks, never landing
+	t.Run("steer_dropped_once", func(t *testing.T) {
+		block := make(chan struct{})
+		set := &mapSet{tools: map[string]Tool{"bash": &stubTool{name: "bash", result: "ok", block: block}}}
+		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+			{Events: toolCallEvents("c1", "bash")},
+		}}
+		a := newTestAgent(nil, p, nil)
+		a.opts.Tools = set
+
+		var headDropped, headDelivered, headSettled int
+		var steerDropped, steerDelivered, steerSettled int
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- a.Prompt(t.Context(), Input{
+				Text:      "head",
+				Delivered: func() { headDelivered++ },
+				Settled:   func() { headSettled++ },
+				Dropped:   func() { headDropped++ },
+			})
+		}()
+		require.Eventually(t, func() bool {
+			return set.tools["bash"].(*stubTool).callCount() == 1
+		}, defaultTimeout, pollInterval, "the tool must be executing before the interrupt")
+
+		require.True(t, a.Steer(Input{
+			Text:      "steered",
+			Delivered: func() { steerDelivered++ },
+			Settled:   func() { steerSettled++ },
+			Dropped:   func() { steerDropped++ },
+		}))
+		a.Interrupt()
+
+		require.NoError(t, <-errCh)
+		assert.Equal(t, 1, steerDropped)
+		assert.Zero(t, steerDelivered) // a dropped input never delivers
+		assert.Zero(t, steerSettled)
+		assert.Zero(t, headDropped) // the head landed, only the queued steer drops
+		assert.Equal(t, 1, headDelivered)
+		assert.Equal(t, 1, headSettled)
+		assert.Len(t, p.Requests(), 1) // the abort never re-requests
+		assert.NotContains(t, userTexts(a.state.Messages), "steered")
+	})
+
+	// a follow-up queued behind a running turn drops with its callbacks
+	t.Run("follow_up_dropped_once", func(t *testing.T) {
+		block := make(chan struct{})
+		set := &mapSet{tools: map[string]Tool{"bash": &stubTool{name: "bash", result: "ok", block: block}}}
+		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+			{Events: toolCallEvents("c1", "bash")},
+		}}
+		a := newTestAgent(nil, p, nil)
+		a.opts.Tools = set
+
+		var dropped, delivered, settled int
+		errCh := make(chan error, 1)
+		go func() { errCh <- a.Prompt(t.Context(), Input{Text: "head"}) }()
+		require.Eventually(t, func() bool {
+			return set.tools["bash"].(*stubTool).callCount() == 1
+		}, defaultTimeout, pollInterval, "the tool must be executing before the interrupt")
+
+		require.True(t, a.FollowUp(Input{
+			Text:      "next",
+			Delivered: func() { delivered++ },
+			Settled:   func() { settled++ },
+			Dropped:   func() { dropped++ },
+		}))
+		a.Interrupt()
+
+		require.NoError(t, <-errCh)
+		assert.Equal(t, 1, dropped)
+		assert.Zero(t, delivered)
+		assert.Zero(t, settled)
+		assert.Len(t, p.Requests(), 1) // the follow-up never started a turn
+		assert.NotContains(t, userTexts(a.state.Messages), "next")
+	})
+
+	// a batch queued behind an active driver drops whole, each input exactly once
+	t.Run("queued_batch_dropped", func(t *testing.T) {
+		block := make(chan struct{})
+		set := &mapSet{tools: map[string]Tool{"bash": &stubTool{name: "bash", result: "ok", block: block}}}
+		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+			{Events: toolCallEvents("c1", "bash")},
+		}}
+		a := newTestAgent(nil, p, nil)
+		a.opts.Tools = set
+
+		errCh := make(chan error, 1)
+		go func() { errCh <- a.Prompt(t.Context(), Input{Text: "head"}) }()
+		require.Eventually(t, func() bool {
+			return set.tools["bash"].(*stubTool).callCount() == 1
+		}, defaultTimeout, pollInterval, "the tool must be executing before the queueing")
+
+		var dropped, delivered [2]int
+		// behind a running turn: PromptBatch seeds and returns
+		require.NoError(t, a.PromptBatch(t.Context(), []Input{
+			{Text: "b0", Dropped: func() { dropped[0]++ }, Delivered: func() { delivered[0]++ }},
+			{Text: "b1", Dropped: func() { dropped[1]++ }, Delivered: func() { delivered[1]++ }},
+		}))
+		a.Interrupt()
+
+		require.NoError(t, <-errCh)
+		assert.Equal(t, [2]int{1, 1}, dropped)
+		assert.Zero(t, delivered)
+		assert.Len(t, p.Requests(), 1)
+		assert.NotContains(t, userTexts(a.state.Messages), "b0")
+		assert.NotContains(t, userTexts(a.state.Messages), "b1")
+	})
+
+	// an interrupt during the settle window drops what an observer queued
+	t.Run("settling_queue_dropped", func(t *testing.T) {
+		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textOnly("first")}}}
+		a := newTestAgent(nil, p, nil)
+
+		queued := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		var accepted bool
+		var dropped, delivered int
+		a.opts.OnSettled = append(a.opts.OnSettled, func(context.Context) {
+			once.Do(func() { // a later fire must not queue behind the interrupt
+				accepted = a.Steer(Input{
+					Text:      "during settle",
+					Delivered: func() { delivered++ },
+					Dropped:   func() { dropped++ },
+				})
+				close(queued)
+			})
+			<-release
+		})
+
+		errCh := make(chan error, 1)
+		go func() { errCh <- a.Prompt(t.Context(), Input{Text: "x"}) }()
+		<-queued
+
+		a.Interrupt()
+		close(release)
+
+		require.NoError(t, <-errCh)
+		assert.True(t, accepted)
+		assert.Equal(t, 1, dropped)
+		assert.Zero(t, delivered)
+		assert.Len(t, p.Requests(), 1) // no second turn ran for the dropped steer
+		assert.NotContains(t, userTexts(a.state.Messages), "during settle")
+	})
+
+	// a held prompt and a queued steer drop through their own paths, each once
+	t.Run("held_prompt_and_steer_once", func(t *testing.T) {
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textOnly("late")}}}
+		a := newTestAgent(nil, p, nil)
+		a.opts.AwaitInput = func(context.Context) {
+			close(entered)
+			<-release
+		}
+
+		var headDropped, headDelivered, steerDropped, steerDelivered int
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- a.Prompt(t.Context(), Input{
+				Text:      "head",
+				Delivered: func() { headDelivered++ },
+				Dropped:   func() { headDropped++ },
+			})
+		}()
+		<-entered
+
+		require.True(t, a.Steer(Input{
+			Text:      "queued",
+			Delivered: func() { steerDelivered++ },
+			Dropped:   func() { steerDropped++ },
+		}))
+		a.Interrupt()
+		close(release)
+
+		require.NoError(t, <-errCh)
+		assert.Equal(t, 1, headDropped) // the held prompt drops at its boundary
+		assert.Zero(t, headDelivered)
+		assert.Equal(t, 1, steerDropped) // the queued steer drops in Interrupt
+		assert.Zero(t, steerDelivered)
+		assert.Empty(t, p.Requests()) // the provider was never reached
+		assert.Empty(t, a.state.Messages)
 	})
 }

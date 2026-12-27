@@ -181,13 +181,16 @@ func (a *Agent) FollowUp(in Input) bool {
 	return true
 }
 
-// Interrupt cancels the running turn and drops anything queued. It is safe to
-// call at any time, an idle agent ignores it. An interrupt landing after a
-// turn's input is claimed but before its turn starts aborts that turn before
+// Interrupt cancels the running turn and drops anything queued, invoking each
+// discarded input's Dropped callback so host state held for it releases. It is
+// safe to call at any time, an idle agent ignores it. An interrupt landing after
+// a turn's input is claimed but before its turn starts aborts that turn before
 // anything streams.
 func (a *Agent) Interrupt() {
 	a.mu.Lock()
 	cancel := a.cancel
+	steer := a.steer
+	follow := a.follow
 	a.steer = nil
 	a.follow = nil
 	if cancel == nil && a.claimed {
@@ -197,6 +200,10 @@ func (a *Agent) Interrupt() {
 	if cancel != nil {
 		cancel()
 	}
+	// callbacks fire unlocked and after the cancel, matching the loop goroutine's
+	// drop paths. Queue removal is atomic, so each input drops exactly once
+	dropInputs(steer)
+	dropInputs(follow)
 }
 
 // Prompt runs input to completion, including any follow-up queued while it ran.

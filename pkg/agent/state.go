@@ -29,6 +29,17 @@ type Input struct {
 	QueueIDs []string
 }
 
+// dropInputs resolves inputs an interrupt discarded before they landed, so host
+// state held for them releases. Callers must not hold the agent lock, a Dropped
+// callback may re-enter the agent.
+func dropInputs(inputs []Input) {
+	for _, in := range inputs {
+		if in.Dropped != nil {
+			in.Dropped()
+		}
+	}
+}
+
 // State is the in-memory projection of a session. It is owned by the loop
 // goroutine. Only Agent.mu guards the queue and running flag, never this.
 // Tokens carries the spend ledger; hosts construct it before binding an Agent.
