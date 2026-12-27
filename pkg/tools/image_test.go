@@ -151,6 +151,14 @@ func (t imgTool) Execute(context.Context, agent.ToolCall, agent.Output) (agent.T
 	return agent.ToolResult{Content: t.blocks}, nil
 }
 
+// closeCountTool counts Close calls.
+type closeCountTool struct {
+	imgTool
+	closes int
+}
+
+func (t *closeCountTool) Close() { t.closes++ }
+
 func TestNormalizeImages(t *testing.T) {
 	t.Parallel()
 
@@ -181,5 +189,13 @@ func TestNormalizeImages(t *testing.T) {
 		assert.Equal(t, "mcp_shot", wrapped.Name())
 		assert.Equal(t, "test tool", wrapped.Description())
 		assert.Equal(t, agent.ModeParallel, wrapped.Mode())
+	})
+
+	t.Run("close delegates once", func(t *testing.T) {
+		inner := &closeCountTool{}
+		wrapped := NormalizeImages(inner)
+
+		wrapped.Close()
+		assert.Equal(t, 1, inner.closes)
 	})
 }

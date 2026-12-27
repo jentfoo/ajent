@@ -143,7 +143,9 @@ func (n *normalizingTool) Label(c agent.ToolCall) string { return n.t.Label(c) }
 func (n *normalizingTool) Description() string           { return n.t.Description() }
 func (n *normalizingTool) Schema() llm.ToolSchema        { return n.t.Schema() }
 func (n *normalizingTool) Mode() agent.ExecutionMode     { return n.t.Mode() }
-func (n *normalizingTool) Close()                        {}
+
+// Callers hold the wrapper, so teardown must reach through it.
+func (n *normalizingTool) Close() { n.t.Close() }
 
 func (n *normalizingTool) Execute(ctx context.Context, c agent.ToolCall, out agent.Output) (agent.ToolResult, error) {
 	res, err := n.t.Execute(ctx, c, out)
