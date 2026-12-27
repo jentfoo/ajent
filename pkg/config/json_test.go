@@ -201,6 +201,37 @@ func TestJSONError(t *testing.T) {
 		assert.Contains(t, got, `"apiKey": [redacted]`)
 	})
 
+	// every row decodes the relaxed bytes and reports against the raw ones,
+	// the same flow the loaders run
+	t.Run("credential_inputs_never_leak", func(t *testing.T) {
+		tests := []struct {
+			name   string
+			data   string
+			secret string
+		}{
+			{"one_line_minified", `{"apiKey":"sk-one-line" "x":1}`, "sk-one-line"},
+			{"case_varied_key", "{\n  \"APIKey\": \"sk-case-secret\" oops\n}", "sk-case-secret"},
+			{"lower_case_key", "{\n  \"apikey\": \"sk-lower-secret\" oops\n}", "sk-lower-secret"},
+			{"case_varied_token", "{\n  \"Token\": \"tk-case-secret\" oops\n}", "tk-case-secret"},
+			{"value_on_next_line", "{\n  \"apiKey\":\n  \"sk-split-secret\" oops\n}", "sk-split-secret"},
+			{"bare_value_on_next_line", "{\n  \"apiKey\":\n  sk-split-secret oops\n}", "sk-split-secret"},
+			{"comment_after_colon", "{\n  \"apiKey\": // key\n  \"sk-comment-secret\" oops\n}", "sk-comment-secret"},
+			{"unterminated_at_eof", "{\n  \"apiKey\": \"sk-open-secret", "sk-open-secret"},
+			{"string_continues_next_line", "{\n  \"apiKey\": \"sk-part1\nsk-part2\" oops\n}", "sk-part2"},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				var v map[string]any
+				err := json.Unmarshal(RelaxJSON([]byte(tc.data)), &v)
+				require.Error(t, err)
+
+				got := JSONError("models.json", []byte(tc.data), err).Error()
+				assert.NotContains(t, got, tc.secret)
+				assert.Contains(t, got, redactedMask) // masking happened, the pass is not vacuous
+			})
+		}
+	})
+
 	t.Run("minified_file_masks_mid_line", func(t *testing.T) {
 		data := []byte(`{"providers":{"openai":{"apiKey":"sk-super-secret" "model":"gpt"}}}`)
 		var v map[string]any
@@ -239,30 +270,68 @@ func TestRedactSecretLine(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name string
-		line string
-		want string
+		name    string
+		line    string
+		pending bool
+		want    string
 	}{
-		{"plain_line_untouched", `{"a": 1, "b": "two"}`, `{"a": 1, "b": "two"}`},
-		{"key_at_line_start", `"apiKey": "sk-123" @oops`, `"apiKey": [redacted] @oops`},
-		{"indented_key_first", "  \"token\": \"tk-1\", // note", "  \"token\": [redacted], // note"},
-		{"minified_mid_line", `{"p":{"apiKey":"sk-1"},"m":"gpt"}`, `{"p":{"apiKey":[redacted]},"m":"gpt"}`},
-		{"multiple_keys_masked", `{"a":1,"apiKey":"sk-1","b":2,"token":"tk-2"}`, `{"a":1,"apiKey":[redacted],"b":2,"token":[redacted]}`},
-		{"nested_secret_key", `{"x":{"secret":"s-1"}}`, `{"x":{"secret":[redacted]}}`},
-		{"escaped_quotes_in_value", `{"apiKey":"sk-\"123\""} @oops`, `{"apiKey":[redacted]} @oops`},
-		{"unterminated_string_value", `  "apiKey": "sk-1`, `  "apiKey": [redacted]`},
-		{"bare_value_masks_rest", `{"apiKey": 123, "m": "gpt"}`, `{"apiKey": [redacted]`},
-		{"missing_colon_masks_rest", `{"apiKey" "sk-1","b":1}`, `{"apiKey" [redacted]`},
-		{"key_without_value_untouched", `  "apiKey"`, `  "apiKey"`},
-		{"longer_key_name_kept", `{"tokenfile": "keep me"}`, `{"tokenfile": "keep me"}`},
+		{"plain_line_untouched", `{"a": 1, "b": "two"}`, false, `{"a": 1, "b": "two"}`},
+		{"key_at_line_start", `"apiKey": "sk-123" @oops`, false, `"apiKey": [redacted] @oops`},
+		{"indented_key_first", "  \"token\": \"tk-1\", // note", false, "  \"token\": [redacted], // note"},
+		{"minified_mid_line", `{"p":{"apiKey":"sk-1"},"m":"gpt"}`, false, `{"p":{"apiKey":[redacted]},"m":"gpt"}`},
+		{"multiple_keys_masked", `{"a":1,"apiKey":"sk-1","b":2,"token":"tk-2"}`, false, `{"a":1,"apiKey":[redacted],"b":2,"token":[redacted]}`},
+		{"nested_secret_key", `{"x":{"secret":"s-1"}}`, false, `{"x":{"secret":[redacted]}}`},
+		{"escaped_quotes_in_value", `{"apiKey":"sk-\"123\""} @oops`, false, `{"apiKey":[redacted]} @oops`},
+		{"unterminated_string_value", `  "apiKey": "sk-1`, false, `  "apiKey": [redacted]`},
+		{"bare_value_masks_rest", `{"apiKey": 123, "m": "gpt"}`, false, `{"apiKey": [redacted]`},
+		{"missing_colon_masks_rest", `{"apiKey" "sk-1","b":1}`, false, `{"apiKey" [redacted]`},
+		{"key_without_value_untouched", `  "apiKey"`, false, `  "apiKey"`},
+		{"longer_key_name_kept", `{"tokenfile": "keep me"}`, false, `{"tokenfile": "keep me"}`},
 		// a quote after a colon is a value spelling a key name, never a key
-		{"value_spelling_key_name", `{"model": "token"}`, `{"model": "token"}`},
-		{"value_spelling_key_minified", `{"m":"token"}`, `{"m":"token"}`},
-		{"secret_masked_beside_exempt_value", `{"apiKey":"sk-1","m":"token"}`, `{"apiKey":[redacted],"m":"token"}`},
+		{"value_spelling_key_name", `{"model": "token"}`, false, `{"model": "token"}`},
+		{"value_spelling_key_minified", `{"m":"token"}`, false, `{"m":"token"}`},
+		{"secret_masked_beside_exempt_value", `{"apiKey":"sk-1","m":"token"}`, false, `{"apiKey":[redacted],"m":"token"}`},
+		// key names match case-insensitively, the way encoding/json binds fields
+		{"upper_case_key", `{"APIKey": "sk-1"}`, false, `{"APIKey": [redacted]}`},
+		{"lower_case_key", `{"apikey":"sk-1"}`, false, `{"apikey":[redacted]}`},
+		{"mixed_case_token", `{"TOKEN": "tk-1"}`, false, `{"TOKEN": [redacted]}`},
+		{"longer_key_case_kept", `{"APIKeyEnv": "NAME"}`, false, `{"APIKeyEnv": "NAME"}`},
+		// a value continuing a secret key named on the previous line
+		{"pending_quoted_value", `  "sk-1" oops`, true, `  [redacted] oops`},
+		{"pending_bare_value", `  sk-1 oops`, true, `  [redacted]`},
+		{"pending_blank_line", `  `, true, `  `},
+		{"pending_then_more_keys", `"sk-1", "token": "tk-2" oops`, true, `[redacted], "token": [redacted] oops`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, redactSecretLine(tc.line))
+			assert.Equal(t, tc.want, redactSecretLine(tc.line, tc.pending))
+		})
+	}
+}
+
+func TestSecretValuePending(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		data string
+		want bool
+	}{
+		{"empty", "", false},
+		{"dangling_name", "{\n  \"apiKey\"", true},
+		{"dangling_name_with_colon", "{\n  \"apiKey\":", true},
+		{"blanks_after_colon", "{\n  \"apiKey\":\n  \t", true},
+		{"case_varied_name", "{\n  \"APIKey\":", true},
+		{"secret_string_still_open", "{\n  \"apiKey\": \"sk-part1\n", true},
+		{"non_secret_string_still_open", "{\n  \"note\": \"line1\n", false},
+		{"complete_pair", "{\n  \"apiKey\": \"sk-1\",", false},
+		{"value_spelling_key", "{\n  \"model\": \"token\"", false},
+		{"unrelated_dangling_name", "{\n  \"model\"", false},
+		{"name_on_earlier_line", "{\n  \"apiKey\": \"sk-1\"\n  \"x\"", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, secretValuePending([]byte(tc.data)))
 		})
 	}
 }
@@ -277,20 +346,22 @@ func TestLocate(t *testing.T) {
 		line   int
 		col    int
 		text   string
+		start  int
 	}{
-		{"first_byte", 0, 1, 1, "one"},
-		{"mid_first_line", 2, 1, 3, "one"},
-		{"start_of_second", 4, 2, 1, "two"},
-		{"third_line", 8, 3, 1, "three"},
-		{"past_the_end_is_clamped", 999, 3, 6, "three"},
-		{"negative_is_clamped", -5, 1, 1, "one"},
+		{"first_byte", 0, 1, 1, "one", 0},
+		{"mid_first_line", 2, 1, 3, "one", 0},
+		{"start_of_second", 4, 2, 1, "two", 4},
+		{"third_line", 8, 3, 1, "three", 8},
+		{"past_the_end_is_clamped", 999, 3, 6, "three", 8},
+		{"negative_is_clamped", -5, 1, 1, "one", 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			line, col, text := locate(data, tc.offset)
+			line, col, text, start := locate(data, tc.offset)
 			assert.Equal(t, tc.line, line)
 			assert.Equal(t, tc.col, col)
 			assert.Equal(t, tc.text, text)
+			assert.Equal(t, tc.start, start)
 		})
 	}
 }

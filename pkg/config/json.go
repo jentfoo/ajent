@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -148,9 +149,12 @@ func JSONError(path string, data []byte, err error) error {
 	if !ok {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	line, col, text := locate(data, offset)
+	line, col, text, start := locate(data, offset)
+	// the relaxed bytes share raw's offsets and blank comments, so the pending
+	// scan reads the same token stream the decode did
+	pending := secretValuePending(RelaxJSON(data)[:start])
 	return fmt.Errorf("%s:%d:%d: %w\n    %s\n    %s^",
-		path, line, col, err, redactSecretLine(text), strings.Repeat(" ", max(col-1, 0)))
+		path, line, col, err, redactSecretLine(text, pending), strings.Repeat(" ", max(col-1, 0)))
 }
 
 // secretKeys are JSON keys whose values must never appear in echoed source lines.
@@ -159,12 +163,29 @@ var secretKeys = []string{"apiKey", "token", "secret"}
 // redactedMask is what a secret value is replaced with.
 const redactedMask = `[redacted]`
 
+// isSecretKey reports whether name spells a known-secret key. The comparison
+// is case-insensitive, matching how encoding/json binds struct fields, so a
+// variant spelling still carries the credential.
+func isSecretKey(name string) bool {
+	return slices.ContainsFunc(secretKeys, func(k string) bool { return strings.EqualFold(k, name) })
+}
+
 // redactSecretLine masks the value of every known-secret key on the line, so a
 // malformed file's echoed source cannot leak credentials into logs. Minified
 // files carry many members per line, so keys are matched anywhere on it.
-func redactSecretLine(line string) string {
+// valuePending says the line begins the value of a key named on an earlier
+// line, so the line's leading value is masked too.
+func redactSecretLine(line string, valuePending bool) string {
 	var b strings.Builder
-	for i := 0; i < len(line); {
+	i := 0
+	if valuePending {
+		if start, end, ok := valueSpan(line, 0); ok {
+			b.WriteString(line[:start])
+			b.WriteString(redactedMask)
+			i = end
+		}
+	}
+	for i < len(line) {
 		if line[i] != '"' {
 			b.WriteByte(line[i])
 			i++
@@ -183,6 +204,53 @@ func redactSecretLine(line string) string {
 	return b.String()
 }
 
+// secretValuePending reports whether the document before a line leaves a
+// known-secret key's value outstanding: the key dangles after its name and
+// optional colon, or its string value is still open across the line break.
+// The value then begins or continues on the line a syntax error reports, so
+// the redactor masks that line's leading value too.
+func secretValuePending(data []byte) bool {
+	s := string(data)
+	var inString, escaped, inSecret, pending bool
+	var sigil, openSigil byte // last significant byte outside strings, and the one before an open
+	content := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inString {
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+				switch {
+				case inSecret:
+					pending = false // the secret's string value completed
+				case openSigil != ':':
+					pending = isSecretKey(s[content:i])
+				}
+				inSecret = false
+				sigil = '"'
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString, openSigil, inSecret = true, sigil, pending
+			content = i + 1
+		case ':':
+			sigil = c
+		case ' ', '\t', '\r', '\n':
+			// blanks leave the outstanding state alone
+		default:
+			pending = false
+			sigil = c
+		}
+	}
+	return pending
+}
+
 // secretValueSpan reports the span of text to mask for a known-secret key whose
 // quoted name starts at line[i]. The name must sit in key position: a quote
 // directly following a colon is a value that merely spells a key name, as in
@@ -193,32 +261,34 @@ func secretValueSpan(line string, i int) (start, end int, ok bool) {
 	if p := prevNonBlank(line, i); p >= 0 && line[p] == ':' {
 		return 0, 0, false // value position: a string spelling a key name
 	}
-	var key string
-	for _, k := range secretKeys {
-		if strings.HasPrefix(line[i:], `"`+k+`"`) {
-			key = k
-			break
-		}
-	}
-	if key == "" {
+	quote := strings.IndexByte(line[i+1:], '"')
+	if quote < 0 || !isSecretKey(line[i+1:i+1+quote]) {
 		return 0, 0, false
 	}
 
-	j := skipSpace(line, i+len(key)+2) // just past the closing quote of the name
+	j := skipSpace(line, i+quote+2) // just past the closing quote of the name
 	if j >= len(line) {
 		return 0, 0, false // nothing follows the key on this line
 	}
 	if line[j] != ':' { // a broken pair hides everything after the name
 		return j, len(line), true
 	}
-	start = skipSpace(line, j+1)
+	return valueSpan(line, j+1)
+}
+
+// valueSpan reports the span of text to mask for the value starting at
+// line[i]: a closed string exactly, anything else to the end of the line,
+// since a bare or broken value has no reliable end. ok is false when the line
+// ends before any value begins.
+func valueSpan(line string, i int) (start, end int, ok bool) {
+	start = skipSpace(line, i)
 	if start >= len(line) {
 		return 0, 0, false // nothing follows the colon on this line
 	}
 	if line[start] != '"' { // a bare value has no reliable end
 		return start, len(line), true
 	}
-	for j = start + 1; j < len(line); j++ {
+	for j := start + 1; j < len(line); j++ {
 		switch line[j] {
 		case '\\':
 			j++
@@ -276,8 +346,9 @@ func jsonErrorOffset(err error) (int64, bool) {
 	return 0, false
 }
 
-// locate converts a byte offset into a one based line and column plus that line.
-func locate(data []byte, offset int64) (line, col int, text string) {
+// locate converts a byte offset into a one based line and column, that line's
+// text, and the offset where the line begins.
+func locate(data []byte, offset int64) (line, col int, text string, start int) {
 	if offset > int64(len(data)) {
 		offset = int64(len(data))
 	} else if offset < 0 {
@@ -285,14 +356,14 @@ func locate(data []byte, offset int64) (line, col int, text string) {
 	}
 	before := data[:offset]
 	line = bytes.Count(before, []byte("\n")) + 1
-	start := bytes.LastIndexByte(before, '\n') + 1
+	start = bytes.LastIndexByte(before, '\n') + 1
 	col = int(offset) - start + 1
 
 	rest := data[start:]
 	if end := bytes.IndexByte(rest, '\n'); end >= 0 {
 		rest = rest[:end]
 	}
-	return line, col, strings.TrimRight(string(rest), "\r")
+	return line, col, strings.TrimRight(string(rest), "\r"), start
 }
 
 // DuplicateKeys returns the dotted paths of object keys that appear more than
