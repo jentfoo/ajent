@@ -31,14 +31,15 @@ type fakeSession struct {
 	mu     sync.Mutex
 	staged []ctl.Event // events staged for the next connection's stream
 
-	transcriptPath string // hello names this file when set; state.get reports head
-	head           string
-	sessionID      string
-	recall         ctl.RecallResult      // canned queue.recall answer
-	hangState      bool                  // never answer state.get: the close-wakeup test hangs on it
-	hung           chan struct{}         // closed once a hangState request reaches serveConn
-	toolsSet       []string              // last tools.set names received
-	settingSet     ctl.SettingsSetParams // last settings.set params received
+	transcriptPath  string // hello names this file when set; state.get reports head
+	head            string
+	sessionID       string
+	recall          ctl.RecallResult      // canned queue.recall answer
+	hangState       bool                  // never answer state.get: the close-wakeup test hangs on it
+	hung            chan struct{}         // closed once a hangState request reaches serveConn
+	closeAfterReply bool                  // answer interrupt then close: the caller's reply races EOF
+	toolsSet        []string              // last tools.set names received
+	settingSet      ctl.SettingsSetParams // last settings.set params received
 }
 
 // newFakeSession binds a socket in a short temp dir and starts accepting. It
@@ -187,8 +188,14 @@ func (f *fakeSession) serveConn(conn net.Conn) {
 			}))
 			_ = enc.Encode(ctl.Reply{ID: req.ID, Seq: seq})
 		case ctl.MethodInterrupt:
+			f.mu.Lock()
+			closeAfter := f.closeAfterReply
+			f.mu.Unlock()
 			_ = enc.Encode(ctl.Reply{ID: req.ID,
 				Result: mustJSON(ctl.InterruptResult{Stopped: "turn"})})
+			if closeAfter {
+				return // the close races the still-waiting caller
+			}
 		case ctl.MethodQueueRecall:
 			_ = enc.Encode(ctl.Reply{ID: req.ID, Result: mustJSON(f.recall)})
 		case ctl.MethodToolsSet:
@@ -299,6 +306,82 @@ func TestCallReportsWireError(t *testing.T) {
 	var wire *ctl.Error
 	require.ErrorAs(t, err, &wire)
 	assert.Equal(t, ctl.CodeUnknownMethod, wire.Code)
+}
+
+func TestCallSurvivesCloseAfterReply(t *testing.T) {
+	t.Parallel()
+	f := newFakeSession(t)
+	f.mu.Lock()
+	f.closeAfterReply = true
+	f.mu.Unlock()
+
+	// pins the wire path: a reply followed at once by EOF still completes
+	for range 8 {
+		conn, _, _ := f.dial(t)
+
+		stopped, err := conn.Interrupt(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, "turn", stopped)
+	}
+}
+
+// gateWriter holds its caller inside Encode until released, so a Call can be
+// kept out of its select while the test arms both wakeup paths.
+type gateWriter struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (g *gateWriter) Write(p []byte) (int, error) {
+	close(g.entered)
+	<-g.release
+	return len(p), nil
+}
+
+func TestCallReplySurvivesEOF(t *testing.T) {
+	t.Parallel()
+
+	// both wakeup paths arm while the caller still waits inside Encode, so a
+	// regression that returns the close over a queued reply fails every round
+	type outcome struct {
+		stopped string
+		seq     uint64
+		err     error
+	}
+	for range 24 {
+		gate := &gateWriter{entered: make(chan struct{}), release: make(chan struct{})}
+		conn, server := net.Pipe()
+		c := &Conn{
+			conn:    conn,
+			enc:     ctl.NewEncoder(gate),
+			waiters: make(map[string]chan ctl.Reply),
+			done:    make(chan struct{}),
+		}
+
+		res := make(chan outcome, 1)
+		go func() {
+			var out ctl.InterruptResult
+			seq, err := c.Call(t.Context(), ctl.MethodInterrupt, nil, &out)
+			res <- outcome{out.Stopped, seq, err}
+		}()
+
+		<-gate.entered // the caller sits inside Encode, never past it
+
+		c.deliver(ctl.Reply{ID: "1", Seq: 7, Result: mustJSON(ctl.InterruptResult{Stopped: "turn"})})
+		c.finish(io.EOF)
+		close(gate.release)
+
+		select {
+		case r := <-res:
+			require.NoError(t, r.err)
+			assert.Equal(t, "turn", r.stopped)
+			assert.Equal(t, uint64(7), r.seq)
+		case <-time.After(2 * time.Second):
+			t.Fatal("Call never returned with both wakeup paths ready")
+		}
+		_ = server.Close()
+		_ = conn.Close()
+	}
 }
 
 func TestServeOrdersEventsBeforeReplies(t *testing.T) {

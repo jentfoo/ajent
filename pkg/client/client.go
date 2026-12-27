@@ -183,21 +183,34 @@ func (c *Conn) Call(ctx context.Context, method string, params, out any) (uint64
 
 	select {
 	case rp := <-ch:
-		if rp.Error != nil {
-			return rp.Seq, rp.Error
-		}
-		if out != nil && len(rp.Result) > 0 {
-			if err := json.Unmarshal(rp.Result, out); err != nil {
-				return rp.Seq, fmt.Errorf("decoding %s result: %w", method, err)
-			}
-		}
-		return rp.Seq, nil
+		return replyResult(method, out, rp)
 	case <-ctx.Done():
 		c.drop(id)
 		return 0, ctx.Err()
 	case <-c.done:
-		return 0, errors.New("control connection closed")
+		// the close may have raced a queued reply: Serve delivers before it
+		// finishes, so the reply wins over the loss
+		select {
+		case rp := <-ch:
+			return replyResult(method, out, rp)
+		default:
+			return 0, errors.New("control connection closed")
+		}
 	}
+}
+
+// replyResult turns one delivered reply into Call's returns: the session's
+// wire error, the result decoded into out, or the watermark seq.
+func replyResult(method string, out any, rp ctl.Reply) (uint64, error) {
+	if rp.Error != nil {
+		return rp.Seq, rp.Error
+	}
+	if out != nil && len(rp.Result) > 0 {
+		if err := json.Unmarshal(rp.Result, out); err != nil {
+			return rp.Seq, fmt.Errorf("decoding %s result: %w", method, err)
+		}
+	}
+	return rp.Seq, nil
 }
 
 // drop removes one waiter whose caller stopped waiting.
