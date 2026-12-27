@@ -33,6 +33,10 @@ const (
 	grepCount   = "count"
 )
 
+// contentMode reports whether mode prints matching lines rather than file
+// names or counts.
+func contentMode(mode string) bool { return mode == "" || mode == grepContent }
+
 // grepParams is the model-facing parameter block for grep.
 type grepParams struct {
 	Pattern    string `json:"pattern" desc:"regex, or a literal string when literal is true"`
@@ -124,16 +128,17 @@ func (t *grepTool) Execute(ctx context.Context, call agent.ToolCall, _ agent.Out
 }
 
 // capNote names a spent match budget so a stopped search is never mistaken for
-// complete. The rg path sets it only on proven withholding; the fallback cannot
-// tell an exact fill from more to come without scanning past the budget, so its
-// conservative note stays. Count output and context blocks always name it: a trimmed
-// count reads as authoritative in a way cut-off content lines do not, and a block
-// cut withholds whole matches even under an explicit limit. Plain content and
-// files results stay silent under an explicit limit because that cap is the
-// model's own choice. The budget counts matches, never output lines, so
-// context-heavy results are not falsely named when they complete naturally.
+// complete. Both engines probe one match past the budget before naming a cut
+// on plain content and files results, so spent means proven withholding and an
+// exact fill ends naturally unnamed. The fallback's count output and context
+// blocks always name a spent budget: a trimmed count reads as authoritative in
+// a way cut-off content lines do not, and a block cut withholds whole matches
+// even under an explicit limit. Plain content and files results stay silent
+// under an explicit limit because that cap is the model's own choice. The
+// budget counts matches, never output lines, so context-heavy results are not
+// falsely named when they complete naturally.
 func (p grepParams) capNote(mode string, spent bool, max int) string {
-	blocks := (mode == "" || mode == grepContent) && p.Context > 0
+	blocks := contentMode(mode) && p.Context > 0
 	if !spent || (p.Limit > 0 && mode != grepCount && !blocks) {
 		return ""
 	}
@@ -174,7 +179,9 @@ const maxGrepWorkers = 8
 
 // goSearch walks cwd with the compiled matcher when rg is unavailable. Scans
 // run concurrently in walk order. The assembled output matches the sequential
-// walk byte for byte, budget included.
+// walk byte for byte, budget included. Plain content and files searches scan
+// one match past the budget, so an exact fill ends naturally instead of
+// claiming the cap.
 func (t *grepTool) goSearch(ctx context.Context, cwd string, p grepParams, mode string, re *regexp.Regexp, max int) agent.ToolResult {
 	type fileMatch struct {
 		rel  string
@@ -186,6 +193,10 @@ func (t *grepTool) goSearch(ctx context.Context, cwd string, p grepParams, mode 
 	paths := bulk.SliceFilterInPlace(func(path string) bool {
 		return p.Glob == "" || matchGlob(p.Glob, grepRel(cwd, path))
 	}, repoFiles(ctx, cwd)) // .gitignore semantics on the fallback too
+
+	// count and context-block results always name a spent budget, so only plain
+	// content and files probe; an explicit limit names nothing and probes never
+	probe := p.Limit <= 0 && (mode == grepFiles || (contentMode(mode) && p.Context <= 0))
 
 	workers := min(runtime.GOMAXPROCS(0), maxGrepWorkers)
 	// one scan covers twice the worker count: enough to keep every worker busy,
@@ -256,18 +267,22 @@ func (t *grepTool) goSearch(ctx context.Context, cwd string, p grepParams, mode 
 	var printed bool // any content line emitted yet, gating the leading "--" separator
 	var prevLine int // line number of the last emitted line, for block contiguity
 	remaining := max
-	for lo := 0; lo < len(paths) && remaining > 0 && ctx.Err() == nil; lo += window {
+	var cut bool // a further match arrived past the budget, proving the cap
+	for lo := 0; lo < len(paths) && !cut && (remaining > 0 || probe) && ctx.Err() == nil; lo += window {
 		budget := remaining // no file in this scan can emit more than the budget left
+		if probe {
+			budget++ // the extra match tells an exact fill from real withholding
+		}
 		for _, m := range scan(lo, min(lo+window, len(paths)), budget) {
 			if m.skip {
 				skipped++
 				continue
 			}
 			if m.rel == "" {
-				continue // never launched: the budget or context cut this batch short
+				continue // never launched: the run was cancelled mid-batch
 			}
 			n := m.n
-			if mode != grepFiles && remaining > 0 && n > remaining {
+			if mode != grepFiles && n > remaining {
 				n = remaining // trim to the shared budget, files mode spends one per file
 			}
 			switch mode {
@@ -277,31 +292,40 @@ func (t *grepTool) goSearch(ctx context.Context, cwd string, p grepParams, mode 
 				}
 			case grepFiles:
 				if m.n > 0 {
-					matches = append(matches, m.rel)
-					remaining--
+					if remaining > 0 {
+						matches = append(matches, m.rel)
+						remaining--
+					} else {
+						cut = true // a further matching file was withheld whole
+					}
 				}
 			default:
-				if n < m.n {
-					m.hits = m.hits[:m.ends[n-1]] // keep context through the n-th match
+				if probe && m.n > remaining {
+					cut = true // this file holds a match past the budget
 				}
-				for i, h := range m.hits {
-					// rg's text printer: "--" separates disjoint blocks and file changes,
-					// but only when context lines are requested at all
-					if p.Context > 0 && printed && (i == 0 || h.line != prevLine+1) {
-						matches = append(matches, "--")
+				if n > 0 {
+					if n < m.n {
+						m.hits = m.hits[:m.ends[n-1]] // keep context through the n-th match
 					}
-					sep := ":" // match lines print path:line:text, context ones path-line-text
-					if !h.match {
-						sep = "-"
+					for i, h := range m.hits {
+						// rg's text printer: "--" separates disjoint blocks and file changes,
+						// but only when context lines are requested at all
+						if p.Context > 0 && printed && (i == 0 || h.line != prevLine+1) {
+							matches = append(matches, "--")
+						}
+						sep := ":" // match lines print path:line:text, context ones path-line-text
+						if !h.match {
+							sep = "-"
+						}
+						matches = append(matches, fmt.Sprintf("%s%s%d%s%s", m.rel, sep, h.line, sep, h.text))
+						prevLine, printed = h.line, true
 					}
-					matches = append(matches, fmt.Sprintf("%s%s%d%s%s", m.rel, sep, h.line, sep, h.text))
-					prevLine, printed = h.line, true
 				}
 			}
 			if mode != grepFiles {
 				remaining -= n
 			}
-			if remaining <= 0 {
+			if cut || (!probe && remaining <= 0) {
 				break
 			}
 		}
@@ -320,7 +344,11 @@ func (t *grepTool) goSearch(ctx context.Context, cwd string, p grepParams, mode 
 	}
 
 	trimmed := strings.TrimRight(b.String(), "\n")
-	note := p.capNote(mode, remaining <= 0, max)
+	spent := remaining <= 0
+	if probe {
+		spent = cut // only proven withholding names the cap, never an exact fill
+	}
+	note := p.capNote(mode, spent, max)
 	if skipped > 0 { // only when something could not be searched: results may miss matches there
 		n := fmt.Sprintf("%d file(s) not searched (binary/unreadable); results may be incomplete", skipped)
 		note = joinNotes(note, n)
@@ -372,8 +400,7 @@ func runRg(ctx context.Context, root string, p grepParams, mode string, max int)
 	if p.Literal {
 		args = append(args, "-F")
 	}
-	contentMode := mode == "" || mode == grepContent
-	blockMode := contentMode && p.Context > 0 // whole blocks: matches counted as they stream
+	blockMode := contentMode(mode) && p.Context > 0 // whole blocks: matches counted as they stream
 	if blockMode {
 		args = append(args, "-C", strconv.Itoa(p.Context), "--json")
 	}

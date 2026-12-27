@@ -431,45 +431,96 @@ func TestGrepFallback(t *testing.T) {
 	})
 }
 
-// TestGrepFallbackCapNotes narrows the shared grep limit, so it runs in the
-// sequential phase rather than parallel with every limit reader.
-func TestGrepFallbackCapNotes(t *testing.T) {
+func TestGrepCapNotes(t *testing.T) {
+	// narrows the shared grep limit: sequential, not parallel with limit readers
 	applyTestLimits(t, Limits{Grep: Limit{Lines: 3, Bytes: 16 << 10}})
 
-	// a search filling the default budget exactly completed on its own: nothing
-	// followed the fill, so a cap note would send the model chasing matches that
-	// do not exist (an explicit limit stays silent by its own rule either way)
-	t.Run("exact_fill_silent", func(t *testing.T) {
-		if !rgOnPath() { // proven withholding is an rg-stream property; the fallback stays conservative
-			t.Skip("ripgrep not on PATH")
-		}
-		dir, policy := newSearchEnv(t)
-		mkfile(dir, "a.txt", "hit one\nmiss\nhit two\n")
-		mkfile(dir, "b.txt", "hit three\n")
+	for name, forceGo := range map[string]bool{"rg-or-go": false, "go-only": true} {
+		t.Run(name, func(t *testing.T) {
+			if !forceGo && !rgOnPath() {
+				t.Skip("ripgrep not on PATH")
+			}
+			// run searches a fresh tree shaped by mk, returning the model-visible text
+			run := func(t *testing.T, mk func(dir string), args string) string {
+				t.Helper()
+				dir, policy := newSearchEnv(t)
+				mk(dir)
+				res, err := (&grepTool{policy: policy, forceGo: forceGo}).Execute(t.Context(),
+					callWith([]byte(args)), agent.NewOutput(agent.NopSink{}, "c"))
+				require.NoError(t, err)
+				assert.False(t, res.IsError)
+				return textOf(res)
+			}
 
-		res, err := (&grepTool{policy: policy}).Execute(t.Context(),
-			callWith([]byte(`{"pattern":"hit"}`)), agent.NewOutput(agent.NopSink{}, "c"))
-		require.NoError(t, err)
-		out := textOf(res)
-		assert.Equal(t, 2, strings.Count(out, "a.txt:")) // all three matches streamed
-		assert.Contains(t, out, "b.txt:1:")
-		assert.NotContains(t, out, "result cap")
-	})
+			// a search filling the default budget exactly completed on its own: nothing
+			// followed the fill, so a cap note would send the model chasing matches
+			// that do not exist
+			t.Run("exact_fill_silent", func(t *testing.T) {
+				out := run(t, func(dir string) {
+					mkfile(dir, "a.txt", "hit one\nmiss\nhit two\n")
+					mkfile(dir, "b.txt", "hit three\n")
+				}, `{"pattern":"hit"}`)
+				assert.Equal(t, 2, strings.Count(out, "a.txt:")) // all three matches streamed
+				assert.Contains(t, out, "b.txt:1:")
+				assert.NotContains(t, out, "result cap")
+			})
 
-	// a single file holding more matches than the default budget still names the
-	// cap: no per-file bound may end rg at exactly max, which would dress real
-	// withholding up as a natural end once an exact fill stays silent
-	t.Run("single_file_over_budget_names_cap", func(t *testing.T) {
-		dir, policy := newSearchEnv(t)
-		mkfile(dir, "a.txt", "hit\nhit\nhit\nhit") // no final newline: the last line still reports
+			// one file holding exactly the budget completed on its own too: the
+			// fallback's one-match probe sees the file end where the rg stream reads EOF
+			t.Run("single_file_exact_fill_silent", func(t *testing.T) {
+				out := run(t, func(dir string) {
+					mkfile(dir, "a.txt", "hit one\nmiss\nhit two\nhit three\n")
+				}, `{"pattern":"hit"}`)
+				assert.Equal(t, 3, strings.Count(out, "a.txt:"))
+				assert.NotContains(t, out, "result cap")
+			})
 
-		res, err := (&grepTool{policy: policy}).Execute(t.Context(),
-			callWith([]byte(`{"pattern":"hit"}`)), agent.NewOutput(agent.NopSink{}, "c"))
-		require.NoError(t, err)
-		out := textOf(res)
-		assert.Equal(t, 3, strings.Count(out, "a.txt:")) // three of the four matches shown
-		assert.Contains(t, out, "result cap of 3 matches reached")
-	})
+			// a single file holding more matches than the default budget still names
+			// the cap: no per-file bound may end rg at exactly max, which would dress
+			// real withholding up as a natural end once an exact fill stays silent
+			t.Run("single_file_over_budget_names_cap", func(t *testing.T) {
+				out := run(t, func(dir string) {
+					mkfile(dir, "a.txt", "hit\nhit\nhit\nhit") // no final newline: the last line still reports
+				}, `{"pattern":"hit"}`)
+				assert.Equal(t, 3, strings.Count(out, "a.txt:")) // three of the four matches shown
+				assert.Contains(t, out, "result cap of 3 matches reached")
+			})
+
+			// files mode spends one match per listed file: a tree holding exactly the
+			// budget's worth of matching files ends naturally, unnamed
+			t.Run("files_exact_fill_silent", func(t *testing.T) {
+				out := run(t, func(dir string) {
+					for i := 1; i <= 3; i++ {
+						mkfile(dir, fmt.Sprintf("f%02d.txt", i), "hit\n")
+					}
+				}, `{"pattern":"hit","mode":"files"}`)
+				assert.Equal(t, 3, strings.Count(out, ".txt"))
+				assert.NotContains(t, out, "result cap")
+			})
+
+			// one further matching file past the budget proves the withholding the
+			// cap note names
+			t.Run("files_over_budget_names_cap", func(t *testing.T) {
+				out := run(t, func(dir string) {
+					for i := 1; i <= 4; i++ {
+						mkfile(dir, fmt.Sprintf("f%02d.txt", i), "hit\n")
+					}
+				}, `{"pattern":"hit","mode":"files"}`)
+				assert.Equal(t, 3, strings.Count(out, ".txt")) // the fourth file stays withheld
+				assert.Contains(t, out, "result cap of 3 matches reached")
+			})
+
+			// an explicit limit is the model's own choice: plain content results stay
+			// silent whether the budget filled exactly or withholds
+			t.Run("explicit_limit_stays_silent", func(t *testing.T) {
+				out := run(t, func(dir string) {
+					mkfile(dir, "a.txt", "hit\nhit\nhit\nhit\n")
+				}, `{"pattern":"hit","limit":3}`)
+				assert.Equal(t, 3, strings.Count(out, "a.txt:"))
+				assert.NotContains(t, out, "result cap")
+			})
+		})
+	}
 }
 
 // gitInit turns dir into a fresh repo with everything tracked.
