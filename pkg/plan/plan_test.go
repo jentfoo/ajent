@@ -54,6 +54,33 @@ func TestControllerStart(t *testing.T) {
 		c, _ := started(t)
 		assert.Contains(t, c.Start(t.Context(), ""), "already running")
 	})
+
+	t.Run("captures_tool_set", func(t *testing.T) {
+		c, _ := started(t)
+		assert.True(t, c.toolsCaptured)
+		assert.Equal(t, []string{"read", "write", "edit", "bash"}, c.savedTools)
+	})
+
+	t.Run("unwired_tool_names_capture_nothing", func(t *testing.T) {
+		h := newFakeHost().host()
+		h.ToolNames = nil
+		c := New(h)
+		require.Empty(t, c.Start(t.Context(), ""))
+		assert.False(t, c.toolsCaptured)
+		assert.Nil(t, c.savedTools)
+	})
+
+	t.Run("restart_resets_stale_capture", func(t *testing.T) {
+		c, f := started(t)
+		c.Stop()
+
+		h := f.host()
+		h.ToolNames = nil // the second run cannot capture
+		c.h = h
+		require.Empty(t, c.Start(t.Context(), ""))
+		assert.False(t, c.toolsCaptured)
+		assert.Nil(t, c.savedTools) // the first run's set does not linger
+	})
 }
 
 func TestControllerStop(t *testing.T) {
@@ -132,19 +159,34 @@ func TestControllerStop(t *testing.T) {
 		assert.Equal(t, c.planTip, last.head) // a parked gate is pre-implementation
 	})
 
-	t.Run("empty_saved_tools_skipped", func(t *testing.T) {
+	t.Run("empty_capture_restored", func(t *testing.T) {
 		c, f := started(t)
 		handOff(t, c, "the plan")
 		submitPlan(t, c, "the plan")
 		_, ok := c.Advance(t.Context(), done())
 		require.True(t, ok)
 
-		c.savedTools = []string{} // as if nothing was captured at /plan
+		c.savedTools, c.toolsCaptured = []string{}, true // every tool was off at /plan
 		require.True(t, call(t, c, DevCompleteTool, `{}`).EndTurn)
 		_, ok = c.Advance(t.Context(), done())
 		require.False(t, ok)
 
-		assert.NotEmpty(t, f.lastTools()) // restoring nothing must not disable every tool
+		assert.Empty(t, f.lastTools()) // the captured empty set restores verbatim
+	})
+
+	t.Run("no_capture_skipped", func(t *testing.T) {
+		c, f := started(t)
+		handOff(t, c, "the plan")
+		submitPlan(t, c, "the plan")
+		_, ok := c.Advance(t.Context(), done())
+		require.True(t, ok)
+
+		c.savedTools, c.toolsCaptured = nil, false // ToolNames was never wired
+		require.True(t, call(t, c, DevCompleteTool, `{}`).EndTurn)
+		_, ok = c.Advance(t.Context(), done())
+		require.False(t, ok)
+
+		assert.NotEmpty(t, f.lastTools()) // applying nothing would disable every tool
 	})
 }
 

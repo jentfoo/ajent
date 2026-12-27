@@ -12,9 +12,9 @@ import (
 var readOnlyBase = []string{"read", "grep", "find", "ls", "bash",
 	"git_status", "git_log", "git_show", "git_diff"}
 
-// implementorBase stands in when nothing was captured at /plan, so a workflow
-// started without a readable tool set still hands the implementor a usable one
-// rather than dev_review alone.
+// implementorBase stands in when the captured set is empty or missing, so a
+// workflow started without a readable tool set still hands the implementor a
+// usable one rather than dev_review alone.
 var implementorBase = []string{"read", "write", "edit", "bash"}
 
 // controlNames is every tool this package registers, plus the built-in it

@@ -14,16 +14,17 @@ func TestControllerRestore(t *testing.T) {
 
 	mid := func() *persisted {
 		return &persisted{
-			Phase:          PhaseReviewing,
-			Planner:        plannerModel.Key(),
-			Implementor:    implementorModel.Key(),
-			SavedModel:     implementorModel.Key(),
-			SavedTools:     []string{"read", "bash"},
-			ApprovedPlan:   "the plan",
-			RevisionRounds: []string{"fix it"},
-			GoalCaptured:   true,
-			PlanTip:        "plan-tip",
-			ReviewTip:      "review-tip",
+			Phase:              PhaseReviewing,
+			Planner:            plannerModel.Key(),
+			Implementor:        implementorModel.Key(),
+			SavedModel:         implementorModel.Key(),
+			SavedTools:         []string{"read", "bash"},
+			SavedToolsCaptured: true,
+			ApprovedPlan:       "the plan",
+			RevisionRounds:     []string{"fix it"},
+			GoalCaptured:       true,
+			PlanTip:            "plan-tip",
+			ReviewTip:          "review-tip",
 		}
 	}
 
@@ -51,6 +52,51 @@ func TestControllerRestore(t *testing.T) {
 
 		c.Stop()
 		assert.Equal(t, []string{"read", "bash"}, f.lastTools())
+	})
+
+	t.Run("empty_capture_round_trips", func(t *testing.T) {
+		f := newFakeHost()
+		p := mid()
+		p.SavedTools = nil // every tool was off at /plan
+		f.stored = p
+		c := New(f.host())
+
+		require.True(t, c.Restore())
+		assert.True(t, c.toolsCaptured) // the empty set is a capture, not an absence
+
+		c.Stop()
+		assert.Empty(t, f.lastTools()) // restoring it disables every tool, as captured
+	})
+
+	// entries predating the capture flag declare themselves through a non-empty set
+	t.Run("legacy_entry_still_restores", func(t *testing.T) {
+		f := newFakeHost()
+		p := mid()
+		p.SavedToolsCaptured = false
+		f.stored = p
+		c := New(f.host())
+
+		require.True(t, c.Restore())
+		assert.Equal(t, []string{"read", "bash"}, c.savedTools)
+		assert.True(t, c.toolsCaptured)
+
+		c.Stop()
+		assert.Equal(t, []string{"read", "bash"}, f.lastTools())
+	})
+
+	t.Run("no_capture_skips_restore", func(t *testing.T) {
+		f := newFakeHost()
+		p := mid()
+		p.SavedTools = nil
+		p.SavedToolsCaptured = false // ToolNames was never wired
+		f.stored = p
+		c := New(f.host())
+
+		require.True(t, c.Restore())
+		assert.False(t, c.toolsCaptured)
+
+		c.Stop()
+		assert.NotEmpty(t, f.lastTools()) // the phase scope stays, nothing was captured
 	})
 
 	t.Run("terminal_never_resurrects", func(t *testing.T) {
@@ -215,4 +261,5 @@ func TestControllerPersistLocked(t *testing.T) {
 	assert.Empty(t, last.DraftPlan)                   // gate passed, no draft lingers
 	assert.Equal(t, plannerModel.Key(), last.Planner)
 	assert.Equal(t, []string{"read", "write", "edit", "bash"}, last.SavedTools)
+	assert.True(t, last.SavedToolsCaptured)
 }

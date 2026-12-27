@@ -578,6 +578,54 @@ func TestPlanResumeRepairsMissingGoal(t *testing.T) {
 	assert.Contains(t, planningCtx, "add a --version flag")
 }
 
+func TestPlanEmptyToolSetRestored(t *testing.T) {
+	t.Parallel()
+
+	scripts := func() ([]llm.ScriptedTurn, []llm.ScriptedTurn) {
+		planner := []llm.ScriptedTurn{
+			{Events: devCallTurn("1", plan.DevImplementTool, `{"plan":"the plan"}`)},
+			{Events: devCallTurn("2", plan.DevCompleteTool, `{}`)},
+		}
+		impl := []llm.ScriptedTurn{
+			{Events: devCallTurn("3", plan.DevReviewTool, `{"summary":"added the flag"}`)},
+		}
+		return planner, impl
+	}
+
+	t.Run("normal_exit", func(t *testing.T) {
+		planner, impl := scripts()
+		h := newPlanHarness(t, planner, impl)
+		h.toolsReg.SetEnabled(nil) // every tool off before /plan
+
+		require.Empty(t, h.ctl.Start(t.Context(), ""))
+		h.prompt(t, "add a --version flag")
+		require.Equal(t, []string{"the plan"}, h.editor)
+		h.prompt(t, "the plan")
+
+		assert.False(t, h.ctl.Active())
+		assert.Empty(t, h.toolsReg.Names()) // the empty capture restored verbatim
+		assert.Empty(t, h.toolsReg.AllNames(plan.Source))
+	})
+
+	t.Run("resume_exit", func(t *testing.T) {
+		planner, impl := scripts()
+		h := newPlanHarness(t, planner, impl)
+		h.toolsReg.SetEnabled(nil)
+
+		require.Empty(t, h.ctl.Start(t.Context(), ""))
+		h.prompt(t, "add a --version flag")
+		h.crashAt(t, "the plan") // approval persisted, the kickoff turn never ran
+
+		h.resumeFromTranscript(t)
+		require.True(t, h.ctl.Active())
+
+		h.prompt(t, "the plan")
+		assert.False(t, h.ctl.Active())
+		assert.Empty(t, h.toolsReg.Names()) // the empty capture survived the resume
+		assert.Empty(t, h.toolsReg.AllNames(plan.Source))
+	})
+}
+
 func TestPlanResumeLandedGoalStaysCaptured(t *testing.T) {
 	t.Parallel()
 

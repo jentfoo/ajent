@@ -9,18 +9,20 @@ import (
 
 // persisted is the workflow state written as a latest-wins session entry and read back on resume.
 type persisted struct {
-	Phase          Phase    `json:"phase"`
-	Planner        string   `json:"planner"`
-	Implementor    string   `json:"implementor"`
-	SavedModel     string   `json:"savedModel,omitempty"`
-	SavedTools     []string `json:"savedTools,omitempty"`
-	ApprovedPlan   string   `json:"approvedPlan,omitempty"`
-	DraftPlan      string   `json:"draftPlan,omitempty"`
-	RevisionRounds []string `json:"revisionRounds,omitempty"`
-	ExecSummary    string   `json:"execSummary,omitempty"`
-	GoalCaptured   bool     `json:"goalCaptured,omitempty"`
-	PlanTip        string   `json:"planTip,omitempty"`
-	ReviewTip      string   `json:"reviewTip,omitempty"`
+	Phase       Phase    `json:"phase"`
+	Planner     string   `json:"planner"`
+	Implementor string   `json:"implementor"`
+	SavedModel  string   `json:"savedModel,omitempty"`
+	SavedTools  []string `json:"savedTools,omitempty"`
+	// SavedToolsCaptured keeps an empty capture from reading as no capture
+	SavedToolsCaptured bool     `json:"savedToolsCaptured,omitempty"`
+	ApprovedPlan       string   `json:"approvedPlan,omitempty"`
+	DraftPlan          string   `json:"draftPlan,omitempty"`
+	RevisionRounds     []string `json:"revisionRounds,omitempty"`
+	ExecSummary        string   `json:"execSummary,omitempty"`
+	GoalCaptured       bool     `json:"goalCaptured,omitempty"`
+	PlanTip            string   `json:"planTip,omitempty"`
+	ReviewTip          string   `json:"reviewTip,omitempty"`
 }
 
 // persistLocked records the current state on the branch that is now live.
@@ -30,18 +32,19 @@ func (c *Controller) persistLocked() {
 		return
 	}
 	err := c.h.Persist(persisted{
-		Phase:          c.phase,
-		Planner:        c.planner.Key(),
-		Implementor:    c.implementor.Key(),
-		SavedModel:     c.savedModel.Key(),
-		SavedTools:     c.savedTools,
-		ApprovedPlan:   c.approvedPlan,
-		DraftPlan:      c.draftPlan,
-		RevisionRounds: c.revisionRounds,
-		ExecSummary:    c.execSummary,
-		GoalCaptured:   c.goalCaptured,
-		PlanTip:        c.planTip,
-		ReviewTip:      c.reviewTip,
+		Phase:              c.phase,
+		Planner:            c.planner.Key(),
+		Implementor:        c.implementor.Key(),
+		SavedModel:         c.savedModel.Key(),
+		SavedTools:         c.savedTools,
+		SavedToolsCaptured: c.toolsCaptured,
+		ApprovedPlan:       c.approvedPlan,
+		DraftPlan:          c.draftPlan,
+		RevisionRounds:     c.revisionRounds,
+		ExecSummary:        c.execSummary,
+		GoalCaptured:       c.goalCaptured,
+		PlanTip:            c.planTip,
+		ReviewTip:          c.reviewTip,
 	})
 	if err != nil {
 		c.notify("could not record workflow state ("+err.Error()+"); a resume will not "+
@@ -99,9 +102,12 @@ func (c *Controller) Restore() bool {
 	landed := c.h.Landed == nil || c.h.Landed()
 
 	c.planner, c.implementor, c.savedModel = planner, implementor, saved
-	// a set that round-tripped empty is unknown rather than "disable everything"
-	if len(p.SavedTools) > 0 {
+	// a captured set restores exactly as recorded, empty included; entries
+	// predating the capture flag declare themselves through a non-empty set
+	c.savedTools, c.toolsCaptured = nil, false
+	if p.SavedToolsCaptured || len(p.SavedTools) > 0 {
 		c.savedTools = slices.Clone(p.SavedTools)
+		c.toolsCaptured = true
 	}
 	c.approvedPlan = p.ApprovedPlan
 	c.draftPlan = p.DraftPlan

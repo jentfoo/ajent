@@ -112,6 +112,9 @@ type Controller struct {
 
 	savedModel llm.Model
 	savedTools []string
+	// toolsCaptured separates an empty capture from no capture: a workflow
+	// started with every tool disabled restores that empty set on exit
+	toolsCaptured bool
 
 	approvedPlan   string
 	draftPlan      string // awaiting-plan editor contents, restored across a resume
@@ -195,8 +198,9 @@ func (c *Controller) Start(ctx context.Context, prefill string) string {
 	}
 	c.planner, c.implementor = planner, implementor
 	c.savedModel = implementor
+	c.savedTools, c.toolsCaptured = nil, false
 	if c.h.ToolNames != nil {
-		c.savedTools = c.h.ToolNames()
+		c.savedTools, c.toolsCaptured = c.h.ToolNames(), true
 	}
 	c.approvedPlan, c.revisionRounds, c.execSummary = "", nil, ""
 	c.draftPlan = ""
@@ -285,8 +289,9 @@ func (c *Controller) stopLocked(msg string) {
 	if target != "" {
 		c.fork(target, c.savedModel)
 	}
-	// an empty saved set means none was captured; applying it would disable every tool
-	if c.h.SetTools != nil && len(c.savedTools) > 0 {
+	// a capture restores verbatim, empty included; no capture leaves the phase
+	// scope as-is, since applying nothing would disable every tool
+	if c.h.SetTools != nil && c.toolsCaptured {
 		c.h.SetTools(c.savedTools)
 	}
 	if c.h.DropTools != nil {
