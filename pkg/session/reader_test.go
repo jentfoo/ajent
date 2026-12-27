@@ -1,6 +1,7 @@
 package session
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,6 +59,30 @@ func TestRead(t *testing.T) {
 		require.ErrorIs(t, err, ErrNewerFormat)
 		require.ErrorContains(t, err, "newer than supported v1")
 		assert.Equal(t, []string{"a"}, ids(entries))
+	})
+
+	// a torn trailing write that already carries a newer stamp refuses too,
+	// so no repair path can damage it as a partial write
+	t.Run("rejects_torn_newer_version", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "s.jsonl")
+		original := fmt.Sprintf(`{"id":"a","type":"session","ts":1,"data":{"version":%d,"cwd":"/hom`, sessionVersion+1)
+		require.NoError(t, os.WriteFile(p, []byte(original), 0o600))
+
+		entries, _, err := Read(p)
+		require.ErrorIs(t, err, ErrNewerFormat)
+		assert.Empty(t, entries)
+	})
+
+	// a torn supported-format write stays a skipped partial write
+	t.Run("skips_torn_supported_session", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "s.jsonl")
+		original := fmt.Sprintf(`{"id":"a","type":"session","ts":1,"data":{"version":%d,"cwd":"/hom`, sessionVersion)
+		require.NoError(t, os.WriteFile(p, []byte(original), 0o600))
+
+		entries, warns, err := Read(p)
+		require.NoError(t, err)
+		assert.Empty(t, warns)
+		assert.Empty(t, entries)
 	})
 
 	// an unknown entry type is kept through a read

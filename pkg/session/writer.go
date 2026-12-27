@@ -48,16 +48,23 @@ func Create(path string, d SessionData) (*Writer, error) {
 // Open reopens an existing file for append and recovers the head from the
 // file (see resolveHead). A torn tail from a crashed partial write is
 // quarantined to <path>.torn and truncated before the first append, under the
-// cross-writer flock.
+// cross-writer flock. A transcript declaring a newer format is refused
+// untouched before any repair runs.
 func Open(path string) (*Writer, error) {
 	w, _, _, err := OpenEntries(path)
 	return w, err
 }
 
-// OpenEntries is Open also returning the post-repair entries its head recovery
-// parsed, with Read's per-line warnings, so a resume rebuilds state without
-// reading the file again.
+// OpenEntries is Open also returning the entries its head recovery parsed,
+// with Read's per-line warnings, so a resume rebuilds state without reading
+// the file again.
 func OpenEntries(path string) (*Writer, []Entry, []string, error) {
+	// the version gate reads the original bytes: a newer transcript must
+	// refuse before repairTornTail can quarantine or truncate anything
+	e, warns, rerr := Read(path)
+	if rerr != nil {
+		return nil, nil, nil, rerr
+	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		return nil, nil, nil, err
@@ -65,11 +72,6 @@ func OpenEntries(path string) (*Writer, []Entry, []string, error) {
 	if err := repairTornTail(path, f); err != nil {
 		_ = f.Close()
 		return nil, nil, nil, err
-	}
-	e, warns, rerr := Read(path)
-	if rerr != nil {
-		_ = f.Close()
-		return nil, nil, nil, rerr
 	}
 	return newWriter(f, path, resolveHead(e)), e, warns, nil
 }

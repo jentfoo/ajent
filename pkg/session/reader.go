@@ -2,11 +2,13 @@ package session
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 )
 
 // ErrNewerFormat marks a transcript stamped with a newer storage format: Read
@@ -14,10 +16,11 @@ import (
 var ErrNewerFormat = errors.New("session format is newer than this build supports")
 
 // Read parses every complete line of a transcript into entries, tolerating
-// garbage. A trailing partial write is skipped silently, while an unparseable middle
-// line becomes a warning and never makes the session unopenable. Only a newer
-// major format version is a hard error, returned together with the parsed
-// entries so a blocked file stays identifiable.
+// garbage. A trailing partial write is skipped silently unless it declares a
+// newer format, while an unparseable middle line becomes a warning and never
+// makes the session unopenable. Only a newer major format version is a hard
+// error, returned together with the parsed entries so a blocked file stays
+// identifiable.
 func Read(path string) ([]Entry, []string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -46,8 +49,12 @@ func Read(path string) ([]Entry, []string, error) {
 			} else if warn != "" {
 				warns = append(warns, fmt.Sprintf("line %d: %s", n, warn))
 			}
-		} else if rerr == nil && len(line) > 0 {
-			break // a final line with no newline is a partial write, skip silently
+		} else if len(line) > 0 {
+			// a torn final line stays a skipped partial write unless it already
+			// declares a newer format, which must refuse before any repair
+			if err := tornVersionErr(line); err != nil {
+				return out, warns, err
+			}
 		}
 		if rerr != nil {
 			break // EOF or read error
@@ -69,6 +76,31 @@ func versionErr(entries []Entry) error {
 		}
 	}
 	return nil
+}
+
+// tornVersionErr returns the version refusal a torn trailing line declares,
+// nil when its bytes carry none. Only a session entry stamps the format, and
+// only a version that fully landed counts, so a crash before either marker
+// leaves the tail repairable.
+func tornVersionErr(torn []byte) error {
+	if !bytes.Contains(torn, []byte(`"type":"`+string(TypeSession)+`"`)) {
+		return nil
+	}
+	verMark := []byte(`"version":`)
+	i := bytes.Index(torn, verMark)
+	if i < 0 {
+		return nil
+	}
+	digits := torn[i+len(verMark):]
+	end := 0
+	for end < len(digits) && digits[end] >= '0' && digits[end] <= '9' {
+		end++
+	}
+	v, err := strconv.Atoi(string(digits[:end]))
+	if err != nil || v <= sessionVersion {
+		return nil
+	}
+	return fmt.Errorf("torn session entry declares format v%d newer than supported v%d: %w", v, sessionVersion, ErrNewerFormat)
 }
 
 // Branch returns the chain of entries from head back to its root, oldest first,

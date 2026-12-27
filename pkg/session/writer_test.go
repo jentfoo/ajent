@@ -346,6 +346,98 @@ func TestAppendFencesTornTailMidSession(t *testing.T) {
 	assert.Equal(t, string(line[:len(line)/2]), string(torn)) // bytes preserved
 }
 
+func TestWriterOpenRefusesNewerBeforeRepair(t *testing.T) {
+	t.Parallel()
+
+	// a complete newer entry followed by a torn tail refuses untouched
+	t.Run("newer_entry_with_torn_tail", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "s.jsonl")
+		original := fmt.Sprintf("{\"id\":\"n\",\"type\":\"session\",\"ts\":1,\"data\":{\"version\":%d}}\n", sessionVersion+1) +
+			`{"id":"m","type":"notice","ts":2,"data":{"mess`
+		require.NoError(t, os.WriteFile(p, []byte(original), 0o600))
+
+		_, _, _, err := OpenEntries(p)
+		require.ErrorIs(t, err, ErrNewerFormat)
+
+		after, rerr := os.ReadFile(p)
+		require.NoError(t, rerr)
+		assert.Equal(t, original, string(after)) // every byte untouched
+		assert.False(t, fileExists(tornPath(p))) // nothing was quarantined
+	})
+
+	// a torn line that is itself the newer stamp refuses with nothing parsed
+	t.Run("torn_newer_entry", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "s.jsonl")
+		original := fmt.Sprintf(`{"id":"n","type":"session","ts":1,"data":{"version":%d,"cwd":"/hom`, sessionVersion+1)
+		require.NoError(t, os.WriteFile(p, []byte(original), 0o600))
+
+		_, entries, _, err := OpenEntries(p)
+		require.ErrorIs(t, err, ErrNewerFormat)
+		assert.Empty(t, entries)
+
+		after, rerr := os.ReadFile(p)
+		require.NoError(t, rerr)
+		assert.Equal(t, original, string(after))
+		assert.False(t, fileExists(tornPath(p)))
+	})
+
+	// a stamp cut off before its value is no evidence of a newer format:
+	// the torn first write of a supported session still repairs
+	t.Run("torn_stamp_without_value_repairs", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "s.jsonl")
+		torn := `{"id":"n","type":"session","ts":1,"data":{"version":}`
+		require.NoError(t, os.WriteFile(p, []byte(torn), 0o600))
+
+		w, _, _, err := OpenEntries(p)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = w.Close() })
+		assert.Empty(t, w.Head())
+
+		after, rerr := os.ReadFile(p)
+		require.NoError(t, rerr)
+		assert.Empty(t, after) // the whole file was one torn line
+
+		kept, terr := os.ReadFile(tornPath(p))
+		require.NoError(t, terr)
+		assert.Equal(t, torn, string(kept))
+	})
+
+	// a supported format keeps its torn-tail repair beside the gate
+	t.Run("supported_torn_tail_still_repairs", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "s.jsonl")
+		w, err := Create(p, SessionData{Version: sessionVersion})
+		require.NoError(t, err)
+		e1, aerr := w.Append(TypeMessage, MessageData{Message: llmText("one")})
+		require.NoError(t, aerr)
+		require.NoError(t, w.Sync())
+		require.NoError(t, w.Close())
+
+		before, rerr := os.ReadFile(p) // the durable prefix, both lines terminated
+		require.NoError(t, rerr)
+
+		line, merr := json.Marshal(e1)
+		require.NoError(t, merr)
+		f, oerr := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+		require.NoError(t, oerr)
+		_, werr := f.Write(line[:len(line)/2])
+		require.NoError(t, werr)
+		require.NoError(t, f.Close())
+
+		w2, oerr := Open(p)
+		require.NoError(t, oerr)
+		t.Cleanup(func() { _ = w2.Close() })
+		assert.Equal(t, e1.ID, w2.Head())
+
+		after, rerr := os.ReadFile(p)
+		require.NoError(t, rerr)
+		assert.Equal(t, string(before), string(after)) // torn bytes cut, prefix intact
+
+		kept, terr := os.ReadFile(tornPath(p))
+		require.NoError(t, terr)
+		assert.Equal(t, line[:len(line)/2], kept)
+	})
+}
+
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
