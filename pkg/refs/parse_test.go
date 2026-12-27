@@ -76,6 +76,12 @@ func TestParse(t *testing.T) {
 		{"prose_paren_not_absorbed", "@file (see above)", []Ref{
 			{Path: "file", Start: 0, End: 5},
 		}},
+		{"numeric_year_not_absorbed", "@file (2024)", []Ref{
+			{Path: "file", Start: 0, End: 5},
+		}},
+		{"prose_year_not_absorbed", "@file (built 2024)", []Ref{
+			{Path: "file", Start: 0, End: 5},
+		}},
 		{"crlf_between_refs", "@a.go\r\n@b.go", []Ref{
 			{Path: "a.go", Start: 0, End: 5},
 			{Path: "b.go", Start: 7, End: 12},
@@ -112,6 +118,42 @@ func TestParse(t *testing.T) {
 			assert.Equal(t, " (800 lines, 64kb)", r.Note)
 		}
 	})
+}
+
+func TestLooksLikeNote(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		in   string
+		want bool
+	}{
+		{"size_bytes", "64b", true},
+		{"size_kb", "64kb", true},
+		{"size_mb_decimal", "1.2mb", true},
+		{"lines_only", "800 lines", true},
+		{"lines_and_size", "800 lines, 64kb", true},
+		{"kind_binary", "binary, 1.2mb", true},
+		{"kind_image", "image, 3.5kb", true},
+		{"kind_special", "special", true},
+		{"kind_dir", "dir", true},
+		{"extra_spaces", " 800 lines, 64kb ", true},
+		{"bare_number", "2024", false},
+		{"number_with_prose", "2024 edition", false},
+		{"prose_words", "see above", false},
+		{"two_numbers", "2024, 2025", false},
+		{"wrong_unit", "64gb", false},
+		{"unit_alone", "kb", false},
+		{"kind_without_size", "binary", false},
+		{"kind_uppercase", "Binary, 1.2mb", false},
+		{"three_parts", "800 lines, 64kb, extra", false},
+		{"empty", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.want, looksLikeNote(c.in))
+		})
+	}
 }
 
 func TestEscapePath(t *testing.T) {

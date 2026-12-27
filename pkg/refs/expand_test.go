@@ -427,6 +427,17 @@ func TestExpand(t *testing.T) {
 		require.Len(t, injected(t, res), 2) // one injection for both mentions
 	})
 
+	// a parenthesised year after a ref is prose, never a measurement to strip
+	t.Run("numeric_prose_survives_expansion", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o600))
+		x, _ := newExpander(t, dir)
+
+		res := x.Expand("see @a.go (2024) for details")
+		assert.Equal(t, "see @a.go (2024) for details", res.Text)
+		require.Len(t, injected(t, res), 2)
+	})
+
 	t.Run("reads_land_in_transcript_order", func(t *testing.T) {
 		dir := t.TempDir()
 		for _, f := range []string{"a.go", "b.txt"} {

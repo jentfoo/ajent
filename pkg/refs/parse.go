@@ -177,43 +177,49 @@ func absorbNote(text string, pos int) (end int, ok bool) {
 }
 
 // looksLikeNote reports whether inner matches a measurement shape like
-// (N lines, SIZE), (binary, SIZE), (special) or (dir). Strict enough that ordinary
-// parenthetical prose after a path is never treated as an annotation.
+// (N lines, SIZE), (binary, SIZE), (special) or (dir), with SIZE a byte count
+// like 64kb or 1.2mb. Strict enough that ordinary parenthetical prose after a
+// path is never treated as an annotation: a bare number is never a measurement.
 func looksLikeNote(inner string) bool {
-	inner = strings.TrimSpace(inner)
-	if inner == "" {
-		return false
+	parts := strings.Split(inner, ",")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
 	}
-	// a measurement contains a digit (a size) or one of the kind words
-	if !strings.ContainsAny(inner, "0123456789") &&
-		!strings.Contains(inner, "binary") &&
-		!strings.Contains(inner, "image") &&
-		!strings.Contains(inner, "special") &&
-		!strings.Contains(inner, "dir") &&
-		!strings.Contains(inner, "lines") {
-		return false
-	}
-	// allowed tokens: digits, the units b/kb/mb, the words, commas, dots, spaces
-	for _, tok := range strings.FieldsFunc(inner, func(r rune) bool {
-		return r == ' ' || r == ',' || r == '.'
-	}) {
-		if isSizeToken(tok) || tok == "lines" || tok == "binary" || tok == "image" ||
-			tok == "special" || tok == "dir" || tok == "b" || tok == "kb" || tok == "mb" {
-			continue
+	switch len(parts) {
+	case 1:
+		return parts[0] == "special" || parts[0] == "dir" ||
+			isSize(parts[0]) || isLines(parts[0])
+	case 2:
+		if parts[0] == "binary" || parts[0] == "image" {
+			return isSize(parts[1])
 		}
+		return isLines(parts[0]) && isSize(parts[1])
+	default:
 		return false
 	}
-	return true
 }
 
-// isSizeToken reports whether tok is a number optionally suffixed by b/kb/mb.
-func isSizeToken(tok string) bool {
-	for _, suf := range []string{"", "b", "kb", "mb"} {
-		if strings.HasSuffix(tok, suf) && isDigitToken(strings.TrimSuffix(tok, suf)) {
+// isSize reports whether s is a byte count like 64kb or 1.2mb: a number with
+// a b/kb/mb unit. A bare number is prose, not a size.
+func isSize(s string) bool {
+	for _, unit := range []string{"mb", "kb", "b"} {
+		if n, ok := strings.CutSuffix(s, unit); ok && isNumber(n) {
 			return true
 		}
 	}
 	return false
+}
+
+// isLines reports whether s is a line count like "800 lines".
+func isLines(s string) bool {
+	n, ok := strings.CutSuffix(s, " lines")
+	return ok && isDigitToken(n)
+}
+
+// isNumber reports whether s is a decimal number like 800 or 1.2.
+func isNumber(s string) bool {
+	whole, frac, dot := strings.Cut(s, ".")
+	return isDigitToken(whole) && (!dot || isDigitToken(frac))
 }
 
 // isDigitToken reports whether tok is a run of digits.
