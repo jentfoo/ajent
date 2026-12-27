@@ -33,8 +33,8 @@ var _ Previewer = (*writeTool)(nil)
 // Preview and Execute so both report identical failures. The returned error is
 // model-facing as-is.
 func (t *writeTool) resolveTarget(call agent.ToolCall) (writeParams, string, error) {
-	var p writeParams
-	if err := decode(call.Input, &p); err != nil {
+	p, err := decodeRequired[writeParams](call.Input)
+	if err != nil {
 		return writeParams{}, "", errors.New("bad args: " + err.Error())
 	}
 	full, err := t.policy.Resolve(p.Path)

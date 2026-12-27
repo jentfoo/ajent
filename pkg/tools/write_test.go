@@ -107,6 +107,66 @@ func TestWrite(t *testing.T) {
 	})
 }
 
+func TestWriteRequiredArgs(t *testing.T) {
+	t.Parallel()
+
+	// every rejection leaves the file byte-identical
+	cases := []struct {
+		name string
+		args string
+		want string
+	}{
+		{"omitted_content", `{"path":"a.txt"}`, `required argument "content"`},
+		{"null_content", `{"path":"a.txt","content":null}`, `required argument "content"`},
+		{"missing_path", `{"content":"x"}`, `required argument "path"`},
+		{"null_path", `{"path":null,"content":"x"}`, `required argument "path"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newToolEnv(t.TempDir())
+			e.writeFile("a.txt", "original\n")
+
+			res := e.writeExec(t.Context(), tc.args)
+			assert.True(t, res.IsError)
+			assert.Contains(t, textOf(res), tc.want)
+
+			data, err := os.ReadFile(filepath.Join(e.cwd, "a.txt"))
+			require.NoError(t, err)
+			assert.Equal(t, "original\n", string(data))
+		})
+	}
+
+	// an explicitly empty content stays valid: it can intentionally clear a file
+	t.Run("empty_content_clears_file", func(t *testing.T) {
+		e := newToolEnv(t.TempDir())
+		e.writeFile("a.txt", "original\n")
+
+		res := e.writeExec(t.Context(), `{"path":"a.txt","content":""}`)
+		require.False(t, res.IsError)
+		data, err := os.ReadFile(filepath.Join(e.cwd, "a.txt"))
+		require.NoError(t, err)
+		assert.Empty(t, data)
+	})
+
+	t.Run("empty_content_creates_file", func(t *testing.T) {
+		e := newToolEnv(t.TempDir())
+
+		res := e.writeExec(t.Context(), `{"path":"fresh.txt","content":""}`)
+		require.False(t, res.IsError)
+		data, err := os.ReadFile(filepath.Join(e.cwd, "fresh.txt"))
+		require.NoError(t, err)
+		assert.Empty(t, data)
+	})
+
+	t.Run("preview_rejects_missing_content", func(t *testing.T) {
+		e := newToolEnv(t.TempDir())
+
+		c := agent.ToolCall{ID: "c", Name: "write", Input: json.RawMessage(`{"path":"a.txt"}`)}
+		_, err := (&writeTool{policy: e.policy, tracker: e.tracker}).Preview(c)
+		assert.ErrorContains(t, err, `required argument "content"`)
+	})
+}
+
 func TestReadDisplaced(t *testing.T) {
 	t.Parallel()
 

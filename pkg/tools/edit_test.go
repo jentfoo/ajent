@@ -64,6 +64,33 @@ func TestDecodeEditParams(t *testing.T) {
 		_, err := decodeEditParams(json.RawMessage(`[1]`))
 		assert.EqualError(t, err, "arguments must be a JSON object, but was given a JSON array")
 	})
+
+	rejects := []struct {
+		name string
+		args string
+		want string
+	}{
+		{"missing_path", `{"edits":[{"oldText":"a","newText":"b"}]}`, `required argument "path" is missing or null`},
+		{"missing_new_text", `{"path":"a.txt","edits":[{"oldText":"a"}]}`, `edit 1: required argument "newText" is missing or null`},
+		{"null_new_text", `{"path":"a.txt","edits":[{"oldText":"a","newText":null}]}`, `edit 1: required argument "newText" is missing or null`},
+		{"missing_old_text", `{"path":"a.txt","edits":[{"newText":"b"}]}`, `edit 1: required argument "oldText" is missing or null`},
+		{"second_index_reported", `{"path":"a.txt","edits":[{"oldText":"a","newText":"b"},{"oldText":"c"}]}`, `edit 2: required argument "newText" is missing or null`},
+		{"lone_edit_object_checked", `{"path":"a.txt","edits":{"oldText":"a"}}`, `edit 1: required argument "newText" is missing or null`},
+		{"edits_string_checked", `{"path":"a.txt","edits":"[{\"oldText\":\"a\"}]"}`, `edit 1: required argument "newText" is missing or null`},
+	}
+	for _, tc := range rejects {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := decodeEditParams(json.RawMessage(tc.args))
+			assert.EqualError(t, err, tc.want)
+		})
+	}
+
+	// an explicitly empty newText stays valid: it can intentionally delete text
+	t.Run("empty_new_text_accepted", func(t *testing.T) {
+		got, err := decodeEditParams(json.RawMessage(`{"path":"a.txt","edits":[{"oldText":"a","newText":""}]}`))
+		require.NoError(t, err)
+		assert.Equal(t, []editOp{{OldText: "a", NewText: ""}}, got.Edits)
+	})
 }
 
 func TestEditToleratesArgumentShape(t *testing.T) {
@@ -82,6 +109,66 @@ func TestEditToleratesArgumentShape(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "hello ajent\n", string(data))
 	}
+}
+
+func TestEditRequiredArgs(t *testing.T) {
+	t.Parallel()
+
+	// every rejection leaves the file byte-identical; empty oldText keeps its
+	// applyEdits error rather than the missing-argument one
+	cases := []struct {
+		name string
+		args string
+		want string
+	}{
+		{"omitted_new_text", `{"path":"a.txt","edits":[{"oldText":"world"}]}`, `required argument "newText"`},
+		{"null_new_text", `{"path":"a.txt","edits":[{"oldText":"world","newText":null}]}`, `required argument "newText"`},
+		{"empty_old_text", `{"path":"a.txt","edits":[{"oldText":"","newText":"x"}]}`, "empty oldText"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newToolEnv(t.TempDir())
+			e.writeFile("a.txt", "hello world\n")
+
+			res := e.editExec(t.Context(), tc.args)
+			assert.True(t, res.IsError)
+			assert.Contains(t, textOf(res), tc.want)
+
+			data, err := os.ReadFile(filepath.Join(e.cwd, "a.txt"))
+			require.NoError(t, err)
+			assert.Equal(t, "hello world\n", string(data))
+		})
+	}
+
+	// an explicitly empty newText stays valid: it can intentionally delete text
+	t.Run("empty_new_text_deletes", func(t *testing.T) {
+		e := newToolEnv(t.TempDir())
+		e.writeFile("a.txt", "hello world\n")
+
+		res := e.editExec(t.Context(), `{"path":"a.txt","edits":[{"oldText":" world","newText":""}]}`)
+		require.False(t, res.IsError)
+		data, err := os.ReadFile(filepath.Join(e.cwd, "a.txt"))
+		require.NoError(t, err)
+		assert.Equal(t, "hello\n", string(data))
+	})
+
+	t.Run("dryrun_rejects_missing_new_text", func(t *testing.T) {
+		e := newToolEnv(t.TempDir())
+		e.writeFile("a.txt", "hello world\n")
+
+		err := e.editDryRun(`{"path":"a.txt","edits":[{"oldText":"world"}]}`)
+		assert.ErrorContains(t, err, `required argument "newText"`)
+	})
+
+	t.Run("preview_rejects_missing_new_text", func(t *testing.T) {
+		e := newToolEnv(t.TempDir())
+		e.writeFile("a.txt", "hello world\n")
+
+		c := agent.ToolCall{ID: "c", Name: "edit",
+			Input: json.RawMessage(`{"path":"a.txt","edits":[{"oldText":"world"}]}`)}
+		_, err := (&editTool{policy: e.policy, tracker: e.tracker}).Preview(c)
+		assert.ErrorContains(t, err, `required argument "newText"`)
+	})
 }
 
 func TestEditPreview(t *testing.T) {

@@ -185,31 +185,47 @@ func (t *editTool) target(path, full string, data []byte) editTarget {
 
 // decodeEditParams decodes edit's arguments, tolerating what models emit in place
 // of the declared schema: a double-encoded argument object, edits as one JSON
-// string, or a single edit where an array is declared.
+// string, or a single edit where an array is declared. A required string the
+// call omits or sets to null is refused, since both decode to ""; an explicit
+// empty string is not.
 func decodeEditParams(raw json.RawMessage) (editParams, error) {
+	body := unquoteJSON(raw)
 	var shim struct {
 		Path  string          `json:"path"`
 		Edits json.RawMessage `json:"edits"`
 	}
-	if err := decode(unquoteJSON(raw), &shim); err != nil {
+	if err := decode(body, &shim); err != nil {
+		return editParams{}, err
+	}
+	if err := requireStrings[editParams](body); err != nil {
 		return editParams{}, err
 	}
 
 	p := editParams{Path: shim.Path}
-	body := unquoteJSON(shim.Edits)
-	switch firstByte(body) {
+	edits := unquoteJSON(shim.Edits)
+	switch firstByte(edits) {
 	case 0: // absent or null, the empty-edits check reports it
 		return p, nil
 	case '{': // a lone edit where an array is declared
-		var op editOp
-		if err := decode(body, &op); err != nil {
-			return editParams{}, err
+		op, err := decodeRequired[editOp](edits)
+		if err != nil {
+			return editParams{}, fmt.Errorf("edit 1: %w", err)
 		}
 		p.Edits = []editOp{op}
 	default:
-		if err := decode(body, &p.Edits); err != nil {
+		var raws []json.RawMessage
+		if err := decode(edits, &raws); err != nil {
 			return editParams{}, err
 		}
+		ops := make([]editOp, len(raws))
+		for i, r := range raws {
+			op, err := decodeRequired[editOp](r)
+			if err != nil {
+				return editParams{}, fmt.Errorf("edit %d: %w", i+1, err)
+			}
+			ops[i] = op
+		}
+		p.Edits = ops
 	}
 	return p, nil
 }
