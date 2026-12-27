@@ -572,6 +572,26 @@ func (b *batch) snapshot() ([]llm.ToolResultBlock, bool) {
 	return slices.Clone(b.out), slices.Contains(b.ends, true)
 }
 
+// launch runs c at position i on a worker goroutine: it queues for a slot and
+// never begins once ctx is done, so a call queued through a cancel stays a gap
+// for fill to answer. The caller joins wg before reading the batch.
+func (b *batch) launch(ctx context.Context, wg *sync.WaitGroup, sem chan struct{},
+	i int, c Call, plan map[string]Planned, byName map[string]Tool, noTools bool) {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if !acquire(ctx, sem) {
+			return
+		}
+		defer func() { <-sem }()
+		if ctx.Err() != nil {
+			return // the turn cancelled while queued, the call never starts
+		}
+		r, end := runCall(ctx, c, plan[c.ID], byName, noTools, b.failed[i])
+		b.set(i, r, end)
+	}()
+}
+
 // resolveSchedule is the per-call concurrency decision the dispatch modes act
 // on: which calls run on a worker beside the rest of their batch. AllOrNothing's
 // serial fallback and Serialize flatten every call onto the step goroutine.
@@ -660,16 +680,7 @@ func runConcurrent(ctx context.Context, opts Options, calls []Call, plan map[str
 		if ctx.Err() != nil {
 			break // a cancelled batch leaves the rest unanswered
 		}
-		wg.Add(1)
-		go func(i int, c Call) {
-			defer wg.Done()
-			if !acquire(ctx, sem) {
-				return
-			}
-			defer func() { <-sem }()
-			r, end := runCall(ctx, c, plan[c.ID], byName, noTools, b.failed[i])
-			b.set(i, r, end)
-		}(i, calls[i])
+		b.launch(ctx, &wg, sem, i, calls[i], plan, byName, noTools)
 	}
 	wg.Wait()
 }
@@ -686,16 +697,7 @@ func inOrderBackground(ctx context.Context, opts Options, calls []Call, plan map
 			break
 		}
 		if parallel[i] {
-			wg.Add(1)
-			go func(i int, c Call) {
-				defer wg.Done()
-				if !acquire(ctx, sem) {
-					return
-				}
-				defer func() { <-sem }()
-				r, end := runCall(ctx, c, plan[c.ID], byName, noTools, b.failed[i])
-				b.set(i, r, end)
-			}(i, c)
+			b.launch(ctx, &wg, sem, i, c, plan, byName, noTools)
 			continue
 		}
 		wg.Wait() // a serial call never overlaps another

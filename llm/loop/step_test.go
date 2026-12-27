@@ -367,6 +367,61 @@ func TestStep(t *testing.T) { //nolint:gocyclo // one table of exit paths, each 
 		assert.True(t, res.Results[1].IsError)
 	})
 
+	t.Run("cancel_queued_parallel", func(t *testing.T) {
+		// a serial gate blocks the step while eight parallel calls queue for one
+		// slot; the tail launches only after the cancel, and none of it may start
+		release, open := newRelease()
+		t.Cleanup(open)
+		var entered atomic.Int32
+		tools := []Tool{
+			tool("gate", false, func(context.Context, Call) (Result, error) {
+				entered.Add(1)
+				<-release
+				return TextResult("ran"), nil
+			}),
+			tool("park", true, func(context.Context, Call) (Result, error) {
+				entered.Add(1)
+				<-release
+				return TextResult("ran"), nil
+			}),
+		}
+		calls := []llm.ToolCallBlock{call("c1", "gate", `{}`)}
+		for i := 2; i <= 9; i++ {
+			calls = append(calls, call(fmt.Sprintf("c%d", i), "park", `{}`))
+		}
+		tp := newProvider(llm.ScriptedTurn{Events: callEvents(calls...)})
+		spy := newSpy(llm.Text(llm.RoleUser, "hi"))
+		opts := baseOpts(tp)
+		opts.Tools = FixedTools(tools)
+		opts.Dispatch = DispatchParallelAtEnd
+		opts.MaxConcurrency = 1
+
+		ctx, cancel := context.WithCancel(t.Context())
+		resCh := make(chan StepResult, 1)
+		errCh := make(chan error, 1)
+		go func() {
+			res, err := Step(ctx, spy, opts)
+			resCh <- res
+			errCh <- err
+		}()
+		require.Eventually(t, func() bool {
+			return entered.Load() == 1 // the gate holds the step, the tail is unlaunched
+		}, overlapWait, time.Millisecond)
+		cancel()
+		open() // release the gate, so the tail launches into the cancelled turn
+
+		require.NoError(t, <-errCh)
+		res := <-resCh
+		assert.Equal(t, int32(1), entered.Load()) // no queued call started
+		assert.Equal(t, EndCanceled, res.end)
+		require.Len(t, res.Results, 9)
+		assert.Equal(t, "ran", resultText(t, res.Results[0]))
+		for _, r := range res.Results[1:] {
+			assert.Equal(t, InterruptedText, resultText(t, r))
+			assert.True(t, r.IsError)
+		}
+	})
+
 	t.Run("step_limit", func(t *testing.T) {
 		tp := newProvider(llm.ScriptedTurn{Events: callEvents(call("c1", "read", `{}`))})
 		spy := newSpy(llm.Text(llm.RoleUser, "hi"))
@@ -1747,6 +1802,28 @@ func TestDispatch(t *testing.T) {
 		reads, mixed := spy.flags()
 		assert.False(t, reads)
 		assert.False(t, mixed)
+	})
+
+	t.Run("launch_refuses_cancelled", func(t *testing.T) {
+		// a worker may reach the semaphore after the cancel: the post-acquire
+		// check, not acquire alone, must refuse the start
+		var ran atomic.Bool
+		tl := tool("park", true, func(context.Context, Call) (Result, error) {
+			ran.Store(true)
+			return TextResult("ran"), nil
+		})
+		byName := map[string]Tool{"park": tl}
+		b := newBatch(8, nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		sem := make(chan struct{}, 8)
+		var wg sync.WaitGroup
+		for i := 0; i < 8; i++ {
+			b.launch(ctx, &wg, sem, i, Call{ID: fmt.Sprintf("c%d", i), Name: "park", Input: json.RawMessage(`{}`)},
+				nil, byName, false)
+		}
+		wg.Wait()
+		assert.False(t, ran.Load())
 	})
 
 	t.Run("parallel_at_end", func(t *testing.T) {
