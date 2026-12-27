@@ -326,7 +326,6 @@ func TestAccountingSetStaged(t *testing.T) {
 	})
 }
 
-// staged and composed buffers survive rebases, reseeds and model switches
 func TestAccountingPreservesBuffer(t *testing.T) {
 	t.Parallel()
 
@@ -384,8 +383,6 @@ func TestAccountingReseedKeepsSpendResetsContext(t *testing.T) {
 	assert.Equal(t, 5300, a.Total().Input+a.Total().Output)
 }
 
-// Spend folds out-of-context usage (a compaction summary call) into session
-// spend without touching context terms.
 func TestAccountingSpendCountsTotalOnly(t *testing.T) {
 	t.Parallel()
 
@@ -528,5 +525,94 @@ func TestAccountingPartialSupersedesPriorOutput(t *testing.T) {
 		// a snapshot without input says nothing about the prompt: every term stays
 		a.Partial(llm.Usage{Output: 120})
 		assert.Equal(t, 14300, a.Context().Used)
+	})
+}
+
+func TestZero(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		u    llm.Usage
+		want bool
+	}{
+		{"all_zero", llm.Usage{}, true},
+		{"reasoning_only", llm.Usage{Reasoning: 300}, false},
+		{"input_only", llm.Usage{Input: 100}, false},
+		{"output_only", llm.Usage{Output: 50}, false},
+		{"cache_read_only", llm.Usage{CacheRead: 70}, false},
+		{"cache_write_only", llm.Usage{CacheWrite: 90}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, Zero(tc.u))
+		})
+	}
+}
+
+func TestAccountingReasoningOnlyUsage(t *testing.T) {
+	t.Parallel()
+
+	m := llm.Model{ID: "m1", Provider: "p", ContextWindow: 32000}
+	const key = "p/m1"
+	u := llm.Usage{Reasoning: 500}
+
+	t.Run("response_records_spend", func(t *testing.T) {
+		a := New(m, 0)
+
+		a.Response(key, u, 0, true)
+
+		assert.Equal(t, u, a.Total())
+		assert.Equal(t, 1, a.TurnsCount())
+		assert.Zero(t, a.EstimatedTurns()) // a reported reasoning count is not an unreported turn
+	})
+
+	t.Run("child_rolls_up_both_totals", func(t *testing.T) {
+		parent := New(m, 0)
+		child := parent.Child()
+
+		child.Response(key, u, 0, false)
+
+		assert.Equal(t, u, parent.Total())
+		assert.Equal(t, u, parent.ChildTotal()) // the delegated subset tracks reasoning too
+		assert.Zero(t, parent.Context().Used)   // the child's context is its own
+	})
+
+	t.Run("spend_records_reasoning", func(t *testing.T) {
+		a := New(m, 0)
+
+		a.Spend(key, u)
+
+		assert.Equal(t, u, a.Total())
+	})
+
+	t.Run("record_spend_counts_turn", func(t *testing.T) {
+		a := New(m, 0)
+
+		a.RecordSpend(key, u)
+
+		assert.Equal(t, u, a.Total())
+		assert.Equal(t, 1, a.TurnsCount())
+	})
+
+	t.Run("wasted_rolls_up_reasoning", func(t *testing.T) {
+		parent := New(m, 0)
+		child := parent.Child()
+
+		child.Wasted(key, u)
+
+		assert.Equal(t, u, child.Total())
+		assert.Equal(t, u, parent.ChildTotal())
+	})
+
+	t.Run("zero_usage_still_ignored", func(t *testing.T) {
+		a := New(m, 0)
+
+		a.Response(key, llm.Usage{}, 0, true)
+		a.Spend(key, llm.Usage{})
+		a.RecordSpend(key, llm.Usage{})
+
+		assert.Equal(t, llm.Usage{}, a.Total())
+		assert.Equal(t, 1, a.EstimatedTurns()) // only Response counts the unreported turn
 	})
 }

@@ -382,7 +382,8 @@ func addSpend(a *Accounting, key string, u llm.Usage) {
 }
 
 // Zero reports whether a usage report carries no numbers at all, which is what an
-// unreported provider (e.g. llama.cpp) hands back.
+// unreported provider (e.g. llama.cpp) hands back. Reasoning counts: a report of
+// only reasoning tokens is real spend, not a missing report.
 func Zero(u llm.Usage) bool {
-	return u.Input == 0 && u.Output == 0 && u.CacheRead == 0 && u.CacheWrite == 0
+	return u.Input == 0 && u.Output == 0 && u.CacheRead == 0 && u.CacheWrite == 0 && u.Reasoning == 0
 }
