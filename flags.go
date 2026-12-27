@@ -28,7 +28,7 @@ type cliFlags struct {
 	render       string
 	cont         bool
 	version      bool   // --version: print the build version and exit
-	update       bool   // --update: reinstall ajent from @latest in the foreground
+	update       bool   // --update: install the latest release in the foreground
 	resume       bool   // --resume was given, with or without an id
 	resumeID     string // the id or name from --resume <id|name>
 	sessionName  string // --session <name>: resume that name, creating it when new
@@ -107,7 +107,7 @@ func parseFlags(argv []string) (cliFlags, error) {
 		"with --delete: remove the session even while another ajent instance holds it live; "+
 			"with --attach: take the control seat from its holder")
 	fs.BoolVarP(&f.version, "version", "v", false, "print version and exit")
-	fs.BoolVar(&f.update, "update", false, "reinstall ajent from @latest then exit")
+	fs.BoolVar(&f.update, "update", false, "install the latest release then exit")
 	fs.StringVarP(&f.prompt, "prompt", "p", "",
 		"run one turn non-interactively from this prompt, print the result and exit")
 	fs.StringVar(&f.system, "system", "",

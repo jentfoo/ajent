@@ -27,7 +27,7 @@ func main() {
 		printVersion(os.Stdout)
 		return
 	}
-	// --update reinstalls from @latest in the foreground then exits; it never opens
+	// --update installs the latest release in the foreground then exits; it never opens
 	// the TUI or starts a session. /update is the in-session form.
 	if f.update {
 		res := version.SelfUpdate(context.Background())
