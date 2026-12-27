@@ -50,6 +50,106 @@ func TestResponsesProviderStream(t *testing.T) {
 		}, eventKinds(events))
 	})
 
+	t.Run("refusal_delta_only", func(t *testing.T) {
+		srv, _ := sseServer(t, "openai/refusal.sse")
+		p := newResponsesTestProvider(t, srv.URL)
+
+		s, err := p.Stream(t.Context(), llm.Request{Model: responsesModel(nil)})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+
+		events := collect(t, s)
+		var acc llm.Accumulator
+		for _, ev := range events {
+			acc.Add(ev)
+		}
+
+		// refusal deltas stream like output text, so a refusal-only reply has the
+		// shape any answer has
+		assert.Equal(t, "I cannot help with that.", textOf(events))
+		assert.Equal(t, []string{
+			"message_start", "text_start", "text_delta", "text_delta",
+			"text_end", "usage", "done",
+		}, eventKinds(events))
+		assert.Equal(t, llm.StopEndTurn, events[len(events)-1].StopReason)
+
+		msg := acc.Message()
+		require.Len(t, msg.Content, 1) // the completed refusal does not duplicate the streamed one
+		assert.Equal(t, llm.TextBlock{Text: "I cannot help with that.",
+			Signature: encodeTextSignature("msg_rf", "")}, msg.Content[0])
+	})
+
+	t.Run("completed_refusal", func(t *testing.T) {
+		// a terminal response can carry refusal content with no deltas behind it,
+		// so the output re-surfaces it instead of dropping the turn
+		srv, _ := sseServer(t, "openai/refusal_completed.sse")
+		p := newResponsesTestProvider(t, srv.URL)
+
+		s, err := p.Stream(t.Context(), llm.Request{Model: responsesModel(nil)})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+
+		events := collect(t, s)
+		var acc llm.Accumulator
+		for _, ev := range events {
+			acc.Add(ev)
+		}
+
+		assert.Equal(t, "Sorry, I cannot assist with that.", textOf(events))
+		assert.Equal(t, []string{
+			"message_start", "text_start", "text_delta", "text_end", "usage", "done",
+		}, eventKinds(events))
+
+		msg := acc.Message()
+		require.Len(t, msg.Content, 1)
+		assert.Equal(t, llm.TextBlock{Text: "Sorry, I cannot assist with that.",
+			Signature: encodeTextSignature("msg_rc", "")}, msg.Content[0])
+		assert.Equal(t, llm.StopEndTurn, events[len(events)-1].StopReason)
+	})
+
+	t.Run("output_text_control", func(t *testing.T) {
+		// only refusal content backfills: completed output text without deltas
+		// stays an empty turn, the shape normal text streaming already covers
+		srv, _ := sseServer(t, "openai/completed_text.sse")
+		p := newResponsesTestProvider(t, srv.URL)
+
+		s, err := p.Stream(t.Context(), llm.Request{Model: responsesModel(nil)})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+
+		events := collect(t, s)
+		var acc llm.Accumulator
+		for _, ev := range events {
+			acc.Add(ev)
+		}
+
+		assert.Empty(t, textOf(events))
+		assert.Empty(t, acc.Message().Content)
+		assert.Equal(t, []string{"message_start", "usage", "done"}, eventKinds(events))
+	})
+
+	t.Run("refusal_replaces_empty_stream", func(t *testing.T) {
+		// a server can emit the message item frames while swallowing every refusal
+		// delta, so the backfill replaces the empty block the done event left
+		srv, _ := sseServer(t, "openai/refusal_silent_item.sse")
+		p := newResponsesTestProvider(t, srv.URL)
+
+		s, err := p.Stream(t.Context(), llm.Request{Model: responsesModel(nil)})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+
+		events := collect(t, s)
+		var acc llm.Accumulator
+		for _, ev := range events {
+			acc.Add(ev)
+		}
+
+		msg := acc.Message()
+		require.Len(t, msg.Content, 1)
+		assert.Equal(t, llm.TextBlock{Text: "I cannot do that.",
+			Signature: encodeTextSignature("msg_re", "")}, msg.Content[0])
+	})
+
 	t.Run("usage_splits_cached_input", func(t *testing.T) {
 		srv, _ := sseServer(t, "openai/text.sse")
 		p := newResponsesTestProvider(t, srv.URL)

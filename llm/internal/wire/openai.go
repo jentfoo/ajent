@@ -435,6 +435,9 @@ type responsesStream struct {
 	status           string
 	incomplete       string // incomplete_details.reason, when the response stopped short
 	sawTool          bool
+	// textDeltas marks output indexes that surfaced a text delta, so the
+	// terminal refusal backfill does not duplicate what already streamed.
+	textDeltas map[int]bool
 }
 
 // respEmittedThink is a thinking block already emitted for an output index,
@@ -465,6 +468,7 @@ func newResponsesStream(ctx context.Context, resp *http.Response, provider strin
 		sse:              NewSSEReader(resp.Body, 0),
 		items:            make(map[int]*respOpenItem),
 		emittedReasoning: make(map[string]respEmittedThink),
+		textDeltas:       make(map[int]bool),
 	}
 	s.streamPump = newStreamPump(ctx, resp.Body, s.readFrame, log)
 	return s
@@ -491,7 +495,8 @@ func (s *responsesStream) readFrame() []llm.Event {
 		return []llm.Event{{Type: llm.EventMessageStart, Meta: meta}}
 	case "response.output_item.added":
 		return s.onItemAdded(ev)
-	case "response.output_text.delta":
+	case "response.output_text.delta", "response.refusal.delta":
+		// refusal is assistant output, streamed and persisted like text
 		return s.onDelta(ev, llm.EventTextDelta)
 	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
 		// reasoning_text is the inline content form, while summary_text streams the
@@ -551,6 +556,9 @@ func (s *responsesStream) onDelta(ev respEvent, typ llm.EventType) []llm.Event {
 	it := s.items[ev.OutputIndex]
 	if it == nil || ev.Delta == "" {
 		return nil
+	}
+	if typ == llm.EventTextDelta {
+		s.textDeltas[ev.OutputIndex] = true
 	}
 	text := ev.Delta
 	if typ == llm.EventThinkingDelta && it.pendingSep {
@@ -655,12 +663,42 @@ func (s *responsesStream) onCompleted(ev respEvent) []llm.Event {
 				Encrypted: item.EncryptedContent, Item: slices.Clone(item.Raw)}
 			out = append(out, llm.Event{Type: llm.EventThinkingEnd, Index: got.idx, Block: blk})
 		}
+		out = append(out, s.refusalBackfill(ev.Response.Output)...)
 		if ev.Response.Usage != nil {
 			s.usage = ev.Response.Usage.toUsage()
 			out = append(out, llm.Event{Type: llm.EventUsage, Usage: s.usage})
 		}
 	}
 	return append(out, s.finish(io.EOF)...)
+}
+
+// refusalBackfill re-surfaces refusal content a terminal response carries for
+// message items that streamed no text delta, so a refusal-only response does
+// not collapse into an empty turn. Events mirror a streamed text block.
+func (s *responsesStream) refusalBackfill(output []respItem) []llm.Event {
+	var out []llm.Event
+	for i, item := range output {
+		if item.Type != respTypeMessage || s.textDeltas[i] {
+			continue
+		}
+		var b strings.Builder
+		for _, c := range item.Content {
+			if c.Type == respContentRefusal {
+				b.WriteString(c.Refusal)
+			}
+		}
+		refusal := b.String()
+		if refusal == "" {
+			continue
+		}
+		out = append(out,
+			llm.Event{Type: llm.EventTextStart, Index: i},
+			llm.Event{Type: llm.EventTextDelta, Index: i, Text: refusal},
+			llm.Event{Type: llm.EventTextEnd, Index: i, Block: llm.TextBlock{
+				Text: refusal, Signature: encodeTextSignature(item.ID, item.Phase)}},
+		)
+	}
+	return out
 }
 
 // respStopReason maps a terminal response status. An incomplete stop is

@@ -1,0 +1,12 @@
+event: response.created
+data: {"type":"response.created","response":{"id":"resp_re","model":"gpt-5","status":"in_progress"}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_re","role":"assistant"}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_re","role":"assistant","status":"completed","content":[{"type":"refusal","refusal":"I cannot do that."}]}}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_re","model":"gpt-5","status":"completed","usage":{"input_tokens":10,"output_tokens":5},"output":[{"type":"message","id":"msg_re","role":"assistant","status":"completed","content":[{"type":"refusal","refusal":"I cannot do that."}]}]}}
+

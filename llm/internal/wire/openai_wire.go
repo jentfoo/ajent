@@ -17,12 +17,13 @@ const (
 	// respTypeToolSearchOut is the client-supplied tool list answering a search call.
 	respTypeToolSearchOut = "tool_search_output"
 	// valueClient is the client-executed tool search execution mode.
-	valueClient     = "client"
-	statusCompleted = "completed"
-	respInputText   = "input_text"
-	respOutputText  = "output_text"
-	respInputImage  = "input_image"
-	respTypeCustom  = "custom" // grammar-constrained tool on openai responses
+	valueClient        = "client"
+	statusCompleted    = "completed"
+	respInputText      = "input_text"
+	respOutputText     = "output_text"
+	respInputImage     = "input_image"
+	respContentRefusal = "refusal" // message content part carrying a refusal
+	respTypeCustom     = "custom"  // grammar-constrained tool on openai responses
 	// respEncryptedInclude asks for the reasoning payload needed to replay a
 	// turn without the server storing it.
 	respEncryptedInclude = "reasoning.encrypted_content"
@@ -116,10 +117,12 @@ func (i *respItem) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// respContent is one piece of message content.
+// respContent is one piece of message content. Output refusals carry their text
+// in the refusal field, not text.
 type respContent struct {
 	Type     string `json:"type"`
 	Text     string `json:"text,omitempty"`
+	Refusal  string `json:"refusal,omitempty"`
 	ImageURL string `json:"image_url,omitempty"`
 }
 
