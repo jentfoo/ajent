@@ -900,13 +900,12 @@ func renderGitlink(ctx context.Context, d *gitDiffOut, sub submoduleRender, path
 	child, hasRepo := gitCheckoutRepo(sub.root, path)
 	var delta submoduleDelta
 	var capped, resolved bool
-	switch {
-	case !hasRepo:
-		// no checkout holds the child: git's uninitialized wording below
-	case from.IsZero() || to.IsZero():
-		resolved = true // an add or deletion holds no subjects to walk
-	default:
-		if wd, capHit, ok := walkSubmoduleDelta(child, from, to); ok {
+	// resolved is only set with a checkout, so renderChildDiff never sees a
+	// nil child repository
+	if hasRepo {
+		if from.IsZero() || to.IsZero() {
+			resolved = true // an add or deletion holds no subjects to walk
+		} else if wd, capHit, ok := walkSubmoduleDelta(child, from, to); ok {
 			delta, capped, resolved = wd, capHit, true
 		}
 	}

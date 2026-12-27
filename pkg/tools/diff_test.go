@@ -550,6 +550,39 @@ func TestGitDiffSubmoduleStyles(t *testing.T) {
 		assert.Contains(t, out, "diff --git a/sub/lib.txt b/sub/lib.txt")
 		assert.Contains(t, out, "+two")
 	})
+
+	// a deleted gitlink with a checkout renders the child's whole removal
+	t.Run("diff_delete_whole_child", func(t *testing.T) {
+		g := newCheckoutRepo(t)
+		out, isErr := runGitTool(t, &gitDiffTool{policy: g.policy()},
+			`{"from":"`+g.base+`","to":"`+g.pre+`","submodule":"diff"}`)
+		assert.False(t, isErr)
+		assert.Contains(t, out, "Submodule sub "+
+			shortHash(plumbing.NewHash(g.second))+"...0000000 (submodule deleted)")
+		assert.Contains(t, out, "diff --git a/sub/lib.txt b/sub/lib.txt")
+		assert.Contains(t, out, "-two")
+	})
+
+	// no checkout holds the child: the bare header, never a child patch
+	t.Run("diff_add_without_checkout", func(t *testing.T) {
+		g := newSubmoduleRepo(t)
+		out, isErr := runGitTool(t, &gitDiffTool{policy: g.policy()},
+			`{"from":"`+g.pre+`","to":"`+g.base+`","submodule":"diff"}`)
+		assert.False(t, isErr)
+		assert.Contains(t, out, "Submodule sub 0000000..."+
+			shortHash(plumbing.NewHash(g.child1))+" (new submodule)")
+		assert.NotContains(t, out, "sub/lib.txt")
+	})
+
+	t.Run("diff_delete_without_checkout", func(t *testing.T) {
+		g := newSubmoduleRepo(t)
+		out, isErr := runGitTool(t, &gitDiffTool{policy: g.policy()},
+			`{"from":"`+g.base+`","to":"`+g.pre+`","submodule":"diff"}`)
+		assert.False(t, isErr)
+		assert.Contains(t, out, "Submodule sub "+
+			shortHash(plumbing.NewHash(g.child1))+"...0000000 (submodule deleted)")
+		assert.NotContains(t, out, "sub/lib.txt")
+	})
 }
 
 func TestGitDiffSubmoduleLogExclusive(t *testing.T) {
