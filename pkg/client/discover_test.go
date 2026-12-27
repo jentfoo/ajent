@@ -1,13 +1,13 @@
 package client
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/go-analyze/bulk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -101,15 +101,11 @@ func TestDiscoverLiveFiltersStale(t *testing.T) {
 	f := newFakeSession(t)
 	f.writeRegistry(t) // live: this process's pid, fresh start
 
-	stale := Instance{
+	f.writeInstance(t, Instance{
 		SessionID: "01STALE0000000000000", Token: "oldtoken",
 		Socket: filepath.Join(f.home, "gone.sock"), PID: reapChild(t),
 		StartedAt: time.Now().Add(-2 * staleAfter).UnixMilli(),
-	}
-	b, err := json.Marshal(stale)
-	require.NoError(t, err)
-	dir := filepath.Dir(f.Path())
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "oldtoken.json"), b, 0o600))
+	})
 	t.Setenv(paths.EnvHome, f.home) // env pinned: not parallel
 
 	all, err := Discover()
@@ -120,6 +116,55 @@ func TestDiscoverLiveFiltersStale(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, live, 1)
 	assert.Equal(t, f.sessionID, live[0].SessionID)
+}
+
+func TestResolveDropsDead(t *testing.T) {
+	f := newFakeSession(t)
+	f.writeRegistry(t) // live: this process's pid, fresh start
+
+	dead := Instance{
+		SessionID: "01DEAD00000000000000000", Token: "deadtoken",
+		Socket: filepath.Join(f.home, "gone.sock"), PID: reapChild(t),
+		StartedAt: time.Now().Add(-2 * staleAfter).UnixMilli(),
+	}
+	starting := Instance{
+		SessionID: "01START00000000000000000", Token: "starttoken",
+		Socket: filepath.Join(f.home, "starting.sock"), PID: reapChild(t),
+		StartedAt: time.Now().UnixMilli(),
+	}
+	f.writeInstance(t, dead)
+	f.writeInstance(t, starting)
+	t.Setenv(paths.EnvHome, f.home) // env pinned: not parallel
+
+	t.Run("candidates_live_only", func(t *testing.T) {
+		matches, live, err := Resolve("")
+		require.NoError(t, err)
+		socks := func(in Instance) string { return in.Socket }
+		want := map[string]struct{}{f.Path(): {}, starting.Socket: {}}
+		assert.Equal(t, want, bulk.SliceToSetBy(socks, matches)) // every record but the dead one
+		assert.Equal(t, want, bulk.SliceToSetBy(socks, live))
+	})
+
+	// the error still carries the live set for failure messages and pickers
+	t.Run("dead_session_refused", func(t *testing.T) {
+		_, live, err := Resolve(dead.SessionID)
+		require.Error(t, err)
+		require.Len(t, live, 2)
+	})
+
+	t.Run("starting_record_available", func(t *testing.T) {
+		matches, _, err := Resolve(starting.SessionID)
+		require.NoError(t, err)
+		require.Len(t, matches, 1)
+		assert.Equal(t, starting.Socket, matches[0].Socket)
+	})
+
+	t.Run("socket_path_wins", func(t *testing.T) {
+		matches, _, err := Resolve(f.Path())
+		require.NoError(t, err)
+		require.Len(t, matches, 1)
+		assert.Equal(t, f.Path(), matches[0].Socket)
+	})
 }
 
 func TestSavedSessionsOpensStore(t *testing.T) {

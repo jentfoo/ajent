@@ -65,12 +65,19 @@ func newFakeSession(t *testing.T) *fakeSession {
 // instance writes after listen.
 func (f *fakeSession) writeRegistry(t *testing.T) {
 	t.Helper()
-	b, err := json.Marshal(Instance{
+	f.writeInstance(t, Instance{
 		SessionID: f.sessionID, Token: "deadbeef0000000000000000000",
 		Socket: f.Path(), PID: os.Getpid(), StartedAt: time.Now().UnixMilli(),
 	})
+}
+
+// writeInstance publishes one extra discovery record beside the fake's own.
+func (f *fakeSession) writeInstance(t *testing.T, in Instance) {
+	t.Helper()
+	b, err := json.Marshal(in)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(f.Path()), "deadbeef.json"), b, 0o600))
+	path := filepath.Join(filepath.Dir(f.Path()), in.Token+".json")
+	require.NoError(t, os.WriteFile(path, b, 0o600))
 }
 
 // dial attaches a client to the fake session, feeding events into a channel.
