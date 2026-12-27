@@ -3,6 +3,7 @@ package wire
 import (
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +29,8 @@ var overflowPhrases = []string{
 	"context shift is disabled",
 	"token limit",
 	"exceeds the context",
+	"decoded body exceeds",     // a proxy's decoded-body size cap
+	"request entity too large", // the 413 status text, nginx and friends
 }
 
 // llamacppOverflowPhrases are the substrings only llama.cpp pairs with a 500,
@@ -114,12 +117,12 @@ func compatClassifier(provider string, flavor llm.Flavor) func(int, []byte) erro
 	}
 }
 
-// isOverflowStatus reports whether status can carry an overflow: a 400 from
-// anyone, or a 500 only when the text names llama.cpp's wording, the one server
-// that reports it as a server error. Other 5xx stay retryable even when a body
-// echoes a prompt.
+// isOverflowStatus reports whether status can carry an overflow: a 400 or a
+// 413 from anyone, or a 500 only when the text names llama.cpp's wording, the
+// one server that reports it as a server error. Other 5xx stay retryable even
+// when a body echoes a prompt.
 func isOverflowStatus(status int, text string) bool {
-	if status == http.StatusBadRequest {
+	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge {
 		return true
 	}
 	return status == http.StatusInternalServerError && matchesLlamaCppOverflow(text)
@@ -163,7 +166,7 @@ var frameStatuses = map[string]int{
 }
 
 // frameStatus parses a mid-stream frame's code into an HTTP status. Vendor app
-// codes outside 4xx/5xx do not parse, keeping the frame unrecoverable.
+// codes outside 4xx/5xx do not parse, leaving the frame to the prose fallback.
 func frameStatus(code string) (int, bool) {
 	if status, ok := frameStatuses[code]; ok {
 		return status, true
@@ -175,16 +178,60 @@ func frameStatus(code string) (int, bool) {
 	return n, true
 }
 
+// transientFramePhrases are the word-bounded substrings a dropped or briefly
+// unavailable connection leaves in an error frame's prose, consulted only when
+// the frame's code named no status: the prose alone never overrides a code
+// that resolved. Errno tokens match as complete words, so an identifier like
+// EXECONNRESET never does.
+var transientFramePhrases = []string{
+	"connection reset by peer",
+	"connection closed",
+	"provider is temporarily unavailable",
+	"ended the response before it was complete",
+	"ECONNRESET", "ECONNABORTED", "ECONNREFUSED", "ETIMEDOUT", "EPIPE",
+}
+
+// unrepeatableFramePhrases name conditions a repeat cannot fix, so a message
+// carrying one stays unrecoverable even beside transient wording.
+var unrepeatableFramePhrases = []string{
+	"did not include complete usage data",
+}
+
+// transientFrameRe matches the transient table case-insensitively at word
+// boundaries, every entry quoted so punctuation survives additions.
+var transientFrameRe = func() *regexp.Regexp {
+	quoted := make([]string, len(transientFramePhrases))
+	for i, w := range transientFramePhrases {
+		quoted[i] = regexp.QuoteMeta(w)
+	}
+	return regexp.MustCompile(`(?i)\b(?:` + strings.Join(quoted, "|") + `)\b`)
+}()
+
+// matchesTransientFrame reports whether text carries a transient connection
+// condition the code table missed.
+func matchesTransientFrame(text string) bool {
+	return transientFrameRe.MatchString(text)
+}
+
+// matchesUnrepeatable reports whether text implies the request must not be
+// repeated, the one prose a transient match may not override.
+func matchesUnrepeatable(text string) bool {
+	return containsAnyPhrase(text, unrepeatableFramePhrases)
+}
+
 // frameAPIError builds a mid-stream error frame's error, verdicted like a
-// pre-stream response when the code parses to a status.
+// pre-stream response when the code parses to a status. A code naming no
+// status falls to the message's prose: transient connection wording retries
+// with no status, anything else stays unrecoverable.
 func frameAPIError(provider, code, message string) *llm.APIError {
 	e := &llm.APIError{Provider: provider, Code: code, Message: message}
+	text := message + " " + code
 	status, ok := frameStatus(code)
 	if !ok {
+		e.Retryable = !matchesUnrepeatable(text) && matchesTransientFrame(text)
 		return e
 	}
 	e.Status = status
-	text := message + " " + code
 	if isOverflowStatus(status, text) && matchesOverflow(text) {
 		return e.Overflow()
 	}

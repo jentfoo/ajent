@@ -1,7 +1,9 @@
 package wire
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/llm/httputil"
+	"github.com/jentfoo/ajent/llm/loop"
 )
 
 func TestCompatClassifier(t *testing.T) {
@@ -43,11 +46,19 @@ func TestCompatClassifier(t *testing.T) {
 			`{"error":{"message":"too big","code":"context_length_exceeded"}}`, true},
 		{"openrouter_metadata", llm.FlavorOpenRouter, 400,
 			`{"error":{"message":"upstream","metadata":{"raw":"maximum context length"}}}`, true},
+		// a genuine non-size 400 keeps its non-overflow classification
 		{"unrelated_400_is_not_overflow", llm.FlavorLMStudio, 400,
 			`{"error":{"message":"unknown model"}}`, false},
 		{"llamacpp_500_without_ctx_is_not_overflow", llm.FlavorLlamaCpp, 500,
 			`{"error":{"message":"slot unavailable"}}`, false},
 		{"429_is_not_overflow", llm.FlavorOpenRouter, 429, `{"error":{"message":"slow down"}}`, false},
+		// a proxy's decoded-body cap reports as a plain 400, so the size wording
+		// must carry the overflow
+		{"decoded_body_400", llm.FlavorGeneric, 400,
+			`{"error":{"message":"decoded body exceeds 50331648 bytes"}}`, true},
+		// nginx and friends answer with the 413 status text alone, envelope or not
+		{"status_413_entity_too_large", llm.FlavorGeneric, http.StatusRequestEntityTooLarge,
+			`<html><title>413 Request Entity Too Large</title></html>`, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -55,6 +66,28 @@ func TestCompatClassifier(t *testing.T) {
 			assert.Equal(t, tc.overflow, llm.IsOverflow(err))
 		})
 	}
+
+	t.Run("size_failures_never_retry", func(t *testing.T) {
+		// an oversized request cannot succeed on a repeat: the verdict must reach
+		// Overflow, which clears Retryable, so the loop goes straight to
+		// compact-and-rebuild instead of the retry ladder
+		for _, tc := range []struct {
+			name   string
+			status int
+			body   string
+		}{
+			{"status_413", http.StatusRequestEntityTooLarge, `{"error":{"message":"request entity too large"}}`},
+			{"decoded_body_400", http.StatusBadRequest, `{"error":{"message":"decoded body exceeds 50331648 bytes"}}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				err := compatClassifier("p", llm.FlavorGeneric)(tc.status, []byte(tc.body))
+				assert.True(t, llm.IsOverflow(err))
+				var ae *llm.APIError
+				require.ErrorAs(t, err, &ae)
+				assert.False(t, ae.Retryable)
+			})
+		}
+	})
 
 	t.Run("message_extracted_from_the_envelope", func(t *testing.T) {
 		err := compatClassifier("p", llm.FlavorOpenAI)(400, []byte(`{"error":{"message":"bad thing"}}`))
@@ -243,6 +276,25 @@ func TestFrameAPIError(t *testing.T) {
 		assert.False(t, llm.IsOverflow(retryable)) // a 500 without llama.cpp wording retries on
 	})
 
+	t.Run("request_too_large_frame_is_overflow", func(t *testing.T) {
+		// the frame maps to 413, which carries an overflow when the prose names
+		// the size failure; the verdict keeps Retryable cleared
+		err := frameAPIError("anthropic", "request_too_large", "decoded body exceeds 50331648 bytes")
+		assert.True(t, llm.IsOverflow(err))
+		var ae *llm.APIError
+		require.ErrorAs(t, err, &ae)
+		assert.False(t, ae.Retryable)
+		assert.Equal(t, http.StatusRequestEntityTooLarge, ae.Status)
+	})
+
+	t.Run("numeric_413_frame_is_overflow", func(t *testing.T) {
+		err := frameAPIError("gateway", "413", "request entity too large")
+		assert.True(t, llm.IsOverflow(err))
+		var ae *llm.APIError
+		require.ErrorAs(t, err, &ae)
+		assert.False(t, ae.Retryable)
+	})
+
 	t.Run("shape_frame_matches_the_response_path", func(t *testing.T) {
 		assert.True(t, llm.IsMessageShape(frameAPIError("gateway", "invalid_request_error",
 			"messages[1] is missing the 'content' field")))
@@ -253,4 +305,80 @@ func TestFrameAPIError(t *testing.T) {
 		require.ErrorAs(t, err, &ae)
 		assert.True(t, ae.Retryable)
 	})
+
+	t.Run("transient_prose", func(t *testing.T) {
+		// every case names a code no table entry and no 400-599 parse resolves,
+		// the only place the prose decides
+		tests := []struct {
+			name    string
+			code    string
+			message string
+			want    bool
+		}{
+			{"connection_reset_by_peer", "internal", "read: connection reset by peer", true},
+			{"connection_closed", "internal", "Connection closed.", true},
+			{"connection_closed_upper", "internal", "CONNECTION CLOSED", true},
+			{"econnreset", "internal", "write: ECONNRESET", true},
+			{"econnaborted", "internal", "ECONNABORTED mid-read", true},
+			{"econnrefused", "internal", "dial tcp: ECONNREFUSED", true},
+			{"etimedout", "internal", "ETIMEDOUT after 30s", true},
+			{"epipe", "internal", "write EPIPE", true},
+			{"errno_as_code", "ECONNRESET", "", true},
+			{"temporarily_unavailable", "internal", "the provider is temporarily unavailable, try again", true},
+			{"response_ended_early", "internal", "the gateway ended the response before it was complete", true},
+			{"identifier_does_not_match", "internal", "EXECONNRESET while decoding", false},
+			{"usage_data_alone", "internal", "the stream did not include complete usage data", false},
+			{"usage_data_beats_transient", "internal", "connection closed, stream did not include complete usage data", false},
+			{"opaque_stays_fatal", "internal", "upstream exploded", false},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				err := frameAPIError("gateway", tc.code, tc.message)
+				var ae *llm.APIError
+				require.ErrorAs(t, err, &ae)
+				assert.Equal(t, tc.want, ae.Retryable)
+				assert.Zero(t, ae.Status) // the prose fallback carries no status
+			})
+		}
+	})
+}
+
+func TestClassifiedOverflowCompactsOnce(t *testing.T) {
+	t.Parallel()
+
+	// a 413 the classifier reports as overflow must reach the loop's compaction
+	// hook exactly once, then succeed on the rebuilt request
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		if calls == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			_, _ = w.Write([]byte(`{"error":{"message":"request entity too large"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(usageSSE))
+	}))
+	t.Cleanup(srv.Close)
+
+	p := newCompatTestProvider(t, srv.URL)
+	var occasions []loop.Occasion
+	opts := loop.Options{
+		Provider: func(context.Context) (llm.Provider, llm.Model, error) {
+			return p, compatModel(nil), nil
+		},
+		ShouldCompact: func(context.Context, loop.Transcript, loop.Occasion) bool { return false },
+		Compact: func(_ context.Context, _ loop.Transcript, o loop.Occasion) (bool, error) {
+			occasions = append(occasions, o)
+			return true, nil
+		},
+	}
+	tr := loop.NewMemory(llm.Text(llm.RoleUser, "hi"))
+
+	res, err := loop.Step(t.Context(), tr, opts)
+	require.NoError(t, err)
+	assert.Equal(t, loop.EndModelStop, res.End())
+	assert.Equal(t, []loop.Occasion{loop.OccasionOverflow}, occasions)
+	assert.Equal(t, 2, calls)
 }
