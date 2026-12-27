@@ -152,6 +152,24 @@ func TestSearchOverlayRows(t *testing.T) {
 		rows := s.rows(theme, 80, 3)
 		assert.Contains(t, strutil.StripANSI(rows[4]), moreLabel(2)) // 5 lines, budget 3 -> 2 hidden
 	})
+
+	t.Run("scrolls_to_deep_match", func(t *testing.T) {
+		s := &searchOverlay{query: "needle", items: []SearchItem{{Text: "one\ntwo\nthree\nfour\nfive\nneedle"}}}
+		s.refilter()
+		rows := s.rows(theme, 80, 3)
+		plain := strutil.StripANSI(strings.Join(rows, "\n"))
+		assert.Contains(t, plain, moreLabel(4)) // lines before the match elide
+		assert.Contains(t, plain, "needle")     // the match stays in view
+	})
+
+	t.Run("long_line_trims_to_match", func(t *testing.T) {
+		s := &searchOverlay{query: "needle", items: []SearchItem{{Text: strings.Repeat("x", 100) + " needle tail"}}}
+		s.refilter()
+		rows := s.rows(theme, 40, 4)
+		plain := strutil.StripANSI(rows[1])
+		assert.Contains(t, plain, "…")      // the head elides
+		assert.Contains(t, plain, "needle") // the match stays in view
+	})
 }
 
 func TestMatchSpans(t *testing.T) {
@@ -162,8 +180,8 @@ func TestMatchSpans(t *testing.T) {
 	// case-insensitive across the whole text, with non-overlapping occurrences in order.
 	// second word starts at index 10 (r=10..y=14)
 	assert.Equal(t, [][2]int{{0, 5}, {6, 11}}, matchSpans("retry RETRY again", "RETRY"))
-	// lowering İ changes the byte length, so the spans no longer index the original
-	assert.Nil(t, matchSpans("İstanbul retry", "retry"))
+	// folding runs in place, so spans stay valid where lowering shifts byte offsets
+	assert.Equal(t, [][2]int{{10, 15}}, matchSpans("İstanbul retry", "retry"))
 }
 
 func TestSearchOverlayMatchOffset(t *testing.T) {
@@ -177,7 +195,7 @@ func TestSearchOverlayMatchOffset(t *testing.T) {
 		{"case_insensitive", "RETRY", "fix the retry loop", 8},
 		{"no_match_is_negative", "zzz", "fix the retry loop", -1},
 		{"empty_query_is_negative", "", "fix the retry loop", -1},
-		{"shifted_lowering_negative", "retry", "\u0130stanbul retry", -1},
+		{"shifted_lowering_found", "retry", "\u0130stanbul retry", 10},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &searchOverlay{query: tc.query}

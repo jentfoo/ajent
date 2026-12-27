@@ -3,6 +3,8 @@ package tui
 import (
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-analyze/bulk"
 )
@@ -83,27 +85,50 @@ func (s *searchOverlay) key(k key) searchAction {
 }
 
 // matchSpans returns byte ranges of every case-insensitive occurrence of q in
-// text. An empty query yields none.
+// text, always valid for indexing text as given. An empty query yields none.
 func matchSpans(text, q string) [][2]int {
-	lq := strings.ToLower(q)
-	if lq == "" {
+	rq := []rune(q)
+	if len(rq) == 0 {
 		return nil
 	}
-	lower := strings.ToLower(text)
-	if len(lower) != len(text) {
-		return nil // lowering moved the byte offsets, so a shifted highlight is worse than none
-	}
 	var spans [][2]int
-	for i := 0; ; {
-		offset := strings.Index(lower[i:], lq)
-		if offset < 0 {
-			break
+	for i := 0; i < len(text); {
+		if n := foldLen(text[i:], rq); n > 0 {
+			spans = append(spans, [2]int{i, i + n})
+			i += n // non-overlapping occurrences
+			continue
 		}
-		start, end := i+offset, i+offset+len(lq)
-		spans = append(spans, [2]int{start, end})
-		i = end // non-overlapping occurrences
+		_, size := utf8.DecodeRuneInString(text[i:])
+		i += size
 	}
 	return spans
+}
+
+// foldLen returns the byte length of the case-insensitive match of rq at the
+// start of text, or 0 when there is none.
+func foldLen(text string, rq []rune) int {
+	var n int
+	for _, qr := range rq {
+		r, size := utf8.DecodeRuneInString(text[n:])
+		if size == 0 || !foldEqual(r, qr) {
+			return 0
+		}
+		n += size
+	}
+	return n
+}
+
+// foldEqual reports whether two runes are case-variant forms of one letter.
+func foldEqual(a, b rune) bool {
+	if a == b {
+		return true
+	}
+	for f := unicode.SimpleFold(a); f != a; f = unicode.SimpleFold(f) {
+		if f == b {
+			return true
+		}
+	}
+	return false
 }
 
 // current returns the highlighted candidate.
@@ -124,8 +149,8 @@ func (s *searchOverlay) matchOffset(text string) int {
 }
 
 // rows renders the overlay above the editor: a query-echo header followed by
-// every line of the current match with matched spans emphasized. Lines beyond
-// maxRows collapse to an overflow marker.
+// the current match with matched spans emphasized. The view scrolls so the
+// first match stays visible, eliding lines and line heads it moves past.
 func (s *searchOverlay) rows(t Theme, width, maxRows int) []string {
 	header := t.Accent.Wrap("(reverse-i-search)`" + s.query + "':")
 	out := make([]string, 0, max(2, min(maxRows+1, len(s.matches)+1)))
@@ -148,15 +173,62 @@ func (s *searchOverlay) rows(t Theme, width, maxRows int) []string {
 	out = append(out, header)
 
 	lines := strings.Split(it.Text, "\n")
-	for i, ln := range lines {
+	// scroll the match into view, where accept parks the caret. The marker costs
+	// one row, so the match takes the last row left.
+	start := 0
+	if off := s.matchOffset(it.Text); off >= 0 && maxRows > 0 {
+		if m := strings.Count(it.Text[:off], "\n"); m >= maxRows {
+			start = m - maxRows + 2
+		}
+	}
+	if start > 0 {
+		out = append(out, t.Dim.Wrap(selectIndent+moreLabel(start)))
+		maxRows--
+	}
+	for i := start; i < len(lines); i++ {
 		if maxRows <= 0 {
 			out = append(out, t.Dim.Wrap(selectIndent+moreLabel(len(lines)-i)))
 			break
 		}
 		maxRows--
-		out = append(out, truncateDisplay(" "+highlightLine(t, ln, s.query), width))
+		out = append(out, searchLine(t, lines[i], s.query, width))
 	}
 	return out
+}
+
+// searchLine renders one match line, trimming the head when the match would
+// fall past truncation.
+func searchLine(t Theme, ln, q string, width int) string {
+	spans := matchSpans(ln, q)
+	if len(spans) == 0 {
+		return truncateDisplay(" "+highlightLine(t, ln, q), width)
+	}
+	cut, elided := headCut(ln, spans[0][0], spans[0][1], width-1) // one column for the indent
+	row := ln[cut:]
+	if elided {
+		row = "…" + row
+	}
+	return truncateDisplay(" "+highlightLine(t, row, q), width)
+}
+
+// headCut returns the byte offset to cut a line's head at so the match span
+// [start,end) stays within keep columns, plus whether to mark the cut with an
+// ellipsis. The ellipsis counts against keep.
+func headCut(text string, start, end, keep int) (int, bool) {
+	startCol, matchCol := displayWidth(text[:start]), displayWidth(text[start:end])
+	if startCol+matchCol <= keep {
+		return 0, false
+	}
+	drop := startCol + matchCol - keep + 1 // width to drop, reserving a column for the ellipsis
+	var w int
+	for cut := range text {
+		if w >= drop || cut >= start { // a match wider than the row starts at itself
+			return min(cut, start), min(cut, start) > 0
+		}
+		_, size := utf8.DecodeRuneInString(text[cut:])
+		w += displayWidth(text[cut : cut+size])
+	}
+	return start, start > 0
 }
 
 // highlightLine emphasizes every query occurrence in one text line. A no-op on plain.
