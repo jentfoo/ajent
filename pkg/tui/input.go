@@ -58,7 +58,7 @@ type key struct {
 	typ     keyType
 	text    string // literal text for keyRune and keyPaste, payload for keyColorReport
 	row     int    // reported cursor row for keyCursorReport
-	partial bool   // keyPaste delivered at maxPasteLen, its tail is still arriving
+	partial bool   // keyPaste delivered at the bracketed cap, its tail is still arriving
 	phys    string // canonical physical key name for a configurable line-ending key, else ""
 }
 
@@ -484,6 +484,11 @@ type readResult struct {
 // escTimeout before being reported as keyEscape. A viable bracketed-paste start
 // (the header, or any prefix of one) holds without arming that timer: its tail
 // can stall mid-delivery on slow links.
+//
+// A bulk run that reaches maxPasteLen is delivered as one paste, and its tail
+// drops until the run goes quiet for bulkStall. An unbracketed paste has no
+// terminator to match, so decoding the tail as ordinary keys would let a pasted
+// \r submit mid-paste.
 func (r *inputReader) run() {
 	defer close(r.keys)
 	defer close(r.status)
@@ -494,7 +499,8 @@ func (r *inputReader) run() {
 
 	var buf []byte
 	var pasteScanned int                // bytes of an in-progress paste body already known to hold no terminator
-	var pasteOverflow bool              // a capped paste was delivered, its tail dropped up to the terminator
+	var pasteOverflow bool              // a capped bracketed paste: its tail drops up to the terminator
+	var bulkOverflow bool               // a capped bulk run: its tail drops until the run goes quiet
 	timer := time.NewTimer(escTimeout)  // holds a lone escape byte before keyEscape
 	flusher := time.NewTimer(bulkStall) // flushes a held bulk run after its stall window
 
@@ -538,6 +544,10 @@ func (r *inputReader) run() {
 					break // still inside the capped body, nothing here decodes as a key
 				}
 				pasteOverflow = false
+			} else if bulkOverflow {
+				// no terminator to match: the tail drops whole, only the stall ends it
+				buf = nil
+				break
 			}
 			k, n, ok := decodeKeyFrom(buf, pasteScanned)
 			if !ok {
@@ -555,7 +565,10 @@ func (r *inputReader) run() {
 					pendingBytes++ // enter and newline each join as one body byte
 				}
 				if pendingBytes >= maxPasteLen {
-					flushText() // no terminator here: cap like a bracketed paste
+					// no terminator here: cap like a bracketed paste, dropping the
+					// tail until the run goes quiet so a pasted CR cannot submit
+					flushText()
+					bulkOverflow = true
 				}
 			default:
 				if k.typ == keyInterrupt {
@@ -583,10 +596,11 @@ func (r *inputReader) run() {
 			resetTimer(timer, escTimeout)
 			pendingEsc = timer.C
 		}
-		// a held bulk run waits out back-to-back chunks: only a stall flushes it
+		// a held bulk run waits out back-to-back chunks: only a stall flushes it.
+		// a capped tail holds the same way: only a stall ends the paste
 		var pendingFlush <-chan time.Time
 		switch {
-		case len(buf) == 0 && pendingBytes >= bulkRun:
+		case len(buf) == 0 && (pendingBytes >= bulkRun || bulkOverflow):
 			resetTimer(flusher, bulkStall)
 			pendingFlush = flusher.C
 		case len(buf) == 0:
@@ -625,6 +639,7 @@ func (r *inputReader) run() {
 			pasteScanned = 0
 		case <-pendingFlush:
 			flushText()
+			bulkOverflow = false // the stall also ends a capped run's tail drop
 		}
 	}
 }

@@ -616,6 +616,53 @@ func TestInputReaderPasteOverflow(t *testing.T) {
 	})
 }
 
+func TestInputReaderBulkCap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("tail_drops_without_submit", func(t *testing.T) {
+		// one in-memory source: the whole run and its tail arrive gap-free, so the
+		// stall window can never split them and the cap path is deterministic
+		body := strings.Repeat("a", maxPasteLen)
+		r := newInputReader(strings.NewReader(body + "tail\rmore"))
+		go r.run()
+
+		var pastes []string
+		for k := range r.keys {
+			require.Equal(t, keyPaste, k.typ) // no Enter or runes: the tail never decodes
+			pastes = append(pastes, k.text)
+		}
+		assert.Equal(t, body, strings.Join(pastes, ""))
+	})
+
+	t.Run("enter_after_paste_ends", func(t *testing.T) {
+		pr, pw := io.Pipe()
+		t.Cleanup(func() { _ = pw.Close() })
+		r := newInputReader(pr)
+		go r.run()
+
+		written := make(chan struct{})
+		go func() {
+			_, _ = io.WriteString(pw, strings.Repeat("a", maxPasteLen)+"tail\rmore")
+			close(written)
+		}()
+		paste := <-r.keys
+		require.Equal(t, keyPaste, paste.typ)
+		<-written
+
+		// each probe outwaits the stall window: once the run goes quiet the paste
+		// is over and typing reaches the editor again, Enter included
+		require.Eventually(t, func() bool {
+			_, _ = io.WriteString(pw, "z\r")
+			select {
+			case k := <-r.keys:
+				return k.typ == keyEnter
+			default:
+				return false
+			}
+		}, time.Second, 50*time.Millisecond)
+	})
+}
+
 func TestSendLatest(t *testing.T) {
 	t.Parallel()
 
