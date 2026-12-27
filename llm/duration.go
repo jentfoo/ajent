@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"encoding/json"
 	"math"
 	"strconv"
 	"time"
@@ -32,6 +33,22 @@ func (d *Duration) UnmarshalText(data []byte) error {
 	}
 	*d = Duration(v)
 	return nil
+}
+
+// UnmarshalJSON decodes a quoted duration string or a bare JSON number of
+// seconds. null is a no-op, the encoding/json Unmarshaler convention.
+func (d *Duration) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		return nil
+	}
+	if len(data) > 0 && data[0] == '"' {
+		var s string
+		if err := json.Unmarshal(data, &s); err != nil {
+			return err
+		}
+		data = []byte(s)
+	}
+	return d.UnmarshalText(data)
 }
 
 // maxDurationNs is 2^63 in float form; the exclusive comparison keeps every
