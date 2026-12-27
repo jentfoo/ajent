@@ -1815,7 +1815,7 @@ func TestUIOnEditFiresAsyncAndExpandsPastes(t *testing.T) {
 	ph := "[pasted 1 lines #1]" // the marker a one-line paste gets
 	u.pastes = []pasteEntry{{placeholder: ph, content: big}}
 	u.editor.Insert(ph) // what the buffer actually contains
-	u.notifyEditLocked(u.expandPastes(u.editor.Value()))
+	u.notifyEditorEditLocked()
 	u.repaint()
 	u.mu.Unlock()
 
@@ -1825,6 +1825,132 @@ func TestUIOnEditFiresAsyncAndExpandsPastes(t *testing.T) {
 		defer mu.Unlock()
 		return slices.Contains(got, big)
 	}, time.Second, testPoll)
+
+	_ = pw.Close()
+}
+
+func TestUIOnEditDeliversLatestValue(t *testing.T) {
+	t.Parallel()
+
+	// parkedEdit installs an OnEdit that records deliveries and parks the drain
+	// inside the first one until release closes, so edits land mid-delivery.
+	parkedEdit := func(u *UI, mu *sync.Mutex, got *[]string, release chan struct{}) chan struct{} {
+		started := make(chan struct{})
+		var once sync.Once
+		u.SetOnEdit(func(text string) {
+			mu.Lock()
+			*got = append(*got, text)
+			mu.Unlock()
+			once.Do(func() {
+				close(started)
+				<-release
+			})
+		})
+		return started
+	}
+	notify := func(u *UI, texts ...string) {
+		u.mu.Lock()
+		for _, text := range texts {
+			u.notifyEditLocked(text)
+		}
+		u.mu.Unlock()
+	}
+
+	t.Run("burst_coalesces_to_latest", func(t *testing.T) {
+		v := newVT(40, 10)
+		pr, pw := io.Pipe()
+		u := newTestUI(t, v, pr)
+		var mu sync.Mutex
+		var got []string
+		release := make(chan struct{})
+		started := parkedEdit(u, &mu, &got, release)
+
+		notify(u, "first")
+		<-started                    // the drain is parked inside the callback, the kick channel is empty
+		notify(u, "second", "third") // lands mid-delivery: third must win, not second
+
+		close(release)
+		require.Eventually(t, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(got) == 2
+		}, time.Second, testPoll)
+		mu.Lock()
+		assert.Equal(t, []string{"first", "third"}, got)
+		mu.Unlock()
+
+		_ = pw.Close()
+	})
+
+	t.Run("changed_back_delivers_final", func(t *testing.T) {
+		v := newVT(40, 10)
+		pr, pw := io.Pipe()
+		u := newTestUI(t, v, pr)
+		var mu sync.Mutex
+		var got []string
+		release := make(chan struct{})
+		started := parkedEdit(u, &mu, &got, release)
+
+		notify(u, "first")
+		<-started
+		notify(u, "second", "first") // the editor returns to the earlier text
+
+		close(release)
+		require.Eventually(t, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(got) == 2
+		}, time.Second, testPoll)
+		mu.Lock()
+		assert.Equal(t, []string{"first", "first"}, got)
+		mu.Unlock()
+
+		_ = pw.Close()
+	})
+}
+
+func TestUIOnEditTracksEditorChanges(t *testing.T) {
+	t.Parallel()
+
+	v := newVT(40, 10)
+	pr, pw := io.Pipe()
+	u := newTestUI(t, v, pr)
+
+	var mu sync.Mutex
+	var got []string
+	u.SetOnEdit(func(text string) {
+		mu.Lock()
+		got = append(got, text)
+		mu.Unlock()
+	})
+
+	u.handleKey(key{typ: keyRune, text: "a"})
+	u.handleKey(key{typ: keyLeft}) // caret move, same text: no second delivery
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(got) == 1
+	}, time.Second, testPoll)
+	mu.Lock()
+	assert.Equal(t, []string{"a"}, got)
+	mu.Unlock()
+
+	u.SetInput("recalled")
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(got) == 2
+	}, time.Second, testPoll)
+
+	u.PrependInput("!! ")
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(got) == 3
+	}, time.Second, testPoll)
+	mu.Lock()
+	assert.Equal(t, []string{"a", "recalled", "!! \nrecalled"}, got)
+	mu.Unlock()
 
 	_ = pw.Close()
 }

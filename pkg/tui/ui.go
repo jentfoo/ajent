@@ -134,10 +134,14 @@ type UI struct {
 	spinner   int
 	spinnerCh chan struct{}
 
-	// input-change notification for token accounting while composing
-	onEdit       func(string) // never invoked under u.mu, see editNotify
-	editCh       chan string  // coalescing buffer (size 1, latest wins)
-	lastNotified string       // last text handed to onEdit, so cursor moves do not refire
+	// input-change notification for token accounting while composing. editKick
+	// and editText are a latest-wins mailbox: each edit overwrites editText
+	// before kicking the drain, so a burst coalesces and the last delivery always
+	// matches the editor. editText is also the change mark, so cursor moves do
+	// not refire.
+	onEdit   func(string)  // never invoked under u.mu, see drainEdits
+	editKick chan struct{} // cap-1 wake for drainEdits, nil until OnEdit is installed
+	editText string        // editor text as last offered to onEdit
 
 	// rewind gesture configuration and state (see rewind.go)
 	doubleEscWindow time.Duration
@@ -259,9 +263,6 @@ func New(opts Options) (*UI, error) {
 		done:     make(chan struct{}),
 		env:      env,
 	}
-	if opts.OnEdit != nil {
-		u.onEdit = opts.OnEdit
-	}
 	u.doubleEscWindow = defaultDoubleEscWindow
 	u.afterDelay = time.AfterFunc
 	if inl, ok := u.render.(*inlineRenderer); ok {
@@ -296,8 +297,7 @@ func New(opts Options) (*UI, error) {
 	u.safeGo(u.watchSignals)
 	u.safeGo(u.watchStatus)
 	if opts.OnEdit != nil {
-		u.editCh = make(chan string, 1)
-		u.safeGo(u.drainEdits) // runs OnEdit outside the UI lock
+		u.installOnEditLocked(opts.OnEdit) // one install path with SetOnEdit, so plain mode never half-installs
 	}
 	u.repaint()
 	return u, nil
@@ -430,10 +430,9 @@ func (u *UI) Close() {
 	u.cancelRewindLocked()
 	u.cancelInteractions()
 	u.pastes = nil // the session is over, nothing can expand them now
-	if u.editCh != nil {
-		ch := u.editCh
-		u.editCh = nil // handleKey's nil guard drops further edits instead of sending on a closed channel
-		close(ch)      // ends drainEdits, its range loop exits cleanly
+	if u.editKick != nil {
+		close(u.editKick) // ends drainEdits; an undelivered edit dies with the session
+		u.editKick = nil  // notifyEditLocked's guard drops further edits
 	}
 	close(u.done)
 	if len(u.deferred) > 0 {
@@ -546,7 +545,8 @@ func (u *UI) SetInput(text string) {
 		return
 	}
 	u.editor.SetValue(text)
-	u.resetPromptNavLocked() // a host fill is never a recall step
+	u.resetPromptNavLocked()   // a host fill is never a recall step
+	u.notifyEditorEditLocked() // a host fill feeds accounting like a keystroke
 	u.repaint()
 }
 
@@ -586,6 +586,7 @@ func (u *UI) PrependInput(text string) {
 		u.editor.SetValue(text + "\n" + cur) // cursor lands at the end
 	}
 	u.resetPromptNavLocked() // a host fill is never a recall step
+	u.notifyEditorEditLocked()
 	u.repaint()
 }
 
@@ -1267,8 +1268,8 @@ func (u *UI) handleKey(k key) (submit *string, quit bool) {
 
 	var dirty bool
 	submit, dirty, quit = u.applyKey(k)
-	if u.editCh != nil && !quit {
-		u.notifyEditLocked(u.expandPastes(u.editor.Value()))
+	if !quit {
+		u.notifyEditorEditLocked()
 	}
 	if dirty && !quit {
 		u.repaint()
@@ -1287,9 +1288,7 @@ func (u *UI) Insert(text string) {
 	}
 	u.editor.Insert(text)
 	u.repaint()
-	if u.editCh != nil {
-		u.notifyEditLocked(u.expandPastes(u.editor.Value()))
-	}
+	u.notifyEditorEditLocked()
 }
 
 // SetOnEdit installs an input-change callback after construction, for hosts that
@@ -1304,26 +1303,39 @@ func (u *UI) SetOnEdit(fn func(string)) {
 
 	if u.closed {
 		return
-	} else if u.editCh != nil && u.onEdit != nil {
-		u.onEdit = fn // swap: keep the existing drain goroutine
+	}
+	u.installOnEditLocked(fn)
+}
+
+// installOnEditLocked arms fn as the input-change callback, starting its drain
+// goroutine on first install and swapping the callback in place afterwards.
+// Caller holds the lock.
+func (u *UI) installOnEditLocked(fn func(string)) {
+	if u.editKick != nil {
+		u.onEdit = fn // swap: the running drain reads the new callback on its next wake
 		return
 	}
-	u.editCh = make(chan string, 1)
 	u.onEdit = fn
+	u.editKick = make(chan struct{}, 1)
 	u.safeGo(u.drainEdits) // safeGo: a panicking host callback must not leave the terminal raw
 }
 
-// notifyEditLocked hands the current editor text to OnEdit when it changed since
-// the last notification. Caller holds the lock and must have confirmed editCh is
-// non-nil, and Close clears it before closing so a send here never hits a closed channel.
+// notifyEditorEditLocked offers the paste-expanded editor text for OnEdit.
+// Caller holds the lock.
+func (u *UI) notifyEditorEditLocked() {
+	u.notifyEditLocked(u.expandPastes(u.editor.Value()))
+}
+
+// notifyEditLocked queues text for OnEdit when it differs from the newest
+// queued value. Caller holds the lock.
 func (u *UI) notifyEditLocked(text string) {
-	if u.onEdit == nil || text == u.lastNotified {
+	if u.editKick == nil || text == u.editText {
 		return
 	}
-	u.lastNotified = text
+	u.editText = text
 	select {
-	case u.editCh <- text:
-	default: // a newer edit is already queued, drop this one (latest wins)
+	case u.editKick <- struct{}{}:
+	default: // the drain is already signalled, it reads the newest slot value
 	}
 }
 
@@ -1331,13 +1343,16 @@ func (u *UI) notifyEditLocked(text string) {
 // callback may safely call back into SetContext or other locked methods. It reads
 // onEdit under the lock each iteration so a later SetOnEdit swap takes effect.
 func (u *UI) drainEdits() {
-	for text := range u.editCh {
+	for range u.editKick {
 		u.mu.Lock()
-		fn := u.onEdit
-		u.mu.Unlock()
-		if fn != nil {
-			fn(text)
+		if u.closed { // Close closed editKick: a buffered kick must not call out
+			u.mu.Unlock()
+			return
 		}
+		fn := u.onEdit
+		text := u.editText
+		u.mu.Unlock()
+		fn(text)
 	}
 }
 
