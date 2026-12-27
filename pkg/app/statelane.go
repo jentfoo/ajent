@@ -17,6 +17,9 @@ type stateLane struct {
 	state sync.Mutex    // guards gen and the idle signal; a leaf, safe nested under mu
 	idle  chan struct{} // closed while no holder, for shutdown's bounded wait
 	gen   uint64        // bumped per rewind; pump lines carry the value queued at
+	// hook, when set, runs at the top of lock before the claim: tests park a
+	// claimant there to stage a race around the unclaimed lane
+	hook func()
 }
 
 func newStateLane() *stateLane {
@@ -29,6 +32,9 @@ func newStateLane() *stateLane {
 // finishes. Nested claims deadlock: every holder runs its transaction to
 // completion before unlocking.
 func (l *stateLane) lock() {
+	if l.hook != nil {
+		l.hook()
+	}
 	l.mu.Lock()
 	l.state.Lock()
 	l.idle = make(chan struct{})

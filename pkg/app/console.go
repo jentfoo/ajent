@@ -56,9 +56,10 @@ type uiConsole struct {
 	lane *stateLane
 	// snap is the settled transcript copy mid-turn readers use
 	snap *turnSnapshot
-	// deferred holds state writes queued while a turn owned State. Command
-	// handlers append from the pump goroutine and the control executor from its
-	// lane, so the append and the pump's drain share deferMu
+	// deferred holds state writes queued while a turn owned State: command
+	// handlers append from the pump goroutine, control verbs from the executor
+	// goroutine. Appends and batch landings share deferMu, which orders before
+	// the state lane; no lane holder (branch swaps) ever takes it.
 	deferred []func()
 	deferMu  sync.Mutex
 
@@ -143,19 +144,29 @@ func (c *uiConsole) stateOwned() bool {
 
 // queueState runs fn now when State is at rest, else queues it for the pump to
 // land once the drain exits, and says so. Nothing of the change lands until it
-// applies. The drain check runs under the state lane: dispatch commits the
-// queue's draining mark there, so a caller holding the lane either lands
-// before the next dispatch reads State or sees the drain and defers. The
-// control executor relies on that to mutate console state off the pump.
+// applies. An at-rest run lands older queued writes ahead of itself, so a
+// queued batch can never overtake it. The drain check runs under the state
+// lane: dispatch commits the queue's draining mark there, so a caller holding
+// the lane either lands before the next dispatch reads State or sees the drain
+// and defers. The control executor relies on that to mutate console state off
+// the pump.
 func (c *uiConsole) queueState(label string, fn func()) {
+	c.deferMu.Lock()
 	c.lane.lock()
 	if !c.stateOwned() {
 		defer c.lane.unlock() // a panicking fn must not wedge the lane
+		defer c.deferMu.Unlock()
+		// a drain exit the wake has not flushed yet leaves older writes queued:
+		// land them ahead of fn, so the batch cannot overtake this write
+		pending := c.deferred
+		c.deferred = nil
+		for _, p := range pending {
+			p()
+		}
 		fn()
 		return
 	}
 	c.lane.unlock()
-	c.deferMu.Lock()
 	c.deferred = append(c.deferred, fn)
 	c.deferMu.Unlock()
 	c.ui.Notify(label+" queued; applies after this turn", tui.LevelInfo)
@@ -178,13 +189,14 @@ func (c *uiConsole) applyState(fn func()) {
 // joins the state lane like an immediate one
 func (c *uiConsole) applyDeferred() {
 	c.deferMu.Lock()
+	defer c.deferMu.Unlock()
 	if len(c.deferred) == 0 || c.stateOwned() {
-		c.deferMu.Unlock()
 		return
 	}
 	pending := c.deferred
 	c.deferred = nil
-	c.deferMu.Unlock()
+	// deferMu stays held across the claim and the run: a writer arriving
+	// mid-batch blocks, then queues behind it or lands after it, never on top
 	c.applyState(func() {
 		for _, fn := range pending {
 			fn()

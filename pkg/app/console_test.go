@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -290,6 +291,118 @@ func TestUIConsoleMutatorsQueueMidTurn(t *testing.T) {
 	assert.Equal(t, "p/small", st.Model.Key())
 	assert.Equal(t, llm.LevelHigh, st.Reasoning.Level)
 	assert.Equal(t, "session", set.Source("model"))
+}
+
+// deferRig wires one console over a fresh state for the deferred-write tests:
+// offer marks the drain the way a dispatch does, stopDrain ends it the way a
+// turn exit does, and every write records its landing order.
+type deferRig struct {
+	c       *uiConsole
+	st      *agent.State
+	q       *steerQueue
+	applied []string // landing order; read only after every writer joined
+}
+
+func newDeferRig(t *testing.T) *deferRig {
+	t.Helper()
+
+	st := &agent.State{
+		Model:  llm.Model{ID: "big", Provider: "p"},
+		Tokens: tokens.New(llm.Model{ID: "big", Provider: "p"}, 0),
+	}
+	waitReady, takeReady := stagePair(t)
+	q := newSteerQueue(&fakeQueueUI{}, func(int) {}, waitReady, takeReady, noopDrop)
+	return &deferRig{
+		c:  &uiConsole{ui: wrapUI(t, newPumpTestUI(t)), st: st, q: q, lane: newStateLane()},
+		st: st,
+		q:  q,
+	}
+}
+
+// switchTo builds one state write that moves the model onto id and records
+// the landing under name.
+func (r *deferRig) switchTo(name, id string) func() {
+	return func() {
+		r.st.Model = llm.Model{ID: id, Provider: "p"}
+		r.applied = append(r.applied, name)
+	}
+}
+
+func TestUIConsoleDeferredWriteOrder(t *testing.T) {
+	t.Parallel()
+
+	t.Run("queued_writes_land_in_order", func(t *testing.T) {
+		r := newDeferRig(t)
+
+		r.q.offer(agent.Input{Text: "run"}, "run", 0) // marks draining, like the pump
+		r.c.queueState("model one", r.switchTo("one", "m1"))
+		r.c.queueState("model two", r.switchTo("two", "m2"))
+		assert.Equal(t, "big", r.st.Model.ID) // queued behind the drain, nothing moved
+
+		r.q.stopDrain()
+		r.c.applyDeferred() // what the drain-exit wake line triggers
+		assert.Equal(t, []string{"one", "two"}, r.applied)
+		assert.Equal(t, "m2", r.st.Model.ID) // the later submission wins
+	})
+
+	t.Run("inline_write_lands_queued_first", func(t *testing.T) {
+		r := newDeferRig(t)
+
+		r.q.offer(agent.Input{Text: "run"}, "run", 0) // marks draining, like the pump
+		r.c.queueState("model one", r.switchTo("one", "m1"))
+		r.q.stopDrain() // the wake has not run, one is still queued
+
+		// the at-rest write lands the stranded batch ahead of itself
+		r.c.queueState("model two", r.switchTo("two", "m2"))
+		assert.Equal(t, []string{"one", "two"}, r.applied)
+		assert.Equal(t, "m2", r.st.Model.ID)
+	})
+
+	t.Run("batch_claim_holds_off_inline_write", func(t *testing.T) {
+		r := newDeferRig(t)
+
+		r.q.offer(agent.Input{Text: "run"}, "run", 0) // marks draining, like the pump
+		r.c.queueState("model one", r.switchTo("one", "m1"))
+		r.q.stopDrain()
+
+		// the hook parks the first claimant, the batch; later claims run free
+		parked := make(chan struct{})
+		release := make(chan struct{})
+		var first atomic.Bool
+		r.c.lane.hook = func() {
+			if !first.CompareAndSwap(false, true) {
+				return
+			}
+			close(parked)
+			<-release
+		}
+
+		batch := make(chan struct{})
+		go func() {
+			defer close(batch)
+			r.c.applyDeferred()
+		}()
+		<-parked // the batch took the queue and paused before its lane claim
+
+		wrote := make(chan struct{})
+		go func() {
+			defer close(wrote)
+			r.c.queueState("model two", r.switchTo("two", "m2"))
+		}()
+		// deferMu held across the claim parks the inline writer behind the
+		// batch; deferMu already free means the racy order, where the inline
+		// write completes here and the batch then lands on top of it
+		if r.c.deferMu.TryLock() {
+			r.c.deferMu.Unlock()
+			<-wrote
+		}
+		close(release)
+		<-batch
+		<-wrote
+
+		assert.Equal(t, []string{"one", "two"}, r.applied) // each once, batch ahead
+		assert.Equal(t, "m2", r.st.Model.ID)               // the later submission wins
+	})
 }
 
 func TestUIConsoleSettledMessages(t *testing.T) {
