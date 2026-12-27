@@ -472,7 +472,7 @@ func TestUIPlainAsk(t *testing.T) {
 			msgs:   make(chan string, 4),
 			done:   make(chan struct{}),
 		})
-		go u.readLines()
+		startPlainInput(u)
 		t.Cleanup(u.Close)
 		return u, v
 	}

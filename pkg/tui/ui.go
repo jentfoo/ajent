@@ -70,7 +70,9 @@ const (
 
 // Options configures a UI.
 type Options struct {
-	In         *os.File     // defaults to os.Stdin
+	// In defaults to os.Stdin. Close expires its read deadline to free a
+	// parked input read, so the file should not be read elsewhere afterwards.
+	In         *os.File
 	Out        *os.File     // defaults to os.Stdout
 	Mode       Mode         // paint mode, ModeAuto detects multiplexers
 	Color      ColorProfile // color depth, ColorAuto detects from TERM/COLORTERM
@@ -278,7 +280,9 @@ func New(opts Options) (*UI, error) {
 		return nil, err
 	}
 	if mode == ModePlain {
-		u.safeGo(u.readLines)
+		lines := make(chan string)
+		u.safeGo(func() { u.pumpLines(lines) })
+		u.safeGo(func() { u.readLines(lines) })
 		return u, nil
 	}
 
@@ -415,7 +419,10 @@ func (w terminalWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Close restores the terminal, it is safe to call more than once.
+// Close restores the terminal, it is safe to call more than once. Input loops
+// end and Messages closes even with the input source still open: a read parked
+// on the source is freed by expiring the file's read deadline when it supports
+// one, otherwise the pump stays parked until the source ends.
 func (u *UI) Close() {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -431,6 +438,13 @@ func (u *UI) Close() {
 	if u.editKick != nil {
 		close(u.editKick) // ends drainEdits: an undelivered edit dies with the session
 		u.editKick = nil  // notifyEditLocked's guard drops further edits
+	}
+	if d, ok := u.in.(interface{ SetReadDeadline(time.Time) error }); ok {
+		// frees a read parked on an open source, ending its pump
+		_ = d.SetReadDeadline(time.Now())
+	}
+	if u.reader != nil {
+		u.reader.abort()
 	}
 	close(u.done)
 	if len(u.deferred) > 0 {
@@ -1240,19 +1254,27 @@ func (u *UI) stopSpinner() {
 // readKeys applies decoded keys to the editor until the user quits.
 func (u *UI) readKeys() {
 	defer close(u.msgs)
-	for k := range u.reader.keys {
-		if k.typ == keySuspend {
-			u.suspend()
-			continue
-		}
-		submit, quit := u.handleKey(k)
-		if quit {
+	for {
+		select {
+		case <-u.done:
 			return
-		} else if submit != nil {
-			select {
-			case u.msgs <- *submit:
-			case <-u.done:
+		case k, ok := <-u.reader.keys:
+			if !ok {
 				return
+			}
+			if k.typ == keySuspend {
+				u.suspend()
+				continue
+			}
+			submit, quit := u.handleKey(k)
+			if quit {
+				return
+			} else if submit != nil {
+				select {
+				case u.msgs <- *submit:
+				case <-u.done:
+					return
+				}
 			}
 		}
 	}
@@ -1863,20 +1885,44 @@ func (u *UI) emitControl(c Control) {
 	}
 }
 
-// readLines feeds plain mode, where the terminal handles line editing. Reads are
-// unbounded, so a large paste arrives whole.
-func (u *UI) readLines() {
+// readLines feeds plain mode, where the terminal handles line editing. Reads
+// are unbounded, so a large paste arrives whole. lines is pumpLines' output;
+// keeping the blocking read on its own goroutine lets this loop end on done and
+// close Messages even when the source stays open past Close.
+func (u *UI) readLines(lines <-chan string) {
 	defer close(u.msgs)
+	for {
+		select {
+		case <-u.done:
+			return
+		case line, ok := <-lines:
+			if !ok {
+				return
+			}
+			line = strings.TrimRight(line, "\r\n")
+			if strings.TrimSpace(line) != "" {
+				select {
+				case u.msgs <- line:
+				case <-u.done:
+					return
+				}
+			}
+		}
+	}
+}
+
+// pumpLines reads whole lines off the input source into lines until the source
+// ends or the UI closes. It parks in a read while the source stays open past
+// Close; expiring the source's read deadline is what frees it then.
+func (u *UI) pumpLines(lines chan<- string) {
+	defer close(lines)
 	r := bufio.NewReader(u.in)
 	for {
 		line, err := r.ReadString('\n')
-		line = strings.TrimRight(line, "\r\n")
-		if strings.TrimSpace(line) != "" {
-			select {
-			case u.msgs <- line:
-			case <-u.done:
-				return
-			}
+		select {
+		case lines <- line:
+		case <-u.done:
+			return
 		}
 		if err != nil {
 			return

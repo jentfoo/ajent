@@ -96,6 +96,26 @@ func newRecordingUI(tb testing.TB, in io.Reader) (*UI, *strings.Builder) {
 	return u, &out
 }
 
+// startPlainInput wires the plain-mode input loop: pumpLines reads the source
+// and readLines turns lines into submissions. The returned channel closes when
+// the pump ends.
+func startPlainInput(u *UI) <-chan string {
+	lines := make(chan string)
+	go u.pumpLines(lines)
+	go u.readLines(lines)
+	return lines
+}
+
+// isClosed reports whether ch is closed, draining at most one buffered value.
+func isClosed[T any](ch <-chan T) bool {
+	select {
+	case _, ok := <-ch:
+		return !ok
+	default:
+		return false
+	}
+}
+
 // snapshot reads the emulator screen while holding the UI lock.
 func (u *UI) snapshot(v *vt) string {
 	u.mu.Lock()
@@ -1047,7 +1067,7 @@ func TestUIReadLines(t *testing.T) {
 
 	pr, pw := io.Pipe()
 	u := withTimer(&UI{mode: ModePlain, in: pr, msgs: make(chan string), done: make(chan struct{})})
-	go u.readLines()
+	startPlainInput(u)
 	t.Cleanup(func() { _ = pr.Close() })
 
 	go func() {
@@ -1063,6 +1083,87 @@ func TestUIReadLines(t *testing.T) {
 			return false
 		}
 	}, time.Second, testPoll)
+}
+
+func TestUIClose(t *testing.T) {
+	t.Parallel()
+
+	t.Run("plain_mode_open_source", func(t *testing.T) {
+		v := newVT(40, 10)
+		pr, pw, err := os.Pipe()
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			require.NoError(t, pr.Close())
+			require.NoError(t, pw.Close())
+		})
+
+		u := withTimer(&UI{
+			theme:  NewTheme(ColorNone, DefaultPalette()),
+			render: newTestInline(v),
+			mode:   ModePlain,
+			in:     pr,
+			inFd:   -1,
+			msgs:   make(chan string),
+			done:   make(chan struct{}),
+		})
+		lines := startPlainInput(u)
+
+		// a submission before Close still lands
+		_, err = pw.WriteString("hello\n")
+		require.NoError(t, err)
+		select {
+		case got := <-u.Messages():
+			assert.Equal(t, "hello", got)
+		case <-time.After(time.Second):
+			t.Fatal("the typed line never arrived")
+		}
+
+		u.Close()
+		require.Eventually(t, func() bool { return isClosed(u.Messages()) }, time.Second, testPoll)
+		require.Eventually(t, func() bool { return isClosed(lines) }, time.Second, testPoll)
+	})
+
+	t.Run("terminal_input_open_source", func(t *testing.T) {
+		v := newVT(40, 10)
+		pr, pw, err := os.Pipe()
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			require.NoError(t, pr.Close())
+			require.NoError(t, pw.Close())
+		})
+
+		u := newTestUI(t, v, pr)
+
+		// a submission before Close still lands
+		_, err = pw.WriteString("hi\r")
+		require.NoError(t, err)
+		select {
+		case got := <-u.Messages():
+			assert.Equal(t, "hi", got)
+		case <-time.After(time.Second):
+			t.Fatal("Enter never submitted the typed line")
+		}
+
+		u.Close()
+		// keys closing proves run ended, reads closing proves its read pump ended
+		require.Eventually(t, func() bool { return isClosed(u.Messages()) }, time.Second, testPoll)
+		require.Eventually(t, func() bool { return isClosed(u.reader.keys) }, time.Second, testPoll)
+		require.Eventually(t, func() bool { return isClosed(u.reader.reads) }, time.Second, testPoll)
+	})
+
+	t.Run("stalled_key_stream", func(t *testing.T) {
+		// io.Pipe reads cannot be deadline-aborted, so the read pump stays parked
+		// on the source and reads never closes. run still ends on abort, so keys
+		// and Messages close.
+		v := newVT(40, 10)
+		pr, pw := io.Pipe() // pw stays open, so the pump parks on the source past Close
+		t.Cleanup(func() { _ = pw.Close() })
+		u := newTestUI(t, v, pr)
+
+		u.Close()
+		require.Eventually(t, func() bool { return isClosed(u.Messages()) }, time.Second, testPoll)
+		require.Eventually(t, func() bool { return isClosed(u.reader.keys) }, time.Second, testPoll)
+	})
 }
 
 func TestUISearchOverlay(t *testing.T) {

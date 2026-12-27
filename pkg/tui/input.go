@@ -5,6 +5,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -418,23 +419,34 @@ func arrowKey(final byte, params string) keyType {
 // inputReader decodes keys from a terminal in raw mode. Cursor position and
 // status reports are delivered separately so a query cannot swallow a keystroke.
 type inputReader struct {
-	src     io.Reader
-	keys    chan key
-	reports chan int      // never closed: cursorRow polls it, so it needs no end signal
-	status  chan struct{} // DSR replies answering the resize barrier probe
-	colors  chan string   // OSC 11 background answers
-	attrs   chan struct{} // DA1 replies, the fence behind an OSC 11 query
+	src      io.Reader
+	keys     chan key
+	reads    chan readResult // source chunks, closed when the read pump ends
+	reports  chan int        // never closed: cursorRow polls it, so it needs no end signal
+	status   chan struct{}   // DSR replies answering the resize barrier probe
+	colors   chan string     // OSC 11 background answers
+	attrs    chan struct{}   // DA1 replies, the fence behind an OSC 11 query
+	stop     chan struct{}   // closed by abort: ends run and the read pump
+	stopOnce sync.Once
 }
 
 func newInputReader(src io.Reader) *inputReader {
 	return &inputReader{
 		src:     src,
 		keys:    make(chan key, 64),
+		reads:   make(chan readResult, 1),
 		reports: make(chan int, 4),
 		status:  make(chan struct{}, 4),
 		colors:  make(chan string, 1),
 		attrs:   make(chan struct{}, 1),
+		stop:    make(chan struct{}),
 	}
+}
+
+// abort ends run and its read pump at their next channel boundary. A read
+// still parked on the source is freed by expiring the source's read deadline.
+func (r *inputReader) abort() {
+	r.stopOnce.Do(func() { close(r.stop) })
 }
 
 // dropPasteTail discards the remainder of a capped paste body, reporting whether
@@ -462,10 +474,10 @@ type readResult struct {
 	err  error
 }
 
-// run decodes until the source ends, then closes keys. A genuine Ctrl+D byte
-// (0x04) is decoded as keyEOF, and a closed input stream emits no keystroke: readers
-// stop on the channel close alone, so an external EOF never races with typed
-// input as an editing key.
+// run decodes until the source ends or abort fires, then closes keys. A
+// genuine Ctrl+D byte (0x04) is decoded as keyEOF, and a closed input stream
+// emits no keystroke: readers stop on the channel close alone, so an external
+// EOF never races with typed input as an editing key.
 //
 // A lone escape byte is indistinguishable from the start of a longer sequence
 // until either more bytes arrive or enough time passes, so it is held for
@@ -478,17 +490,7 @@ func (r *inputReader) run() {
 	defer close(r.colors)
 	defer close(r.attrs)
 
-	reads := make(chan readResult, 1)
-	go func() {
-		for {
-			chunk := make([]byte, readChunk)
-			n, err := r.src.Read(chunk)
-			reads <- readResult{data: chunk[:n], err: err}
-			if err != nil {
-				return
-			}
-		}
-	}()
+	go r.pump()
 
 	var buf []byte
 	var pasteScanned int                // bytes of an in-progress paste body already known to hold no terminator
@@ -592,7 +594,12 @@ func (r *inputReader) run() {
 		}
 
 		select {
-		case res := <-reads:
+		case <-r.stop:
+			return
+		case res, ok := <-r.reads:
+			if !ok {
+				return // the pump ended without a final chunk, nothing left to decode
+			}
 			if pendingEsc != nil && !timer.Stop() {
 				<-timer.C
 			}
@@ -608,12 +615,35 @@ func (r *inputReader) run() {
 		case <-pendingEsc:
 			flushText() // held text precedes the dropped sequence
 			if len(buf) == 1 {
-				r.keys <- key{typ: keyEscape} // a genuine lone Esc
+				select {
+				case r.keys <- key{typ: keyEscape}: // a genuine lone Esc
+				case <-r.stop:
+					return
+				}
 			}
 			buf = nil // truncated sequence: drop it rather than leak its bytes as runes
 			pasteScanned = 0
 		case <-pendingFlush:
 			flushText()
+		}
+	}
+}
+
+// pump reads raw source chunks into reads until the source ends. It parks in a
+// read while the source stays open past abort; expiring the source's read
+// deadline is what frees it then. Closing reads marks the pump's end.
+func (r *inputReader) pump() {
+	defer close(r.reads)
+	for {
+		chunk := make([]byte, readChunk)
+		n, err := r.src.Read(chunk)
+		select {
+		case r.reads <- readResult{data: chunk[:n], err: err}:
+		case <-r.stop:
+			return
+		}
+		if err != nil {
+			return
 		}
 	}
 }
@@ -637,7 +667,10 @@ func (r *inputReader) emit(k key) {
 		}
 	case keyIgnore:
 	default:
-		r.keys <- k
+		select {
+		case r.keys <- k:
+		case <-r.stop:
+		}
 	}
 }
 
@@ -663,6 +696,9 @@ func sendLatest[T any](ch chan T, v T) {
 // flush reports a trailing lone escape that the source ended on.
 func (r *inputReader) flush(buf []byte) {
 	if len(buf) == 1 && buf[0] == escByte {
-		r.keys <- key{typ: keyEscape}
+		select {
+		case r.keys <- key{typ: keyEscape}:
+		case <-r.stop:
+		}
 	}
 }
