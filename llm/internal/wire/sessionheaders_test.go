@@ -57,8 +57,24 @@ func TestSessionAffinityHeaders(t *testing.T) {
 		require.NoError(t, err)
 		collect(t, s)
 
-		assert.Equal(t, "sess-1", got.Header.Get("session_id"))
+		assert.Equal(t, "sess-1", got.Header.Get("session-id"))
 		assert.Equal(t, "sess-1", got.Header.Get("x-client-request-id"))
+		assert.Empty(t, got.Header.Get("session_id")) // underscore spelling dropped
+	})
+
+	t.Run("completions_openai_format", func(t *testing.T) {
+		srv, got := sseServer(t, "compat/text.sse")
+		p := newCompatTestProvider(t, srv.URL)
+		m := compatModel(func(c *llm.Capabilities) { c.SessionAffinity = true })
+
+		s, err := p.Stream(t.Context(), llm.Request{Model: m, SessionID: "sess-1"})
+		require.NoError(t, err)
+		collect(t, s)
+
+		assert.Equal(t, "sess-1", got.Header.Get("x-session-id"))
+		assert.Equal(t, "sess-1", got.Header.Get("x-client-request-id"))
+		assert.Empty(t, got.Header.Get("session_id"))
+		assert.Empty(t, got.Header.Get("x-session-affinity"))
 	})
 
 	t.Run("compat_openrouter_format", func(t *testing.T) {
@@ -84,7 +100,7 @@ func TestSessionAffinityHeaders(t *testing.T) {
 		collect(t, s)
 
 		assert.Equal(t, "yes", got.Header.Get("X-Keep"))
-		assert.NotContains(t, m.Headers, "session_id")
+		assert.NotContains(t, m.Headers, "session-id")
 	})
 
 	t.Run("request_headers_win_over_model_and_session", func(t *testing.T) {
@@ -94,12 +110,12 @@ func TestSessionAffinityHeaders(t *testing.T) {
 		p := newResponsesTestProvider(t, srv.URL)
 
 		s, err := p.Stream(t.Context(), llm.Request{Model: m, SessionID: "sess-1",
-			Headers: map[string]string{"X-Tenant": "request", "session_id": "mine"}})
+			Headers: map[string]string{"X-Tenant": "request", "session-id": "mine"}})
 		require.NoError(t, err)
 		collect(t, s)
 
 		assert.Equal(t, "request", got.Header.Get("X-Tenant"))
-		assert.Equal(t, "mine", got.Header.Get("session_id")) // overrides the affinity value
+		assert.Equal(t, "mine", got.Header.Get("session-id")) // overrides the affinity value
 	})
 
 	t.Run("provider_model_and_request_layers_stack", func(t *testing.T) {
@@ -120,5 +136,42 @@ func TestSessionAffinityHeaders(t *testing.T) {
 
 		assert.Equal(t, "model", got.Header.Get("X-Provider")) // model over provider
 		assert.Equal(t, "request", got.Header.Get("X-Tenant"))
+	})
+}
+
+func TestSessionAffinityKeys(t *testing.T) {
+	t.Parallel()
+
+	// exact names per dialect and format pair, hyphenated for nginx and Envoy
+	tests := []struct {
+		name    string
+		dialect llm.Dialect
+		format  string
+		want    []string
+	}{
+		{"responses_openai", llm.DialectOpenAIResponses, "", []string{"session-id", "x-client-request-id"}},
+		{"responses_openrouter", llm.DialectOpenAIResponses, llm.AffinityOpenRouter, []string{"x-session-id"}},
+		{"responses_nosession", llm.DialectOpenAIResponses, affinityNoSession, []string{"x-client-request-id"}},
+		{"completions_openai", llm.DialectOpenAICompletions, "", []string{"x-session-id", "x-client-request-id"}},
+		{"completions_openrouter", llm.DialectOpenAICompletions, llm.AffinityOpenRouter, []string{"x-session-id"}},
+		{"completions_nosession", llm.DialectOpenAICompletions, affinityNoSession, []string{"x-client-request-id"}},
+		{"anthropic_openai", llm.DialectAnthropic, "", []string{"x-session-affinity"}},
+		{"anthropic_openrouter", llm.DialectAnthropic, llm.AffinityOpenRouter, []string{"x-session-affinity"}},
+		{"anthropic_nosession", llm.DialectAnthropic, affinityNoSession, []string{"x-session-affinity"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			keys := sessionAffinityKeys(llm.Capabilities{
+				Dialect: tc.dialect, SessionAffinity: true, SessionAffinityFormat: tc.format,
+			})
+			assert.Equal(t, tc.want, keys)
+			for _, k := range keys {
+				assert.NotContains(t, k, "_")
+			}
+		})
+	}
+
+	t.Run("gated_off", func(t *testing.T) {
+		assert.Nil(t, sessionAffinityKeys(llm.Capabilities{Dialect: llm.DialectOpenAIResponses}))
 	})
 }

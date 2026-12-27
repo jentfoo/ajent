@@ -34,9 +34,18 @@ const (
 	longCacheTTL = "1h"
 )
 
-// clientRequestIDHeader names the session-affinity request header carrying a
-// caller-supplied id so a proxy can pin the same upstream connection.
-const clientRequestIDHeader = "x-client-request-id"
+// Session-affinity header names, hyphenated: nginx drops underscore
+// names by default and Envoy rejects them.
+const (
+	// clientRequestIDHeader carries a caller-supplied id for proxy pinning.
+	clientRequestIDHeader = "x-client-request-id"
+	// sessionIDHeader is read by the Codex backend on the Responses dialect.
+	sessionIDHeader = "session-id"
+	// routerSessionIDHeader is read by routing proxies on OpenAI-compatible endpoints.
+	routerSessionIDHeader = "x-session-id"
+	// affinityHeader is the Anthropic-dialect session header.
+	affinityHeader = "x-session-affinity"
+)
 
 // affinityNoSession is the SessionAffinityFormat for OpenAI-compatible servers
 // with no session header, leaving only the request id for affinity.
@@ -404,28 +413,20 @@ func sessionAffinityKeys(caps llm.Capabilities) []string {
 	if !caps.SessionAffinity {
 		return nil
 	}
-	switch caps.Dialect {
-	case llm.DialectOpenAIResponses:
-		switch caps.SessionAffinityFormat {
-		case llm.AffinityOpenRouter:
-			return []string{"x-session-id"}
-		case affinityNoSession:
-			return []string{clientRequestIDHeader}
-		default: // openai
-			return []string{"session_id", clientRequestIDHeader}
-		}
-	case llm.DialectAnthropic:
-		return []string{"x-session-affinity"}
-	default: // chat-completions
-		switch caps.SessionAffinityFormat {
-		case llm.AffinityOpenRouter:
-			return []string{"x-session-id"}
-		case affinityNoSession:
-			return []string{clientRequestIDHeader, "x-session-affinity"}
-		default: // openai
-			return []string{"session_id", clientRequestIDHeader, "x-session-affinity"}
-		}
+	if caps.Dialect == llm.DialectAnthropic {
+		return []string{affinityHeader} // format ignored, self-hosted routers read this name
 	}
+	// the openrouter and nosession formats mean the same on both OpenAI dialects
+	switch caps.SessionAffinityFormat {
+	case llm.AffinityOpenRouter:
+		return []string{routerSessionIDHeader}
+	case affinityNoSession:
+		return []string{clientRequestIDHeader}
+	}
+	if caps.Dialect == llm.DialectOpenAIResponses { // the name the Codex backend reads
+		return []string{sessionIDHeader, clientRequestIDHeader}
+	}
+	return []string{routerSessionIDHeader, clientRequestIDHeader} // completions: the routing ecosystem
 }
 
 // requestHeaders overlays the session-affinity keys and the request's own
