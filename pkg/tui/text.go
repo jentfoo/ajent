@@ -63,14 +63,15 @@ func oneLine(s string) string {
 }
 
 // sanitizeRow returns s safe to draw as exactly one terminal row: line breaks
-// and tabs fold to single spaces, other control bytes drop, and of the escape
-// sequences only complete non-private SGR survives. A cursor-motion or screen
-// escape in caller text moves the cursor in ways no row count predicted, so
-// the park lands inside the block and the next erase strands its top row. A
-// truncated escape would swallow the park sequence as parameters. Runs at the
-// public boundary, in shadeRow and in the renderers, so it must be idempotent.
+// and tabs fold to single spaces, other control bytes drop, invalid UTF-8
+// re-encodes, and of the escape sequences only complete non-private SGR
+// survives. A cursor-motion or screen escape in caller text moves the cursor
+// in ways no row count predicted, so the park lands inside the block and the
+// next erase strands its top row. A truncated escape would swallow the park
+// sequence as parameters. Runs at the public boundary, in shadeRow and in the
+// renderers, so it must be idempotent.
 func sanitizeRow(s string) string {
-	if !strings.Contains(s, esc) && !strings.ContainsFunc(s, isControl) {
+	if !strings.Contains(s, esc) && !strings.ContainsFunc(s, isControl) && utf8.ValidString(s) {
 		return s
 	}
 	var b strings.Builder
@@ -85,6 +86,13 @@ func sanitizeRow(s string) string {
 		b.WriteString(foldControls(seg.text))
 	}
 	return b.String()
+}
+
+// plainRow is sanitizeRow with every escape sequence dropped. The plain
+// renderer promises a pipe no terminal escapes at all, so even the SGR
+// sanitizeRow keeps for the styled modes cannot survive it.
+func plainRow(s string) string {
+	return stripANSI(sanitizeRow(s))
 }
 
 // isSGR reports whether seq is a complete CSI sequence that only sets graphic
@@ -240,6 +248,22 @@ func splitANSI(s string) []ansiSegment {
 		segs = append(segs, ansiSegment{text: s[start:]})
 	}
 	return segs
+}
+
+// stripANSI returns s with every escape sequence removed, keeping the text
+// runs between them, so the result holds no ESC byte.
+func stripANSI(s string) string {
+	if !strings.Contains(s, esc) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, seg := range splitANSI(s) {
+		if !seg.escape {
+			b.WriteString(seg.text)
+		}
+	}
+	return b.String()
 }
 
 // escapeEnd returns the index just past the escape sequence beginning at i.

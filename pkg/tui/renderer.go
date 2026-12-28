@@ -252,7 +252,8 @@ func newRenderer(mode Mode, theme Theme, out io.Writer, outFd int) renderer {
 }
 
 // plainRenderer writes bare lines with no cursor control, for pipes and dumb
-// terminals. Its theme carries no color, so nothing it writes is styled.
+// terminals. commitHist sanitizes but keeps SGR for the styled modes, and a
+// pipe interprets none of it, so commit strips rows to text.
 type plainRenderer struct {
 	out io.Writer
 }
@@ -264,16 +265,16 @@ func (p *plainRenderer) commit(lines []histLine) {
 	var b strings.Builder
 	for _, l := range lines {
 		if l.structured() {
-			// rows() lays intent out as text. Plain's ColorNone theme means a
-			// rule's style is empty, so no SGR leaks into a pipe
+			// caller SGR rides in table cells and a baked rule style, so laid
+			// rows strip too
 			for _, row := range l.rows(defaultWidth) {
-				b.WriteString(row)
+				b.WriteString(plainRow(row))
 				b.WriteString("\n")
 			}
-		} else {
-			b.WriteString(l.text)
-			b.WriteString("\n")
+			continue
 		}
+		b.WriteString(plainRow(l.text))
+		b.WriteString("\n")
 	}
 	_, _ = io.WriteString(p.out, b.String())
 }

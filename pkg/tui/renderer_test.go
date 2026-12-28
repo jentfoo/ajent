@@ -117,13 +117,49 @@ func TestParseMode(t *testing.T) {
 func TestPlainRenderer(t *testing.T) {
 	t.Parallel()
 
-	var buf strings.Builder
-	p := &plainRenderer{out: &buf}
-	p.commit([]histLine{{text: "one"}, {text: "two"}, {rule: true}})
-	p.setLive([]string{"❯ ignored"}, 0, 0)
+	t.Run("commits_bare_lines", func(t *testing.T) {
+		var buf strings.Builder
+		p := &plainRenderer{out: &buf}
+		p.commit([]histLine{{text: "one"}, {text: "two"}, {rule: true}})
+		p.setLive([]string{"❯ ignored"}, 0, 0)
 
-	assert.Equal(t, "one\ntwo\n"+strings.Repeat(ruleChar, defaultWidth)+"\n", buf.String())
-	assert.False(t, p.scroll(1))
+		assert.Equal(t, "one\ntwo\n"+strings.Repeat(ruleChar, defaultWidth)+"\n", buf.String())
+		assert.False(t, p.scroll(1))
+	})
+
+	t.Run("styled_text_stripped", func(t *testing.T) {
+		var buf strings.Builder
+		p := &plainRenderer{out: &buf}
+		p.commit([]histLine{{text: "\x1b[1mbold\x1b[0m\x1b[2B tail"}})
+
+		assert.Equal(t, "bold tail\n", buf.String())
+		assert.NotContains(t, buf.String(), "\x1b")
+	})
+
+	t.Run("table_cells_stripped", func(t *testing.T) {
+		var buf strings.Builder
+		p := &plainRenderer{out: &buf}
+		p.commit([]histLine{{table: &mdTable{
+			header: []string{"\x1b[1mname\x1b[0m"},
+			rows:   [][]string{{"\x1b[31mred\x1b[0m"}},
+			align:  []mdAlign{alignLeft},
+		}}})
+
+		out := buf.String()
+		assert.NotContains(t, out, "\x1b")
+		assert.Contains(t, out, "name")
+		assert.Contains(t, out, "red")
+	})
+
+	t.Run("styled_rule_stripped", func(t *testing.T) {
+		var buf strings.Builder
+		p := &plainRenderer{out: &buf}
+		st := NewTheme(ColorBasic, DefaultPalette()).Dim
+		p.commit([]histLine{{rule: true, style: st}})
+
+		assert.Equal(t, strings.Repeat(ruleChar, defaultWidth)+"\n", buf.String())
+		assert.NotContains(t, buf.String(), "\x1b")
+	})
 }
 
 func TestHistLineRows(t *testing.T) {

@@ -205,6 +205,17 @@ func TestSanitizeRow(t *testing.T) {
 		{name: "c0_dropped", in: "a\x00\x01\x02b", want: "ab"},
 		{name: "del_dropped", in: "a\x7fb", want: "ab"},
 		{name: "c1_dropped", in: "a\u009bb\u0090c", want: "abc"},
+		// raw C1 bytes are invalid UTF-8, so they re-encode rather than drop,
+		// and can no longer ride the fast path to the terminal
+		{name: "raw_c1_reencoded", in: "a\x9bb\x90c", want: "a\uFFFDb\uFFFDc"},
+		{name: "raw_invalid_reencoded", in: "a\xffb", want: "a\uFFFDb"},
+		// a properly encoded C1 drops like any control
+		{name: "encoded_c1_dropped", in: "a\u0085b\u009dc", want: "abc"},
+		// valid Unicode text is never touched, replacement chars included
+		{name: "replacement_char_kept", in: "a\uFFFDb", want: "a\uFFFDb"},
+		// re-encoding around a dropped escape keeps the second pass from
+		// combining the leftovers into a C1 it would treat differently
+		{name: "invalid_bytes_around_escape", in: "a\xc2\x1b[2B\x9bb", want: "a\uFFFD\uFFFDb"},
 		{name: "wide_kept", in: "\u4e16\u754c \x1b[2B", want: "\u4e16\u754c "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -254,6 +265,7 @@ func FuzzSanitizeRow(f *testing.F) {
 	f.Add("trunc\x1b[12")
 	f.Add("\u009b2Bc1\u0090")
 	f.Add("\x1bD\x1bE\x1bM\x7f\x00")
+	f.Add("a\xff\x9b\x1b[2Bc\x00d")
 	f.Fuzz(func(t *testing.T, s string) {
 		san := sanitizeRow(s)
 		assert.Equal(t, san, sanitizeRow(san))
@@ -265,6 +277,46 @@ func FuzzSanitizeRow(f *testing.F) {
 			assert.Equal(t, row, v.row, "width %d: the row stays on one terminal row", w)
 		}
 	})
+}
+
+func TestPlainRow(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ name, in, want string }{
+		{name: "plain_unchanged", in: "plain text", want: "plain text"},
+		{name: "sgr_dropped", in: "\x1b[1mbold\x1b[0m tail", want: "bold tail"},
+		{name: "motion_dropped", in: "sub \x1b[2B boom", want: "sub  boom"},
+		{name: "tab_folds", in: "a\tb", want: "a b"},
+		{name: "raw_invalid_reencoded", in: "a\xff\x9bb", want: "a\uFFFD\uFFFDb"},
+		{name: "wide_rune_kept", in: "\u4e16\u754c", want: "\u4e16\u754c"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := plainRow(tc.in)
+			assert.Equal(t, tc.want, out)
+			assert.Equal(t, out, plainRow(out))
+			assert.NotContains(t, out, "\x1b")
+		})
+	}
+}
+
+func TestStripANSI(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ name, in, want string }{
+		{name: "plain_unchanged", in: "plain text", want: "plain text"},
+		{name: "sgr_removed", in: "\x1b[1mbold\x1b[0m", want: "bold"},
+		{name: "sgr_between_text", in: "a\x1b[1mb\x1b[0mc", want: "abc"},
+		{name: "osc_removed", in: "\x1b]0;title\x07x", want: "x"},
+		{name: "truncated_csi_removed", in: "a\x1b[12", want: "a"},
+		{name: "lone_esc_removed", in: "a\x1bb", want: "a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := stripANSI(tc.in)
+			assert.Equal(t, tc.want, out)
+			assert.Equal(t, out, stripANSI(out))
+			assert.NotContains(t, out, "\x1b")
+		})
+	}
 }
 
 func TestPaintCaret(t *testing.T) {
