@@ -2,9 +2,12 @@ package httputil
 
 import (
 	"context"
+	"encoding/base64"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +22,12 @@ const testAPIKey = "sk-secret-do-not-leak"
 
 // no key shape so tests on the literal path cannot pass on pattern alone
 const testPlainKey = "org-plain-credential-9f2"
+
+// roundTripperFunc adapts a function into a transport, for errors no server can
+// produce.
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // testRequest builds a call with a deterministic clock, jitter and recorded
 // sleeps. The returned slices are filled as Do runs.
@@ -324,6 +333,22 @@ func TestDo(t *testing.T) {
 		}
 	})
 
+	t.Run("malformed_query_redacts_url_in_error", func(t *testing.T) {
+		// the query parser drops the credential pair whole, so the raw form is
+		// what redaction has to work from
+		r, hc, _, logs := testRequest(t, "http://127.0.0.1:1") // nothing listens, dial fails
+		r.Retry.Attempts = 1
+		r.URL += "?api_key=" + testAPIKey + "%zz;next=1"
+		_, err := Do(t.Context(), hc, r)
+		require.Error(t, err)
+
+		assert.NotContains(t, err.Error(), testAPIKey)
+		require.NotEmpty(t, *logs)
+		for _, ev := range *logs {
+			assert.NotContains(t, ev.URL, testAPIKey)
+		}
+	})
+
 	t.Run("error_body_scrubs_echoed_key", func(t *testing.T) {
 		srv, _ := countingServer(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -390,6 +415,130 @@ func TestDo(t *testing.T) {
 				}
 			})
 		}
+	})
+
+	t.Run("nested_url_error_from_round_tripper_scrubbed", func(t *testing.T) {
+		hc := New(Options{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
+			inner := &url.Error{Op: "Get", URL: "https://inner.test/v1?api_key=" + testAPIKey, Err: io.EOF}
+			return nil, fmt.Errorf("dial: %w", inner)
+		})})
+		r, _, _, logs := testRequest(t, "https://x.test")
+		_, err := Do(t.Context(), hc, r)
+		require.Error(t, err)
+
+		// the baked message text needs the render time scrub, the wrapped field
+		// the structural rewrite
+		assert.NotContains(t, err.Error(), testAPIKey)
+		for _, ev := range *logs {
+			assert.NotContains(t, ev.Err.Error(), testAPIKey)
+		}
+	})
+
+	t.Run("redirect_location_error_scrubbed", func(t *testing.T) {
+		// the client parses the Location before the redirect policy runs, and a
+		// parse failure bakes the raw value into the error message
+		srv, _ := countingServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", "https://user:"+testPlainKey+"%zz@evil.test/")
+			w.WriteHeader(http.StatusFound)
+		})
+
+		r, hc, _, logs := testRequest(t, srv.URL)
+		r.URL += "?api_key=" + testPlainKey
+		_, err := Do(t.Context(), hc, r)
+		require.Error(t, err)
+
+		assert.NotContains(t, err.Error(), testPlainKey)
+		assert.Contains(t, err.Error(), redactedMask)
+		require.NotEmpty(t, *logs)
+		for _, ev := range *logs {
+			assert.NotContains(t, ev.URL, testPlainKey)
+			if ev.Err != nil {
+				assert.NotContains(t, ev.Err.Error(), testPlainKey)
+			}
+		}
+	})
+
+	t.Run("userinfo_basic_echo_scrubbed", func(t *testing.T) {
+		srv, _ := countingServer(t, func(w http.ResponseWriter, req *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, req.Header.Get("Authorization"))
+		})
+		u, err := url.Parse(srv.URL)
+		require.NoError(t, err)
+		u.User = url.UserPassword("user", testPlainKey)
+
+		r, hc, _, _ := testRequest(t, srv.URL)
+		r.Headers = nil // the transport only generates Basic without one
+		r.URL = u.String()
+		var got string
+		r.Error = func(_ int, body []byte, _ time.Duration) (error, bool) {
+			got = string(body)
+			return context.Canceled, false
+		}
+		_, err = Do(t.Context(), hc, r)
+		require.ErrorIs(t, err, context.Canceled)
+
+		basic := base64.StdEncoding.EncodeToString([]byte("user:" + testPlainKey))
+		assert.NotContains(t, got, testPlainKey)
+		assert.NotContains(t, got, basic)
+		assert.Contains(t, got, redactedMask)
+	})
+
+	t.Run("proxy_basic_echo_scrubbed", func(t *testing.T) {
+		authCh := make(chan string, 1)
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			authCh <- req.Header.Get("Proxy-Authorization")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, req.Header.Get("Proxy-Authorization"))
+		}))
+		t.Cleanup(proxy.Close)
+		proxyURL, err := url.Parse(proxy.URL)
+		require.NoError(t, err)
+		proxyURL.User = url.UserPassword("puser", testPlainKey)
+
+		r, _, _, _ := testRequest(t, "http://target.test") // never dialed, the proxy answers
+		hc := New(Options{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}})
+		var got string
+		r.Error = func(_ int, body []byte, _ time.Duration) (error, bool) {
+			got = string(body)
+			return context.Canceled, false
+		}
+		_, err = Do(t.Context(), hc, r)
+		require.ErrorIs(t, err, context.Canceled)
+
+		sent := <-authCh
+		require.NotEmpty(t, sent) // the proxy did see the generated credentials
+		assert.NotContains(t, got, sent)
+		assert.Contains(t, got, redactedMask)
+	})
+
+	t.Run("connection_cut_mid_secret_drops_fragment", func(t *testing.T) {
+		srv, _ := countingServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				panic("response is not a hijacker")
+			}
+			conn, buf, err := hj.Hijack()
+			if err != nil {
+				panic(err)
+			}
+			defer func() { _ = conn.Close() }()
+			// a Content-Length longer than what gets written cuts the body
+			_, _ = buf.WriteString("HTTP/1.1 500 Internal Server Error\r\n" +
+				"Content-Length: 64\r\n\r\n" + `{"error":"key ` + testAPIKey[:12])
+			_ = buf.Flush()
+		})
+
+		r, hc, _, _ := testRequest(t, srv.URL)
+		var got string
+		r.Error = func(_ int, body []byte, _ time.Duration) (error, bool) {
+			got = string(body)
+			return context.Canceled, false
+		}
+		_, err := Do(t.Context(), hc, r)
+		require.ErrorIs(t, err, context.Canceled)
+
+		assert.NotContains(t, got, testAPIKey[:4])
 	})
 
 	t.Run("permanent_transport_error_fails_fast", func(t *testing.T) {

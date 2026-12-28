@@ -127,7 +127,7 @@ func doAttempt(ctx context.Context, hc *http.Client, r Request, h callHooks, att
 		// a construction failure never reaches the send path's redaction, and a
 		// parse failure is a *url.Error carrying the raw URL verbatim, so both
 		// surfaces are scrubbed structurally here instead
-		redactRawErrURL(err)
+		redactErrURL(err)
 		emit(r.Log, LogEvent{Name: r.Name, Method: r.Method,
 			URL: redactRawURL(r.URL), Header: redactedCallerHeaders(r.Headers),
 			Attempt: attemptNum, Duration: h.now().Sub(start), Err: err})
@@ -136,15 +136,17 @@ func doAttempt(ctx context.Context, hc *http.Client, r Request, h callHooks, att
 
 	resp, err := hc.Do(req)
 	if err != nil {
-		// the raw *url.Error would render the credentialed URL verbatim, and the
-		// same value feeds the LogEvent below, so both paths see the redacted form
-		redactErrURL(err, req.URL)
-		emit(r.Log, LogEvent{Name: r.Name, Method: r.Method, URL: redactURL(req.URL),
-			Header: redactHeaders(req.Header), Attempt: attemptNum,
-			Duration: h.now().Sub(start), Err: err})
+		// the url.Error renders the credentialed URL verbatim, nested ones too,
+		// while a secret baked into message text, as a redirect Location parse
+		// failure carries it, only a text scrub reaches
+		redactErrURL(err)
 		// a deadline-shaped failure on a live ctx is the transport's header bound,
 		// not the caller's, so it is marked where it is raised
 		err = markHeaderTimeout(ctx, err)
+		err = redactErrText(err, requestSecrets(hc, req))
+		emit(r.Log, LogEvent{Name: r.Name, Method: r.Method, URL: redactURL(req.URL),
+			Header: redactHeaders(req.Header), Attempt: attemptNum,
+			Duration: h.now().Sub(start), Err: err})
 		if ShouldRetryTransport(err) {
 			return nil, 0, &retryableError{err: err}
 		}
@@ -163,7 +165,7 @@ func doAttempt(ctx context.Context, hc *http.Client, r Request, h callHooks, att
 		return resp, 0, nil
 	}
 
-	errBody := readErrorBody(resp, secretValues(req.Header, req.URL))
+	errBody := readErrorBody(resp, requestSecrets(hc, req))
 	retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"), h.now())
 	var errOut error
 	var retryable bool

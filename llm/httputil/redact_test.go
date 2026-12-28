@@ -1,6 +1,9 @@
 package httputil
 
 import (
+	"encoding/base64"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -116,7 +119,13 @@ func TestRedactURL(t *testing.T) {
 		{"token_param", "https://x.test/v1?token=" + testAPIKey, "token=redacted"},
 		{"auth_param", "https://x.test/v1?auth=" + testAPIKey, "auth=redacted"},
 		{"secret_param", "https://x.test/v1?secret=" + testAPIKey, "secret=redacted"},
-		{"userinfo_masked", "https://user:pw@" + "x.test/v1", "x.test/v1"},
+		{"userinfo_masked", "https://user:pw@x.test/v1", "x.test/v1"},
+		// the query parser drops pairs with invalid escapes or semicolons, so
+		// redaction has to work from the raw form to catch these
+		{"invalid_escape_in_value", "https://x.test/v1?api_key=" + testAPIKey + "%zz", "api_key=redacted"},
+		{"invalid_escape_in_other_pair", "https://x.test/v1?api_key=" + testAPIKey + "&next=%zz", "api_key=redacted"},
+		{"semicolon_after_value", "https://x.test/v1?api_key=" + testAPIKey + ";next=1", "api_key=redacted"},
+		{"semicolon_before_value", "https://x.test/v1?next=1;api_key=" + testAPIKey, "api_key=redacted"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -126,6 +135,16 @@ func TestRedactURL(t *testing.T) {
 			assert.NotContains(t, got, "user:pw")
 		})
 	}
+
+	t.Run("chained_tail_masked_with_the_name", func(t *testing.T) {
+		got := redactURL(parseTestURL(t, "https://x.test/v1?key="+testPlainKey+";x=1"))
+		assert.Equal(t, "https://x.test/v1?key=redacted", got)
+	})
+
+	t.Run("benign_semicolon_pair_kept", func(t *testing.T) {
+		got := redactURL(parseTestURL(t, "https://x.test/v1?q=a;b"))
+		assert.Equal(t, "https://x.test/v1?q=a;b", got)
+	})
 }
 
 func TestCredentialName(t *testing.T) {
@@ -162,6 +181,55 @@ func TestCredentialName(t *testing.T) {
 	})
 }
 
+func TestCredentialValueStart(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		seg  string
+		want int
+	}{
+		{"credential_pair", "api_key=" + testPlainKey, 8},
+		{"encoded_name", "api%5Fkey=" + testPlainKey, 10},
+		{"valueless_pair", "key", -1},
+		{"benign_pair", "model=opus", -1},
+		{"chained_credential", "x=1;key=" + testPlainKey, 8},
+		{"credential_claims_chained_tail", "key=abc;def", 4},
+		{"chained_benign", "x=1;y=2", -1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, credentialValueStart(tc.seg))
+		})
+	}
+}
+
+func TestRedactRawURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"drops_userinfo", "https://user:pw@x.test/v1", "https://x.test/v1"},
+		{"last_at_wins", "https://a:b@c@d/p", "https://d/p"},
+		{"masks_credential_query", "https://h/p?model=opus&key=" + testPlainKey + "#f",
+			"https://h/p?model=opus&key=redacted#f"},
+		{"encoded_name_masked", "https://h/p?api%5Fkey=" + testPlainKey, "https://h/p?api%5Fkey=redacted"},
+		{"valueless_pair_kept", "https://h/p?key", "https://h/p?key"},
+		{"no_scheme_masks_query", "/p?token=" + testPlainKey, "/p?token=redacted"},
+		{"nothing_to_redact", "ht tp://x", "ht tp://x"},
+		{"semicolon_chained_pair_masked", "https://h/p?x=1;key=" + testPlainKey, "https://h/p?x=1;key=redacted"},
+		{"chained_tail_claimed", "https://h/p?key=" + testPlainKey + ";x=1", "https://h/p?key=redacted"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, redactRawURL(tc.raw))
+		})
+	}
+}
+
 func TestRedactErrURL(t *testing.T) {
 	t.Parallel()
 
@@ -171,7 +239,7 @@ func TestRedactErrURL(t *testing.T) {
 	t.Run("rewrites_the_url_error", func(t *testing.T) {
 		uerr := &url.Error{Op: "Post", URL: u.String(), Err: io.EOF}
 
-		redactErrURL(uerr, u)
+		redactErrURL(uerr)
 		assert.Equal(t, "Post \"https://x.test/v1?api_key=redacted\": "+io.EOF.Error(), uerr.Error())
 	})
 
@@ -179,15 +247,82 @@ func TestRedactErrURL(t *testing.T) {
 		var redacted *url.Error
 		wrapped := &retryableError{err: &url.Error{Op: "Post", URL: u.String(), Err: io.EOF}}
 
-		redactErrURL(wrapped, u)
+		redactErrURL(wrapped)
 		require.ErrorAs(t, wrapped, &redacted)
 		assert.NotContains(t, redacted.Error(), testAPIKey)
 	})
 
-	t.Run("other_errors_untouched", func(t *testing.T) {
-		plain := io.EOF
-		redactErrURL(plain, u)
-		assert.Equal(t, io.EOF, plain)
+	t.Run("nested_url_error_scrubbed", func(t *testing.T) {
+		// a custom transport's inner url.Error rides along as a field, which
+		// renders lazily, so the field rewrite reaches it
+		inner := &url.Error{Op: "Get", URL: "https://inner.test/v1?api_key=" + testAPIKey, Err: io.EOF}
+		outer := &url.Error{Op: "Post", URL: u.String(), Err: inner}
+
+		redactErrURL(outer)
+		assert.Equal(t, "https://inner.test/v1?api_key=redacted", inner.URL)
+		assert.NotContains(t, outer.Error(), testAPIKey)
+	})
+
+	t.Run("baked_text_left_for_redactErrText", func(t *testing.T) {
+		// fmt.Errorf formats eagerly, so the inner URL is baked into the message
+		// and no field rewrite can reach it; do.go scrubs that at render time
+		inner := &url.Error{Op: "Get", URL: "https://inner.test/v1?api_key=" + testAPIKey, Err: io.EOF}
+		outer := &url.Error{Op: "Post", URL: u.String(), Err: fmt.Errorf("dial: %w", inner)}
+
+		redactErrURL(outer)
+		assert.Equal(t, "https://inner.test/v1?api_key=redacted", inner.URL)
+	})
+
+	t.Run("joined_url_errors_scrubbed", func(t *testing.T) {
+		joined := errors.Join(io.EOF, &url.Error{Op: "Post", URL: u.String(), Err: io.EOF})
+
+		redactErrURL(joined)
+		assert.NotContains(t, joined.Error(), testAPIKey)
+	})
+
+	t.Run("parse_error_rewritten", func(t *testing.T) {
+		raw := "https://user:" + testPlainKey + "%zz@x.test/v1"
+		//nolint:staticcheck // an invalid escape is the case under test
+		_, perr := url.Parse(raw)
+		require.Error(t, perr)
+
+		redactErrURL(perr)
+		assert.NotContains(t, perr.Error(), testPlainKey)
+	})
+}
+
+func TestRedactErrText(t *testing.T) {
+	t.Parallel()
+
+	t.Run("scrubs_a_baked_secret", func(t *testing.T) {
+		// a redirect Location parse failure bakes the raw header into the text
+		err := fmt.Errorf("failed to parse Location header %q: %w",
+			"https://user:"+testPlainKey+"%zz@evil.test/", io.EOF)
+
+		got := redactErrText(err, []string{testPlainKey})
+		assert.NotContains(t, got.Error(), testPlainKey)
+		assert.Contains(t, got.Error(), redactedMask)
+	})
+
+	t.Run("scrubs_a_key_shape_without_a_secret", func(t *testing.T) {
+		err := errors.New("rejected key " + testAPIKey)
+
+		assert.NotContains(t, redactErrText(err, nil).Error(), testAPIKey)
+	})
+
+	t.Run("returns_the_original_when_clean", func(t *testing.T) {
+		err := errors.New("connection refused")
+
+		assert.Same(t, err, redactErrText(err, []string{testPlainKey}))
+	})
+
+	t.Run("keeps_the_chain_reachable", func(t *testing.T) {
+		inner := &url.Error{Op: "Get", URL: "https://x.test/v1?key=" + testPlainKey, Err: io.EOF}
+
+		got := redactErrText(inner, []string{testPlainKey})
+		var ue *url.Error
+		require.ErrorAs(t, got, &ue)
+		assert.ErrorIs(t, got, io.EOF)
 	})
 }
 
@@ -202,11 +337,9 @@ func TestScrubSecrets(t *testing.T) {
 	})
 
 	t.Run("replaces_bearer_token_without_prefix", func(t *testing.T) {
-		body := []byte(`error: token ` +
-			strings.TrimPrefix("Bearer "+testAPIKey, "Bearer ") + ` rejected`)
+		body := []byte(`error: token ` + testAPIKey + ` rejected`)
 
-		secrets := secretValues(http.Header{"Authorization": {"Bearer " + testAPIKey}}, nil)
-		got := string(scrubSecrets(body, secrets))
+		got := string(scrubSecrets(body, []string{"Bearer " + testAPIKey}))
 		assert.NotContains(t, got, testAPIKey)
 	})
 
@@ -316,151 +449,44 @@ func TestExpandSecrets(t *testing.T) {
 func TestURLSecrets(t *testing.T) {
 	t.Parallel()
 
-	t.Run("nil_url", func(t *testing.T) {
-		assert.Empty(t, urlSecrets(nil))
-	})
-
-	t.Run("no_credentials", func(t *testing.T) {
-		assert.Empty(t, urlSecrets(parseTestURL(t, "https://x.test/v1?model=opus")))
-	})
-
-	t.Run("collects_credential_query_values", func(t *testing.T) {
-		u := parseTestURL(t, "https://x.test/v1?api_key=abc&key=def&model=opus")
-		assert.Equal(t, []string{"abc", "def"}, urlSecrets(u))
-	})
-
-	t.Run("collects_raw_and_decoded_forms", func(t *testing.T) {
-		u := parseTestURL(t, "https://x.test/v1?api_key=a%2Bb%3D")
-		assert.Equal(t, []string{"a%2Bb%3D", "a+b="}, urlSecrets(u))
-	})
-
-	t.Run("matches_encoded_names", func(t *testing.T) {
-		u := parseTestURL(t, "https://x.test/v1?api%5Fkey=abc")
-		assert.Equal(t, []string{"abc"}, urlSecrets(u))
-	})
-
-	t.Run("collects_userinfo", func(t *testing.T) {
-		u := parseTestURL(t, "https://user:pw@x.test/v1")
-		assert.Equal(t, []string{"user", "pw"}, urlSecrets(u))
-	})
-
-	t.Run("collects_encoded_userinfo", func(t *testing.T) {
-		u := parseTestURL(t, "https://user:p%40ss@x.test/v1")
-		assert.Equal(t, []string{"user", "p@ss", "p%40ss"}, urlSecrets(u))
-	})
-
-	t.Run("collects_password_only_userinfo", func(t *testing.T) {
-		u := parseTestURL(t, "https://:"+testPlainKey+"@x.test/v1")
-		assert.Equal(t, []string{testPlainKey}, urlSecrets(u))
-	})
-
-	t.Run("collects_username_without_password", func(t *testing.T) {
-		u := parseTestURL(t, "https://"+testPlainKey+"@x.test/v1")
-		assert.Equal(t, []string{testPlainKey}, urlSecrets(u))
-	})
-
-	t.Run("collects_repeated_values", func(t *testing.T) {
-		u := parseTestURL(t, "https://x.test/v1?token=one&token=two")
-		assert.Equal(t, []string{"one", "two"}, urlSecrets(u))
-	})
-}
-
-func TestSecretValues(t *testing.T) {
-	t.Parallel()
-
-	t.Run("collects_credential_headers", func(t *testing.T) {
-		h := http.Header{}
-		h.Set("Authorization", "Bearer "+testAPIKey)
-		h.Set("X-Api-Key", testAPIKey)
-		h.Set("Content-Type", "application/json")
-
-		got := secretValues(h, nil)
-		assert.ElementsMatch(t, []string{"Bearer " + testAPIKey, testAPIKey, testAPIKey}, got)
-	})
-
-	t.Run("collects_custom_credential_headers", func(t *testing.T) {
-		h := http.Header{}
-		h.Set("X-Custom-Token", testAPIKey)
-
-		got := secretValues(h, nil)
-		assert.Equal(t, []string{testAPIKey}, got)
-	})
-
-	t.Run("collects_url_query_credentials", func(t *testing.T) {
-		got := secretValues(nil, parseTestURL(t, "https://x.test/v1?api_key="+testPlainKey))
-
-		assert.Equal(t, []string{testPlainKey}, got)
-	})
-
-	t.Run("collects_userinfo_credentials", func(t *testing.T) {
-		got := secretValues(nil, parseTestURL(t, "https://user:"+testPlainKey+"@x.test/v1"))
-		assert.Equal(t, []string{testPlainKey}, got)
-	})
-
-	t.Run("merges_header_and_url_values", func(t *testing.T) {
-		h := http.Header{}
-		h.Set("X-Api-Key", testAPIKey)
-		u := parseTestURL(t, "https://x.test/v1?access_token="+testPlainKey)
-
-		got := secretValues(h, u)
-		assert.ElementsMatch(t, []string{testAPIKey, testPlainKey}, got)
-	})
-
-	t.Run("splits_scheme_pairs", func(t *testing.T) {
-		h := http.Header{}
-		h.Set("Authorization", "Basic dXNlcjpwYXNz")
-
-		got := secretValues(h, nil)
-		assert.ElementsMatch(t, []string{"Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"}, got)
-	})
-
-	t.Run("empty_inputs", func(t *testing.T) {
-		assert.Empty(t, secretValues(http.Header{}, nil))
-	})
-}
-
-func TestRedactRawURL(t *testing.T) {
-	t.Parallel()
-
 	tests := []struct {
 		name string
 		raw  string
-		want string
+		want []string
 	}{
-		{"drops_userinfo", "https://user:pw@x.test/v1", "https://x.test/v1"},
-		{"last_at_wins", "https://a:b@c@d/p", "https://d/p"},
-		{"masks_credential_query", "https://h/p?model=opus&key=" + testPlainKey + "#f",
-			"https://h/p?model=opus&key=redacted#f"},
-		{"encoded_name_masked", "https://h/p?api%5Fkey=" + testPlainKey, "https://h/p?api%5Fkey=redacted"},
-		{"valueless_pair_kept", "https://h/p?key", "https://h/p?key"},
-		{"no_scheme_masks_query", "/p?token=" + testPlainKey, "/p?token=redacted"},
-		{"nothing_to_redact", "ht tp://x", "ht tp://x"},
+		{"no_credentials", "https://x.test/v1?model=opus", nil},
+		{"query_values", "https://x.test/v1?api_key=abc&key=def&model=opus", []string{"abc", "def"}},
+		{"raw_and_decoded_forms", "https://x.test/v1?api_key=a%2Bb%3D", []string{"a%2Bb%3D", "a+b="}},
+		{"encoded_name", "https://x.test/v1?api%5Fkey=abc", []string{"abc"}},
+		{"repeated_values", "https://x.test/v1?token=one&token=two", []string{"one", "two"}},
+		{"semicolon_chained_pair", "https://x.test/v1?x=1;api_key=abc", []string{"abc"}},
+		{"chained_value_claimed_whole", "https://x.test/v1?x=1;key=abc;def", []string{"abc;def"}},
+		{"userinfo", "https://user:pw@x.test/v1", []string{"user", "pw"}},
+		{"encoded_userinfo", "https://user:p%40ss@x.test/v1", []string{"user", "p@ss", "p%40ss"}},
+		{"password_only_userinfo", "https://:" + testPlainKey + "@x.test/v1", []string{testPlainKey}},
+		{"username_without_password", "https://" + testPlainKey + "@x.test/v1", []string{testPlainKey}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, redactRawURL(tc.raw))
+			assert.Equal(t, tc.want, urlSecrets(parseTestURL(t, tc.raw)))
 		})
 	}
 }
 
-func TestRedactRawErrURL(t *testing.T) {
-	t.Parallel()
+// failAfterReader returns its data then a read error, standing in for a
+// connection cut mid-body.
+type failAfterReader struct {
+	data []byte
+	pos  int
+}
 
-	t.Run("parse_error_rewritten", func(t *testing.T) {
-		raw := "https://user:" + testPlainKey + "%zz@x.test/v1"
-		//nolint:staticcheck // an invalid escape is the case under test
-		_, err := url.Parse(raw)
-		require.Error(t, err)
-
-		redactRawErrURL(err)
-		assert.NotContains(t, err.Error(), testPlainKey)
-	})
-
-	t.Run("other_errors_untouched", func(t *testing.T) {
-		plain := io.EOF
-		redactRawErrURL(plain)
-		assert.Equal(t, io.EOF, plain)
-	})
+func (r *failAfterReader) Read(p []byte) (int, error) {
+	if r.pos >= len(r.data) {
+		return 0, io.ErrUnexpectedEOF
+	}
+	n := copy(p, r.data[r.pos:])
+	r.pos += n
+	return n, nil
 }
 
 func TestReadErrorBody(t *testing.T) {
@@ -486,5 +512,132 @@ func TestReadErrorBody(t *testing.T) {
 		got := readErrorBody(resp, []string{testAPIKey})
 		assert.NotContains(t, string(got), testAPIKey)
 		assert.Contains(t, string(got), redactedMask)
+	})
+
+	t.Run("complete_read_masks_secret_tail", func(t *testing.T) {
+		prefix := "all ok "
+		resp := &http.Response{Body: io.NopCloser(strings.NewReader(prefix + testAPIKey))}
+
+		got := string(readErrorBody(resp, []string{testAPIKey}))
+		assert.Equal(t, prefix+redactedMask, got)
+	})
+
+	t.Run("failed_read_drops_partial_secret", func(t *testing.T) {
+		prefix := `{"error":"key `
+		resp := &http.Response{Body: io.NopCloser(&failAfterReader{data: []byte(prefix + testAPIKey[:12])})}
+
+		got := string(readErrorBody(resp, []string{testAPIKey}))
+		assert.Equal(t, prefix, got)
+	})
+
+	t.Run("capped_read_drops_secret_beyond_the_window", func(t *testing.T) {
+		pad := strings.Repeat("a", 1000)
+		long := "k9" + strings.Repeat("x", 2498) // past the fixed overread
+		resp := &http.Response{Body: io.NopCloser(strings.NewReader(pad + long))}
+
+		got := string(readErrorBody(resp, []string{long}))
+		assert.Equal(t, pad, got)
+	})
+
+	t.Run("capped_read_drops_partial_key_shape", func(t *testing.T) {
+		pad := strings.Repeat("a", errBodyLimit+scrubMargin-9)
+		resp := &http.Response{Body: io.NopCloser(strings.NewReader(pad + "sk-abc123"))}
+
+		got := string(readErrorBody(resp, nil))
+		assert.Equal(t, strings.Repeat("a", errBodyLimit), got)
+	})
+}
+
+func TestPartialSecretLen(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		raw     string
+		secrets []string
+		want    int
+	}{
+		{"no_secrets", "plain error text", []string{testAPIKey}, 0},
+		{"complete_suffix_kept", "key " + testAPIKey, []string{testAPIKey}, 0},
+		{"proper_prefix_dropped", "key " + testAPIKey[:9], []string{testAPIKey}, 9},
+		{"whole_read_is_prefix", testAPIKey[:5], []string{testAPIKey}, 5},
+		{"short_tail", "x" + testAPIKey[:2], []string{testAPIKey}, 2},
+		{"key_shape_partial", "aask-abc123", nil, 9},
+		{"key_shape_complete_not_partial", "aask-abcdefghijklmnop", nil, 0},
+		{"unrelated_secret", testPlainKey, []string{testAPIKey}, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, partialSecretLen([]byte(tc.raw), tc.secrets))
+		})
+	}
+}
+
+func TestRequestSecrets(t *testing.T) {
+	t.Parallel()
+
+	// a transport without a proxy keeps the environment out of the results
+	hc := &http.Client{Transport: &http.Transport{}}
+	basic := func(user, pw string) string {
+		return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+pw))
+	}
+
+	t.Run("credential_headers", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://x.test/v1", nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+testAPIKey)
+		req.Header.Set("X-Api-Key", testAPIKey)
+		req.Header.Set("Content-Type", "application/json")
+
+		assert.ElementsMatch(t, []string{"Bearer " + testAPIKey, testAPIKey}, requestSecrets(hc, req))
+	})
+
+	t.Run("custom_credential_names", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://x.test/v1", nil)
+		require.NoError(t, err)
+		req.Header.Set("X-Custom-Token", testAPIKey)
+
+		assert.Equal(t, []string{testAPIKey}, requestSecrets(hc, req))
+	})
+
+	t.Run("query_and_header_values", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://x.test/v1?access_token="+testPlainKey, nil)
+		require.NoError(t, err)
+		req.Header.Set("X-Api-Key", testAPIKey)
+
+		assert.ElementsMatch(t, []string{testAPIKey, testPlainKey}, requestSecrets(hc, req))
+	})
+
+	t.Run("userinfo_and_generated_basic", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://user:"+testPlainKey+"@x.test/v1", nil)
+		require.NoError(t, err)
+
+		assert.ElementsMatch(t, []string{"user", testPlainKey, basic("user", testPlainKey)}, requestSecrets(hc, req))
+	})
+
+	t.Run("authorization_header_suppresses_basic", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://user:"+testPlainKey+"@x.test/v1", nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+testAPIKey)
+
+		got := requestSecrets(hc, req)
+		assert.NotContains(t, got, basic("user", testPlainKey))
+		assert.Contains(t, got, "Bearer "+testAPIKey)
+	})
+
+	t.Run("proxy_credentials", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://x.test/v1", nil)
+		require.NoError(t, err)
+		proxy := &url.URL{Scheme: "http", Host: "proxy.test:8080", User: url.UserPassword("puser", testPlainKey)}
+		viaProxy := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}}
+
+		assert.Equal(t, []string{basic("puser", testPlainKey)}, requestSecrets(viaProxy, req))
+	})
+
+	t.Run("no_credentials", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://x.test/v1", nil)
+		require.NoError(t, err)
+
+		assert.Empty(t, requestSecrets(hc, req))
 	})
 }
