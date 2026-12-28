@@ -344,7 +344,7 @@ func detailRow(label, key string) func(Console) (string, string) {
 // rowRetention renders the resolved policy, since the flavor default lives in
 // caps and never surfaces in a config layer.
 func rowRetention(c Console) (string, string) {
-	return "Reasoning retention", c.State().Reasoning.Retain.String()
+	return "Reasoning retention", c.Reasoning().Retain.String()
 }
 
 // reasoningUnavailable reports why the Reasoning level cannot be edited: a model
@@ -410,11 +410,11 @@ func editModel(ctx context.Context, c Console) ([]settingChange, error) {
 // nothing, so no override is recorded for them. reasoningCommand owns the
 // leaf, so nothing is recorded here.
 func editReasoning(ctx context.Context, c Console) ([]settingChange, error) {
-	before := c.State().Reasoning.Level
+	before := c.Reasoning().Level
 	if err := reasoningCommand(ctx, "", c); err != nil {
 		return nil, err
 	}
-	level := c.State().Reasoning.Level
+	level := c.Reasoning().Level
 	if level == before {
 		return nil, nil // nothing picked: no override to record
 	}
@@ -426,7 +426,7 @@ func editReasoning(ctx context.Context, c Console) ([]settingChange, error) {
 // editors and the socket apply share it, so neither can drop a field the
 // other kept.
 func setReasoningField(c Console, mod func(rc *llm.ReasoningConfig)) {
-	rc := c.State().Reasoning
+	rc := c.Reasoning()
 	mod(&rc)
 	c.SetReasoning(rc)
 }
@@ -434,7 +434,7 @@ func setReasoningField(c Console, mod func(rc *llm.ReasoningConfig)) {
 // editRetention lets the user pick a reasoning retention policy.
 func editRetention(ctx context.Context, c Console) ([]settingChange, error) {
 	current := llm.RetainWholeTurn
-	if p, ok := llm.ParseRetain(c.State().Reasoning.Retain.String()); ok {
+	if p, ok := llm.ParseRetain(c.Reasoning().Retain.String()); ok {
 		current = p
 	}
 	opts := make([]tui.Option, len(retainPolicies))

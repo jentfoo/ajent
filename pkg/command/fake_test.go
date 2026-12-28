@@ -106,7 +106,6 @@ func newFakeConsole(tb testing.TB) *fakeConsole {
 	})
 	require.NoError(tb, err)
 	state := &agent.State{Model: reg.Active(), Reasoning: llm.ReasoningConfig{Level: llm.LevelMedium}, Tokens: tokens.New(reg.Active(), 0)}
-	state.Tokens = tokens.New(state.Model, 0)
 	return &fakeConsole{
 		models:   reg,
 		state:    state,
@@ -221,7 +220,9 @@ func (f *fakeConsole) DetectTone() tui.Tone           { return f.tone }
 func (f *fakeConsole) SetTheme(pal tui.Palette)       { f.mu.Lock(); f.palette = pal; f.mu.Unlock() }
 
 func (f *fakeConsole) Models() *registry.Registry     { return f.models }
-func (f *fakeConsole) State() *agent.State            { return f.state }
+func (f *fakeConsole) Model() llm.Model               { return f.state.Model }
+func (f *fakeConsole) Reasoning() llm.ReasoningConfig { return f.state.Reasoning }
+func (f *fakeConsole) Usage() UsageSnapshot           { return UsageOf(f.state.Tokens) }
 func (f *fakeConsole) SettledMessages() []llm.Message { return f.state.Messages }
 func (f *fakeConsole) Tools() *tools.Registry         { return f.tools }
 

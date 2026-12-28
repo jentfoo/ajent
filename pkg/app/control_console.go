@@ -116,16 +116,14 @@ func (s *controlServer) modeSet(params []byte) (any, *ctl.Error) {
 }
 
 // settingsGet returns the /settings rows: label, dotted key, resolved value
-// with its source layer, and editability with its reason. The row read joins
-// the state lane, because a few rows read live agent fields the same lane
-// serializes every console write through.
+// with its source layer, and editability with its reason. The live agent fields
+// a few rows read join the state lane inside the console's accessors, so the
+// handler holds nothing across the render.
 func (s *controlServer) settingsGet([]byte) (any, *ctl.Error) {
 	c := s.hub.consoleOf()
 	if c == nil {
 		return nil, ctl.Errf(ctl.CodeUnavailable, "no console wired on this run")
 	}
-	s.lane.lock()
-	defer s.lane.unlock() // a panic mid-row-read must not wedge the lane
 	rows := command.SettingRows(c)
 	out := make([]ctl.SettingRow, 0, len(rows))
 	for _, r := range rows {

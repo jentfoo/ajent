@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -418,6 +419,39 @@ func TestControlSettings(t *testing.T) {
 		require.NoError(t, rp.DecodeResult(&res))
 		assert.Equal(t, permit.ModeBlockAll, console.permit.Mode())
 		assert.NotContains(t, settingEntries(t, rig), keyPermissionMode)
+	})
+
+	// the row read copies the live fields under the state lane, so a model.set
+	// landing on another goroutine never races it
+	t.Run("get_races_model_set", func(t *testing.T) {
+		// alternating keys: SetModel lands nothing for the already-active model
+		params := []string{`{"model":"beta"}`, `{"model":"alpha"}`}
+		const rounds = 300
+
+		var wg sync.WaitGroup
+		var setErrs []*ctl.Error
+		var short int
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for i := range rounds {
+				if _, err := rig.srv.modelSet([]byte(params[i%len(params)])); err != nil {
+					setErrs = append(setErrs, err)
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range rounds {
+				if len(command.SettingRows(console)) == 0 {
+					short++
+				}
+			}
+		}()
+		wg.Wait()
+
+		assert.Empty(t, setErrs)
+		assert.Zero(t, short)
 	})
 }
 

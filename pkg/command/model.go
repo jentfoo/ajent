@@ -143,10 +143,11 @@ func reasoningCommand(ctx context.Context, arg string, c Console) error {
 			return nil
 		}
 		items := make([]tui.PickItem, len(supported))
+		current := c.Reasoning().Level
 		for i, l := range supported {
 			name := l.String()
 			marker := "  "
-			if c.State().Reasoning.Level == l {
+			if current == l {
 				marker = "* "
 			}
 			items[i] = tui.PickItem{Label: marker + name, Terms: []string{name}}
@@ -175,9 +176,9 @@ func reasoningCommand(ctx context.Context, arg string, c Console) error {
 		}
 	}
 
-	cur := c.State().Reasoning
+	before := c.Reasoning().Level
 	setReasoningField(c, func(rc *llm.ReasoningConfig) { rc.Level = lvl })
-	if lvl != cur.Level {
+	if lvl != before {
 		// the pick owns the leaf, the sink persists nothing
 		_ = c.SetSessionSetting("reasoning.level", lvl.String())
 	}

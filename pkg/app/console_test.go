@@ -17,6 +17,7 @@ import (
 	"github.com/jentfoo/ajent/llm/registry"
 	llmtokens "github.com/jentfoo/ajent/llm/tokens"
 	"github.com/jentfoo/ajent/pkg/agent"
+	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tokens"
@@ -420,6 +421,45 @@ func TestUIConsoleSettledMessages(t *testing.T) {
 
 	q.stopDrain()
 	assert.Equal(t, live, c.SettledMessages())
+}
+
+func TestUIConsoleStateReads(t *testing.T) {
+	t.Parallel()
+
+	m := llm.Model{Provider: "p", ID: "m", ContextWindow: 200000}
+	medium := llm.ReasoningConfig{Level: llm.LevelMedium, Retain: llm.RetainAll}
+	st := &agent.State{Model: m, Reasoning: medium, Tokens: tokens.New(m, 0)}
+	st.Tokens.Response("p/m", llm.Usage{Input: 1000, Output: 200}, 900, true)
+	set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
+	require.NoError(t, err)
+	reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
+	waitReady, takeReady := stagePair(t)
+	q := newSteerQueue(&fakeQueueUI{}, func(int) {}, waitReady, takeReady, noopDrop)
+	c := &uiConsole{ui: wrapUI(t, newPumpTestUI(t)), set: set, reg: reg, st: st, lane: newStateLane(), q: q}
+
+	t.Run("copies_live_fields", func(t *testing.T) {
+		assert.Equal(t, m, c.Model())
+		assert.Equal(t, medium, c.Reasoning())
+		assert.Equal(t, command.UsageOf(st.Tokens), c.Usage())
+	})
+
+	t.Run("sees_landed_write", func(t *testing.T) {
+		c.SetReasoning(llm.ReasoningConfig{Level: llm.LevelHigh})
+		assert.Equal(t, llm.LevelHigh, c.Reasoning().Level)
+	})
+
+	// a live drain keeps the write queued, so the read stays at the last landed
+	// value until the pump flushes it
+	t.Run("queued_write_stays_unread", func(t *testing.T) {
+		before := c.Reasoning()
+		q.offer(agent.Input{Text: "run"}, "run", 0) // marks draining, like the pump
+		c.SetReasoning(llm.ReasoningConfig{Level: llm.LevelLow})
+		assert.Equal(t, before, c.Reasoning())
+
+		q.stopDrain()
+		c.applyDeferred()
+		assert.Equal(t, llm.LevelLow, c.Reasoning().Level)
+	})
 }
 
 func TestTurnSnapshotMidTurn(t *testing.T) {

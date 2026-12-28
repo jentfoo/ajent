@@ -126,7 +126,7 @@ func settingSpecs() []settingSpec {
 			current: func(c Console) (json.RawMessage, string) {
 				// the flavor default lives in caps, never in a config layer
 				_, src, _ := c.Settings().Explain("reasoning.retain")
-				return mustSettingJSON(c.State().Reasoning.Retain.String()), orDefault(src)
+				return mustSettingJSON(c.Reasoning().Retain.String()), orDefault(src)
 			},
 		},
 		{

@@ -5,7 +5,6 @@ import (
 
 	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/llm/registry"
-	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/tools"
 	"github.com/jentfoo/ajent/pkg/tui"
@@ -27,9 +26,9 @@ type MCPServers interface {
 	RefreshStatus()     // republish the status ratio after tool-set changes
 }
 
-// Console is a command's view of the world: UI interactions, session, agent
-// state, registries and config. It is an interface rather than a grab-bag struct
-// so an extension host can back it over a wire protocol.
+// Console is a command's view of the world: UI interactions, session, copies of
+// the live agent state, registries and config. It is an interface rather than a
+// grab-bag struct so an extension host can back it over a wire protocol.
 type Console interface {
 	// Notify commits a marked line to history at the given level.
 	Notify(msg string, level tui.Level)
@@ -63,9 +62,15 @@ type Console interface {
 
 	// Models returns the live model registry, the single source of truth for the active model.
 	Models() *registry.Registry
-	// State returns the live agent state, always carrying a token ledger.
-	// Handlers read and mutate it directly.
-	State() *agent.State
+	// Model returns the model the next request goes to. Model, Reasoning and
+	// Usage are copies the host takes under its state lane, so a handler never
+	// races a control verb writing the same fields.
+	Model() llm.Model
+	// Reasoning returns the live reasoning config. Changes go through
+	// SetReasoning and SetThinkingHidden, never the returned copy.
+	Reasoning() llm.ReasoningConfig
+	// Usage returns the ledger snapshot /usage renders.
+	Usage() UsageSnapshot
 	// SettledMessages returns the transcript for a reader that may run while a
 	// turn streams: the live list when idle, else the last settled copy. Callers
 	// must not mutate the returned slice.

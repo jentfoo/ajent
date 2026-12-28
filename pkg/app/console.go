@@ -50,9 +50,9 @@ type uiConsole struct {
 
 	// q gates state writes against a live drain goroutine
 	q *steerQueue
-	// lane serializes applied state writes against branch swaps (rewind, fork,
-	// the compactor's swap), so a bare State write can never interleave with the
-	// transaction replacing what it writes
+	// lane serializes applied state writes and the handler reads (Model, Reasoning,
+	// Usage) against branch swaps (rewind, fork, the compactor's swap), so a bare
+	// State access can never interleave with the transaction replacing what it reads
 	lane *stateLane
 	// snap is the settled transcript copy mid-turn readers use
 	snap *turnSnapshot
@@ -112,8 +112,29 @@ func (c *uiConsole) DetectTone() tui.Tone {
 }
 
 func (c *uiConsole) Models() *registry.Registry { return c.reg }
-func (c *uiConsole) State() *agent.State        { return c.st }
 func (c *uiConsole) Tools() *tools.Registry     { return c.tools }
+
+// Model, Reasoning and Usage copy the live fields under the state lane, the one
+// point every console write and branch swap already holds, so a handler on the
+// pump goroutine never races a control verb's write. Handlers never hold the
+// state pointer itself.
+func (c *uiConsole) Model() llm.Model {
+	c.lane.lock()
+	defer c.lane.unlock()
+	return c.st.Model
+}
+
+func (c *uiConsole) Reasoning() llm.ReasoningConfig {
+	c.lane.lock()
+	defer c.lane.unlock()
+	return c.st.Reasoning
+}
+
+func (c *uiConsole) Usage() command.UsageSnapshot {
+	c.lane.lock()
+	defer c.lane.unlock()
+	return command.UsageOf(c.st.Tokens)
+}
 
 // MCP returns the MCP server manager, nil when none was built. The adapter is
 // a struct value, so returning it unwrapped would hand callers a non-nil
@@ -175,8 +196,8 @@ func (c *uiConsole) queueState(label string, fn func()) {
 }
 
 // applyState runs one state write under the state lane, so a rewind or fork
-// swapping State in place cannot interleave with the bare State field writes a
-// command handler makes. Blocking is bounded by one transaction.
+// swapping State in place cannot interleave with the bare State writes a queued
+// console write makes. Blocking is bounded by one transaction.
 func (c *uiConsole) applyState(fn func()) {
 	c.lane.lock()
 	defer c.lane.unlock()

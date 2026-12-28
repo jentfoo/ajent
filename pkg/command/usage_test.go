@@ -14,6 +14,32 @@ import (
 	"github.com/jentfoo/ajent/pkg/tokens"
 )
 
+func TestUsageOf(t *testing.T) {
+	t.Parallel()
+
+	a := tokens.New(llm.Model{ID: "alpha", Provider: "test"}, 0)
+	a.Response("test/alpha", llm.Usage{Input: 1000, Output: 200}, 900, true)
+	a.EstimatedTurn("test/alpha")
+	child := a.Child()
+	child.Response("test/beta", llm.Usage{Input: 300, Output: 50}, 250, true)
+
+	got := UsageOf(a)
+
+	assert.Equal(t, a.Context(), got.Context)
+	assert.Equal(t, 2, got.Turns)
+	assert.Equal(t, 1, got.EstimatedTurns)
+	assert.Equal(t, llm.Usage{Input: 1300, Output: 250}, got.Total)
+	assert.Equal(t, llm.Usage{Input: 300, Output: 50}, got.Child)
+	assert.Equal(t, map[string]llm.Usage{
+		"test/alpha": {Input: 1000, Output: 200},
+		"test/beta":  {Input: 300, Output: 50},
+	}, got.ByModel)
+
+	// the per-model map is a copy: a snapshot holder cannot reach the ledger
+	got.ByModel["test/alpha"] = llm.Usage{}
+	assert.Equal(t, llm.Usage{Input: 1000, Output: 200}, a.ByModel()["test/alpha"])
+}
+
 func TestUsageCommand(t *testing.T) {
 	t.Parallel()
 
@@ -78,6 +104,19 @@ func TestUsageCommand(t *testing.T) {
 		assert.Contains(t, c.prints[0], "# Usage")
 		assert.Contains(t, c.prints[0], "input")
 		assert.Contains(t, c.prints[0], "output")
+	})
+
+	// the model's declared window wins over the ledger's own
+	t.Run("prefers_declared_window", func(t *testing.T) {
+		c := newFakeConsole(t)
+		c.state.Tokens = tokens.New(llm.Model{ID: "alpha", Provider: "test"}, 0) // no window
+		c.state.Model = llm.Model{ID: "alpha", Provider: "test", ContextWindow: 200000}
+
+		err := usageCommand(t.Context(), "", c)
+		require.NoError(t, err)
+
+		require.Len(t, c.prints, 1)
+		assert.Contains(t, c.prints[0], "/ 200k")
 	})
 
 	// a fused delimiter row stops GFM parsing the block as a table at all
