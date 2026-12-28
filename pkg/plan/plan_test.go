@@ -55,6 +55,19 @@ func TestControllerStart(t *testing.T) {
 		assert.Contains(t, c.Start(t.Context(), ""), "already running")
 	})
 
+	// planning runs on the branch it is already on, so the fork in place is
+	// reported rather than fatal
+	t.Run("failed_fork_still_plans", func(t *testing.T) {
+		f := newFakeHost()
+		f.forkErr = assert.AnError
+		c := New(f.host())
+		require.Empty(t, c.Start(t.Context(), ""))
+		assert.Equal(t, PhasePlanning, c.phase)
+		assert.Equal(t, plannerModel, c.planner)
+		assert.Len(t, f.toolSets, 1) // the planning scope still applies
+		assert.Contains(t, f.notices[len(f.notices)-2], "could not complete the branch switch")
+	})
+
 	t.Run("captures_tool_set", func(t *testing.T) {
 		c, _ := started(t)
 		assert.True(t, c.toolsCaptured)
@@ -118,6 +131,21 @@ func TestControllerStop(t *testing.T) {
 		c := New(f.host())
 		c.Stop()
 		assert.Contains(t, f.notices, "no plan workflow is running")
+	})
+
+	// the restore is reported, not fatal: scope and tools still restore
+	t.Run("failed_fork_still_restores", func(t *testing.T) {
+		c, f := started(t)
+		handOff(t, c, "the plan")
+		f.mu.Lock()
+		f.forkErr = assert.AnError
+		f.mu.Unlock()
+
+		c.Stop()
+		assert.Equal(t, PhaseDone, c.phase)
+		assert.Equal(t, []string{"read", "write", "edit", "bash"}, f.lastTools())
+		assert.Equal(t, 1, f.dropped)
+		assert.Contains(t, f.notices[len(f.notices)-2], "could not complete the branch switch")
 	})
 
 	t.Run("review_stop_targets_live_head", func(t *testing.T) {

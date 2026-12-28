@@ -53,7 +53,10 @@ func (p Phase) String() string {
 func (p Phase) active() bool { return p != PhaseIdle && p != PhaseDone }
 
 // Host is the driver-supplied surface a workflow drives. The host wires each
-// field. A nil field disables that capability rather than panicking.
+// field. A nil field disables that capability rather than panicking. Callbacks
+// run with Controller.mu held, PickModel aside, and Fork takes the host's state
+// lane under it, so the lock order is Controller.mu then the state lane: a
+// callback holding that lane must never call back into the Controller.
 type Host struct {
 	PickModel   func(ctx context.Context, title string) (llm.Model, bool)
 	ActiveModel func() llm.Model
@@ -67,7 +70,10 @@ type Host struct {
 	DropTools    func()             // unregister them again
 
 	// Fork points the session and agent state at head and applies m as the
-	// branch's model. An empty head starts a new root.
+	// branch's model. An empty head starts a new root. The entry into
+	// implementation or review aborts on error and the workflow pauses in its
+	// previous phase; a fork in place at Start or back on exit is reported and
+	// the workflow continues.
 	Fork func(head string, m llm.Model) error
 	Head func() string
 
@@ -216,7 +222,7 @@ func (c *Controller) Start(ctx context.Context, prefill string) string {
 	// planning continues on the current branch, so the fork is onto its own head:
 	// it records the model change without moving anywhere.
 	if c.h.Head != nil {
-		c.fork(c.h.Head(), planner)
+		c.forkOrReportLocked(c.h.Head(), planner)
 	}
 	c.applyScopeLocked(PhasePlanning)
 	c.setPhaseLocked(PhasePlanning)
@@ -288,7 +294,7 @@ func (c *Controller) stopLocked(msg string) {
 		target = c.h.Head()
 	}
 	if target != "" {
-		c.fork(target, c.savedModel)
+		c.forkOrReportLocked(target, c.savedModel)
 	}
 	// a capture restores verbatim, empty included. No capture leaves the phase
 	// scope as-is, since applying nothing would disable every tool

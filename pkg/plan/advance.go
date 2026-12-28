@@ -28,15 +28,23 @@ func (c *Controller) BeforePrompt(ctx context.Context, in agent.Input) (agent.In
 		return in, true
 
 	case c.phase == PhaseAwaitingPlan && !in.Injected && text != "":
-		// whatever the user submits is the plan of record, edits included
-		c.approvedPlan = text
-		c.draftPlan = "" // gate passed, no draft to restore
-		in.Text = c.beginImplementationLocked()
+		// whatever the user submits is the plan of record, edits included. The
+		// branch opens first: a failed switch leaves the gate and the draft as they
+		// were, the text back in the editor, and ok false, so the pump holds the
+		// submission behind the gate rather than running it
+		kickoff, ok := c.beginImplementationLocked(text, "")
+		if !ok {
+			if c.h.SetInput != nil {
+				c.h.SetInput(in.Text)
+			}
+			return in, false
+		}
 		// staged output and images would pin themselves ahead of the kickoff and its
 		// planned @ reads behind it. The fresh root starts from the kickoff alone
 		in.Before = nil
 		in.Blocks = nil
 		in.After = nil
+		in.Text = kickoff
 		// the text is workflow-authored now, so the host's expansion seam skips it
 		in.Prepared = true
 		in.Injected = true
@@ -104,7 +112,7 @@ func (c *Controller) Advance(ctx context.Context, last agent.TurnResult) (agent.
 		if strings.TrimSpace(c.execSummary) == "" && c.h.Messages != nil {
 			c.execSummary = llmtext.LastAssistantText(c.h.Messages())
 		}
-		return c.beginReviewLocked(ctx), true
+		return c.beginReviewLocked(ctx)
 
 	case PhaseReviewing:
 		switch {
@@ -137,48 +145,65 @@ func (c *Controller) awaitPlanLocked(plan string) agent.Input {
 }
 
 // beginImplementationLocked opens a fresh root for the implementor and returns
-// its kickoff text. Caller holds mu.
-func (c *Controller) beginImplementationLocked() string {
-	c.fork("", c.implementor) // empty context: only this round's work
+// its kickoff text, or false when the fork failed and the workflow paused in its
+// previous phase. plan is the plan of record the round implements, revision the
+// review instructions driving a follow-up round, empty on the first. Caller
+// holds mu.
+func (c *Controller) beginImplementationLocked(plan, revision string) (string, bool) {
+	// empty head: a fresh root with only this round's work. The commit below
+	// belongs to that root, so it waits for the switch to hold
+	if !c.forkOrPauseLocked("", c.implementor) {
+		return "", false
+	}
+	c.approvedPlan, c.draftPlan = plan, "" // gate passed, no draft to restore
+	if revision != "" {
+		c.revisionRounds = append(c.revisionRounds, revision)
+	}
 	c.execSummary = ""
 	c.retries = 0
-	c.phase = PhaseImplementing
 	c.applyScopeLocked(PhaseImplementing)
 	c.setPhaseLocked(PhaseImplementing)
 	c.notify("implementing with "+c.implementor.Key()+" (round "+strconv.Itoa(c.round())+
 		"/"+strconv.Itoa(maxRevisions)+")", agent.LevelInfo)
-	return c.implementKickoffText()
+	return c.implementKickoffText(), true
 }
 
 // beginRevisionLocked records a review round and re-enters implementation, or
-// ends the workflow at the revision cap. Caller holds mu.
+// ends the workflow at the revision cap. A failed fork leaves the workflow
+// reviewing with the round unspent. Caller holds mu.
 func (c *Controller) beginRevisionLocked(instructions string) (agent.Input, bool) {
 	if c.h.Head != nil {
 		c.reviewTip = c.h.Head() // later rounds continue from this review
 	}
-	c.revisionRounds = append(c.revisionRounds, instructions)
-	if len(c.revisionRounds) >= maxRevisions {
+	// recording this round would reach the cap, so nothing is opened
+	if len(c.revisionRounds)+1 >= maxRevisions {
 		c.stopLocked(capReport(instructions))
 		return agent.Input{}, false
 	}
-	return kickoffInput(c.beginImplementationLocked()), true
+	kickoff, ok := c.beginImplementationLocked(c.approvedPlan, instructions)
+	if !ok {
+		return agent.Input{}, false
+	}
+	return kickoffInput(kickoff), true
 }
 
-// beginReviewLocked forks onto the review branch and returns its kickoff.
-// Caller holds mu.
-func (c *Controller) beginReviewLocked(ctx context.Context) agent.Input {
+// beginReviewLocked forks onto the review branch and returns its kickoff, or
+// false when the fork failed and the workflow paused in implementing. Caller
+// holds mu.
+func (c *Controller) beginReviewLocked(ctx context.Context) (agent.Input, bool) {
 	target := c.reviewTip
 	if target == "" {
 		target = c.planTip
 	}
-	c.fork(target, c.planner)
-	c.phase = PhaseReviewing
+	if !c.forkOrPauseLocked(target, c.planner) {
+		return agent.Input{}, false
+	}
 	c.applyScopeLocked(PhaseReviewing)
 	c.setPhaseLocked(PhaseReviewing)
 
 	c.notify("reviewing with "+c.planner.Key()+" (round "+strconv.Itoa(c.round())+
 		"/"+strconv.Itoa(maxRevisions)+")", agent.LevelInfo)
-	return kickoffInput(c.reviewKickoffText(ctx))
+	return kickoffInput(c.reviewKickoffText(ctx)), true
 }
 
 // implementKickoffText returns the current round's implementation kickoff.
@@ -260,13 +285,35 @@ func kickoffInput(text string) agent.Input {
 	return agent.Input{Text: text, Injected: true, Prepared: true}
 }
 
-// fork switches the workflow onto head with model m, reporting a failure rather
-// than continuing against stale state. Caller holds mu.
-func (c *Controller) fork(head string, m llm.Model) {
+// forkLocked switches the workflow onto head with model m. A nil Fork is no
+// switch at all. Caller holds mu.
+func (c *Controller) forkLocked(head string, m llm.Model) error {
 	if c.h.Fork == nil {
-		return
+		return nil
 	}
-	if err := c.h.Fork(head, m); err != nil {
+	return c.h.Fork(head, m)
+}
+
+// forkOrPauseLocked switches onto head with model m, or aborts the calling
+// transition on failure: the switch is reported and false returned with nothing
+// changed, so the workflow keeps its previous phase, scope and record for a hand
+// continuation or /plan-stop. Caller holds mu.
+func (c *Controller) forkOrPauseLocked(head string, m llm.Model) bool {
+	err := c.forkLocked(head, m)
+	if err == nil {
+		return true
+	}
+	c.notify("could not complete the branch switch ("+err.Error()+"); the workflow is "+
+		"paused in place. Continue by hand or /plan-stop", agent.LevelError)
+	return false
+}
+
+// forkOrReportLocked switches onto head with model m and reports a failure
+// without stopping the caller, for the forks no phase is built on: in place
+// at Start, back on exit. The workflow continues on whatever branch is live.
+// Caller holds mu.
+func (c *Controller) forkOrReportLocked(head string, m llm.Model) {
+	if err := c.forkLocked(head, m); err != nil {
 		c.notify("could not complete the branch switch ("+err.Error()+"), the context "+
 			"may be stale, consider /plan-stop", agent.LevelError)
 	}

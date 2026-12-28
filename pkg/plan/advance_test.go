@@ -103,6 +103,46 @@ func TestControllerBeforePrompt(t *testing.T) {
 		assert.Empty(t, c.approvedPlan)
 	})
 
+	// the gate is the hand-off, so a failed switch leaves it standing: nothing
+	// approved, no scope change, the text back in the editor for a resubmit
+	t.Run("failed_fork_keeps_gate", func(t *testing.T) {
+		c, f := started(t)
+		handOff(t, c, "the plan")
+		before := len(f.toolSets)
+		f.mu.Lock()
+		f.forkErr = assert.AnError
+		f.mu.Unlock()
+
+		in, ok := c.BeforePrompt(t.Context(), agent.Input{Text: "edited plan"})
+		require.False(t, ok) // unrewritten, so the pump holds it behind the gate
+		assert.Equal(t, agent.Input{Text: "edited plan"}, in)
+		assert.Equal(t, PhaseAwaitingPlan, c.phase)
+		assert.Empty(t, c.approvedPlan)
+		assert.Equal(t, "the plan", c.draftPlan)
+		assert.Equal(t, []string{"the plan", "edited plan"}, f.inputs)
+		assert.Len(t, f.toolSets, before)
+		assert.Contains(t, f.notices[len(f.notices)-1], assert.AnError.Error())
+	})
+
+	t.Run("resubmit_after_fork_failure", func(t *testing.T) {
+		c, f := started(t)
+		handOff(t, c, "the plan")
+		f.mu.Lock()
+		f.forkErr = assert.AnError
+		f.mu.Unlock()
+		_, ok := c.BeforePrompt(t.Context(), agent.Input{Text: "the plan"})
+		require.False(t, ok)
+
+		f.mu.Lock()
+		f.forkErr = nil
+		f.mu.Unlock()
+		in := submitPlan(t, c, "the plan")
+
+		assert.Equal(t, PhaseImplementing, c.phase)
+		assert.Contains(t, in.Text, "<plan>\nthe plan\n</plan>")
+		assert.Equal(t, implementorModel, f.forks[len(f.forks)-1].model)
+	})
+
 	// without a reset the next error re-pauses with zero attempts left
 	t.Run("hand_continue_resets_retries", func(t *testing.T) {
 		c, _ := started(t)
@@ -295,15 +335,60 @@ func TestControllerAdvance(t *testing.T) {
 		assert.Equal(t, PhaseImplementing, c.phase)
 	})
 
-	t.Run("failed_fork_is_reported", func(t *testing.T) {
+	// the review branch is the point of the transition: a failed switch pauses in
+	// implementing rather than reviewing the wrong context, report intact
+	t.Run("failed_fork_keeps_implementing", func(t *testing.T) {
 		c, f := started(t)
 		handOff(t, c, "the plan")
+		submitPlan(t, c, "the plan")
+		require.True(t, call(t, c, DevReviewTool, `{"summary":"added the flag"}`).EndTurn)
+		before := len(f.toolSets)
 		f.mu.Lock()
 		f.forkErr = assert.AnError
 		f.mu.Unlock()
 
+		_, ok := c.Advance(t.Context(), done())
+		assert.False(t, ok) // no kickoff
+		assert.Equal(t, PhaseImplementing, c.phase)
+		assert.Len(t, f.toolSets, before)
+		assert.Contains(t, f.notices[len(f.notices)-1], assert.AnError.Error())
+		assert.Contains(t, f.notices[len(f.notices)-1], "paused in place")
+
+		f.mu.Lock()
+		f.forkErr = nil
+		f.mu.Unlock()
+		in, ok := c.Advance(t.Context(), done()) // the next clean boundary retries
+		require.True(t, ok)
+		assert.Equal(t, PhaseReviewing, c.phase)
+		assert.Contains(t, in.Text, "added the flag")
+	})
+
+	// a failed round fork spends no revision round and stays reviewing
+	t.Run("failed_fork_keeps_reviewing", func(t *testing.T) {
+		c, f := started(t)
+		handOff(t, c, "the plan")
 		submitPlan(t, c, "the plan")
-		assert.Contains(t, f.notices[len(f.notices)-2], "could not complete the branch switch")
+		_, ok := c.Advance(t.Context(), done())
+		require.True(t, ok)
+		f.mu.Lock()
+		f.forkErr = assert.AnError
+		f.mu.Unlock()
+
+		require.True(t, call(t, c, DevReviseTool, `{"instructions":"handle the empty case"}`).EndTurn)
+		_, ok = c.Advance(t.Context(), done())
+		assert.False(t, ok)
+		assert.Equal(t, PhaseReviewing, c.phase)
+		assert.Equal(t, 1, c.round())
+
+		f.mu.Lock()
+		f.forkErr = nil
+		f.mu.Unlock()
+		require.True(t, call(t, c, DevReviseTool, `{"instructions":"handle the empty case"}`).EndTurn)
+		in, ok := c.Advance(t.Context(), done()) // the reviewer asks again
+		require.True(t, ok)
+		assert.Equal(t, PhaseImplementing, c.phase)
+		assert.Equal(t, 2, c.round())
+		assert.Contains(t, in.Text, "handle the empty case")
 	})
 
 	t.Run("revision_cap_reports", func(t *testing.T) {
