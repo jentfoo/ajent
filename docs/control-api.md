@@ -503,8 +503,9 @@ The backfill sequence (`client.Backfill` does all of this):
 1. **Snapshot**: `state.get`, recording the reply's `seq` and its `head`.
 2. **Read the file**: parse every complete line, one entry per line, with `session.Read`. The
    transcript is append-only JSONL, so reading while the host appends is safe: a torn final line
-   (no trailing newline) is skipped silently, an unparseable middle line becomes a warning and
-   never makes the file unreadable, and only a newer format version is a hard error
+   (no trailing newline) is skipped silently, an unparseable middle line or a read error mid-file
+   becomes a warning and never makes the file unreadable (the parsed prefix is still returned),
+   and only a newer format version is a hard error
    (`ErrNewerFormat`, returned together with the parsed entries). Whole lines are fenced by an
    exclusive lock, so concurrent processes interleave lines rather than bytes.
 3. **Branch to the head**: select the chain with `session.Branch(entries, head)`, walking parent

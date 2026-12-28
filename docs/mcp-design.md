@@ -299,6 +299,11 @@ deferred state, so each bridged tool registers as one of these two.
   this after the first prompt. There is no other promotion method, and read-only
   metadata (`MarkReadOnly`/`ReadOnly`) serves the manager's sub-agent marking.
 - Every mutator nils the schema cache.
+- A scan or connect installs a server's list through `ReplaceSource` (atomic
+  swap, see `tools-design.md`), so readers never observe a source standing
+  empty between the drop and the re-register. `Unregister` remains the
+  disconnect path.
+
 ## Front end wiring
 
 - `pkg/command` declares its own small interfaces (`MCPServers`, `MCPGroup`,

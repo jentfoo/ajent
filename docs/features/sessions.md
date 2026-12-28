@@ -107,6 +107,17 @@ the earlier point used.
 A later resume follows the branch that was live last, so both histories remain
 reachable.
 
+## Damaged transcripts
+
+A line that cannot be parsed is skipped with a warning, and the session still
+opens on the entries that did read. A read error part-way through the file
+warns the same way, naming the offset. A skipped line inside a branch breaks
+the chain there: entries after it no longer reach back to the start, and ajent
+says so on resume, then again on every rewind, fork or compaction crossing the
+break: `branch from <id> ends at missing parent <id>, so earlier history is not
+in context`. Rewinding onto a point recorded before the break returns the
+session to the intact part of the chain. Nothing is repaired or deleted.
+
 ## Deleting sessions
 
 `--delete <id|name>` removes one transcript by the same matching rules as

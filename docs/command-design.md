@@ -127,8 +127,9 @@ extension host can back it with its own protocol. It exposes notices and a
 markdown printer (`/help` renders through it), blocking interaction methods
 (pick from items, select from options, confirm yes/no, free-text input), a
 clipboard writer (the one write path behind `/copy`, see `features/tui.md`),
-read handles onto the model registry, agent
-state, tool registry, command registry and resolved config, settings writers
+read handles onto the model registry, tool registry, command registry and resolved
+config, plus lane-held copies of the live model, reasoning config and ledger
+(`Model`, `Reasoning`, `Usage`), settings writers
 that save to a layer or record a session override, mutators that apply and
 persist model, reasoning and tool-set changes, a full re-read of the
 configuration files (`Reload`, see below), plus dispatch-state reporting
@@ -146,8 +147,11 @@ the drain exits, and announces the pending change with a notice. A drain exit
 sends a **wake line** so queued writes apply even when no further input arrives.
 Nothing about
 a change is recorded until it applies. `/copy` reads through `SettledMessages`,
-the one read seam over that same gate: the live transcript at rest, or the copy
-the last turn end settled while one streams, so a partial turn is never copied.
+the one read seam over that same state lane: the live transcript at rest, or
+the copy the last turn end settled while one streams, so a partial turn is
+never copied. Command handlers never hold the state pointer: `Model`,
+`Reasoning` and `Usage` are copies taken under the state lane, so a dialog
+reading them cannot race a control verb writing them.
 The permissions-mode row applies its parsed mode to the live barrier for this
 run only and records no `setting_change`, so every start uses the resolved
 config default.

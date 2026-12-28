@@ -36,8 +36,11 @@ and an opaque payload whose shape follows from the type.
 
 `ParentID` is what makes forking possible: every entry names the one it extends,
 so a transcript is not a linear log but a tree of branches.
-`Branch(entries, id)` walks that chain back to its root and returns it in order.
-It is the *only* read path anything else uses, never raw file order.
+`Branch(entries, id)` walks that chain back to its root and returns it in
+order, stopping at the first missing parent id. It is the *only* read path
+anything else uses, never raw file order. A dropped line ends a chain exactly
+like a root does, so `BranchInfo` reports that id beside the chain and
+`Branch` is the wrapper for callers that do not care.
 
 The first line of every file is always a `session` entry carrying `SessionData`:
 format version, cwd/workspace, the starting model key, and git branch/commit.
@@ -293,8 +296,10 @@ a fresh session falls back to the Ctrl+R scope until it has some. The keys live 
 
 `Read(path)` parses every complete line tolerantly: a trailing partial write is
 skipped silently, an unparseable middle line becomes a warning that never makes
-the session unopenable. Only a newer major format version is a hard error, and
-a torn tail that already carries one refuses too, so no repair can damage a
+the session unopenable, and a read error mid-file becomes a warning while the
+entries parsed before it are still returned, since that prefix is the best
+available state. Only a newer major format version is a hard error,
+and a torn tail that already carries one refuses too, so no repair can damage a
 blocked file into looking openable.
 
 Two consumers read the transcript back:
@@ -424,7 +429,10 @@ rebuilds state and replays history. `(*sessRec).restoreState` is the UI-free
 half of that (rebuilt state and setting overrides, no replay), so a headless run
 resumes the same way without a front end. A failed transcript read during that
 rebuild surfaces as a resume warning in every front end instead of resuming
-silently empty. Later turns still fork from the writer's intact head.
+silently empty. A chain that stops before its root is reported the same way,
+on resume, rewind, fork and compaction alike: every context build goes through
+`BranchInfo`, so a truncated history never reads as the whole one. Later turns
+still fork from the writer's intact head.
 The rebuilt model is pushed back out to the registry and the status line, so
 both name the model the session runs rather than the config default.
 

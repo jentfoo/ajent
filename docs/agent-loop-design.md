@@ -322,7 +322,12 @@ model may call), whether it may run in parallel with siblings, and executes a
 call against an output writer that streams incremental tool output, and the loop
 forwards those bytes to the sink. The agent reads tools
 through a narrow view that resolves one by name and returns the full schema set,
-so the registry stays behind one seam.
+so the registry stays behind one seam. Each step takes one `Snapshot()` of that
+view and builds its handlers from it, so the kernel advertises exactly what it
+resolved and a reshape landing mid-turn can never offer a name the step cannot
+answer. A tool registered mid-turn is offered on the next step, and one that
+leaves after the read still executes through its captured handler, since the
+model was shown it when it called.
 
 Dispatch rules:
 

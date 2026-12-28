@@ -61,6 +61,15 @@ satisfies `agent.ToolSet` so the loop reads tools straight off it.
   The session hub is the intended listener: it republishes the /tools rows so
   control surfaces track reshapes from any mutation site (MCP connect, plan
   scopes, config reapply) without per-site wiring.
+- **Captures, not reads**: every consumer that needs several facts to agree takes
+  one capture instead of several locked reads. `Snapshot()` returns the enabled
+  tools as an immutable `agent.ToolSet`, and `Rows()` returns the /tools units
+  with their enabled and read-only state. The registry itself keeps serving
+  `Get`/`Lookup`/`Names` for callers that want live state.
+- **Atomic source swap**: `ReplaceSource(source, tools, state)` drops a source's
+  old list and registers the new one in one atomic step, so a reader never sees
+  the source standing empty, which is what an MCP re-scan needs (see
+  `mcp-design.md`). `Unregister` is the empty-list case.
 
 ### Preview seams
 
@@ -661,9 +670,11 @@ blocks-out seam: the only package that touches an imaging codec. The rules:
 ShellCommands})` and hands the registry to the agent loop as its `ToolSet`.
 Per turn the loop:
 
-1. Mirrors the enabled names into state, so the transcript records what the
-   turn could call and a later resume can restore the same set.
-2. Sends the registry's cached schemas with each request.
+1. Mirrors the enabled names into state from one snapshot, so the transcript
+   records what the turn could call and a later resume can restore the same set.
+2. Takes one snapshot per step and builds the step's handlers from it, so the
+   kernel never advertises a name the step cannot answer (per-step resolution,
+   see `agent-loop-design.md`).
 3. Dispatches tool calls: parallel when the model supports it and every call is
    `ModeParallel`, serial otherwise. Results are appended in call order.
 4. Runs each call through the guard chain and any asker inside `Execute`, and

@@ -173,6 +173,9 @@ extension-tool judging:
   their second word naming a file rather than a capability. Read-only segments
   never govern, and a repeated grant key collapses: `rm build && ls` remembers
   just `rm`
+- pre-verb flags are read past for the heads above that take them (`git -C`,
+  `go -C`, `npm --prefix`, `docker -H` and `--context`), so `git -C repo log`
+  grants `git log`. Any other flag keeps the bare head
 - the remembered key matches with any arguments, and launcher prefixes resolve
 to it (`time go test ./...` keys as `go test`). A bare-head grant, such as from
 `--allow-tools go`, covers every verb line under it
@@ -180,10 +183,12 @@ to it (`time go test ./...` keys as `go test`). A bare-head grant, such as from
   shell line
 
 Some lines offer no session memory at all, so their dialog drops the option:
-command substitution or subshells, an unnameable head such as an environment
-assignment prefix. Grants never bless an outbound-connection redirect
-(`/dev/tcp`, `/dev/udp`), and a file redirect matches only under auto+write with
-the target resolving in scope.
+command substitution or subshells, an unnameable head like an environment
+assignment prefix, a quoted head, verb or pre-verb flag (`git 'log'`), or a
+git flag that can name a command git runs (`-c`, `--config-env`,
+`--exec-path`). Grants never bless an outbound-connection redirect
+(`/dev/tcp`, `/dev/udp`), and a file redirect matches only under auto+write
+with the target resolving in scope.
 
 Grants live in memory: cleared when the mode changes, gone at exit. CLI
 pre-grants (`--allow-tools`) are given up front and survive every clear.

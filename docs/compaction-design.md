@@ -61,6 +61,10 @@ cumulative: each run seeds its result from the prior plan and recomputes over
 the region actually in context. A summary-only prior is first resolved to an
 explicit `FirstKeptEntryID`, because carrying it into a newer entry would re-cut
 at the new entry's own position and drop everything between the two.
+The summariser merges the newest checkpoint's summary, resolved the same way:
+if that checkpoint is damaged the whole unreduced span is folded with nothing
+merged, and no older summary is substituted, since it would describe a subset
+of that span.
 Replaying those older plans is a session invariant, exercised through the one
 assembly function below.
 
@@ -332,12 +336,12 @@ entry and `ContextMessages` applies it on every rebuild.
 alike.** Every stage measures through the same assembly the rebuild uses with
 the newest checkpoint applied and the same `Prepare` pass the wire uses, never
 against an independent estimate. A damaged checkpoint makes that assembly fall
-back to the unreduced branch, so every measure falls back with it: measuring
+back to the unreduced branch, so every measure falls back with it. Measuring
 anything else made invariant 0 unenforceable, since a plan that reopened folded
 history still compared favourably to a context the session had not sent in a
-long time. The degradation is reported, and because a decline records nothing
-that could carry the warning, a damaged pass left with nothing to record fails
-instead of hiding behind "nothing to compact".
+long time. The degradation is reported, and because
+a decline records nothing that could carry the warning, a damaged pass left with
+nothing to record fails instead of hiding behind "nothing to compact".
 
 **3. A cut never orphans a `tool_result`.**
 
