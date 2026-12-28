@@ -74,12 +74,24 @@ func (c *Controller) BeforePrompt(ctx context.Context, in agent.Input) (agent.In
 // Advance applies the transition a control tool recorded, or the one a turn
 // ending implies. It runs at every turn boundary on the drain goroutine, errored
 // turns included, and returns the next turn's input when the workflow owns it.
+// A stalled review asks the user, which blocks on a dialog, so that part runs
+// with the lock released and revalidates the answer against the phase it left.
 func (c *Controller) Advance(ctx context.Context, last agent.TurnResult) (agent.Input, bool) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	in, ok, stalled := c.advanceLocked(ctx, last)
+	c.mu.Unlock()
+	if stalled {
+		c.stalledReviewer(ctx)
+	}
+	return in, ok
+}
 
+// advanceLocked is Advance under mu. stalled reports a review that ended with
+// no verdict and a host that can ask, the one transition that waits on the user
+// and so runs with the lock released. Caller holds mu.
+func (c *Controller) advanceLocked(ctx context.Context, last agent.TurnResult) (agent.Input, bool, bool) {
 	if !c.phase.active() {
-		return agent.Input{}, false
+		return agent.Input{}, false, false
 	}
 	// capture and clear first: an abandoned turn discards its transition
 	pending := c.pending
@@ -87,20 +99,21 @@ func (c *Controller) Advance(ctx context.Context, last agent.TurnResult) (agent.
 
 	if c.cancelled || last.Stop == llm.StopAborted {
 		c.stopLocked("plan workflow stopped")
-		return agent.Input{}, false
+		return agent.Input{}, false, false
 	}
 
 	switch c.phase {
 	case PhasePlanning:
 		if pending != nil && pending.to == PhaseAwaitingPlan {
-			return c.awaitPlanLocked(pending.payload), false
+			return c.awaitPlanLocked(pending.payload), false, false
 		}
 
 	case PhaseImplementing:
 		// a turn that errored or ran out of room stopped short of the work, so
 		// reviewing it would judge an implementation that never finished
 		if last.Err != nil || last.Stop == llm.StopMaxTokens {
-			return c.retryImplementationLocked()
+			in, ok := c.retryImplementationLocked()
+			return in, ok, false
 		}
 		c.retries = 0
 		// a stopped implementor is a finished implementor, dev_review or not. But the
@@ -112,20 +125,28 @@ func (c *Controller) Advance(ctx context.Context, last agent.TurnResult) (agent.
 		if strings.TrimSpace(c.execSummary) == "" && c.h.Messages != nil {
 			c.execSummary = llmtext.LastAssistantText(c.h.Messages())
 		}
-		return c.beginReviewLocked(ctx)
+		in, ok := c.beginReviewLocked(ctx)
+		return in, ok, false
 
 	case PhaseReviewing:
 		switch {
 		case pending != nil && pending.to == PhaseDone:
 			c.stopLocked("plan workflow complete")
-			return agent.Input{}, false
+			return agent.Input{}, false, false
 		case pending != nil && pending.to == PhaseImplementing:
-			return c.beginRevisionLocked(pending.payload)
+			in, ok := c.beginRevisionLocked(pending.payload)
+			return in, ok, false
 		default:
-			return c.stalledReviewerLocked(ctx)
+			// nil Ask is documented valid on Host: pause in place like a dismissed dialog
+			if c.h.Ask == nil {
+				c.notify("the review ended without a verdict. Continue by hand or /plan-stop",
+					agent.LevelWarn)
+				return agent.Input{}, false, false
+			}
+			return agent.Input{}, false, true
 		}
 	}
-	return agent.Input{}, false
+	return agent.Input{}, false, false
 }
 
 // awaitPlanLocked parks the workflow with the plan in the editor. It starts no
@@ -250,24 +271,30 @@ func (c *Controller) retryImplementationLocked() (agent.Input, bool) {
 	return kickoffInput(execContinue()), true
 }
 
-// stalledReviewerLocked asks the user what to do when a review ended without
-// calling either control tool. Caller holds mu.
-func (c *Controller) stalledReviewerLocked(ctx context.Context) (agent.Input, bool) {
+// stalledReviewer asks the user what to do when a review ended without calling
+// either control tool. The dialog blocks on the user, so it runs with mu free:
+// Parked and Stop answer meanwhile, and a stop either restores at once or, when
+// it deferred its restore to this boundary, restores here. The answer applies
+// only while the workflow still reviews. The stall never starts a turn.
+func (c *Controller) stalledReviewer(ctx context.Context) {
 	const (
 		optRevise   = "Request revisions"
 		optComplete = "Accept and finish"
 		optContinue = "Keep reviewing"
 	)
-	// nil Ask is documented valid on Host: pause in place like a failed ask
-	if c.h.Ask == nil {
-		c.notify("the review ended without a verdict. Continue by hand or /plan-stop",
-			agent.LevelWarn)
-		return agent.Input{}, false
-	}
 	choice, err := c.h.Ask(ctx, "The review ended without a verdict. What now?",
 		[]string{optRevise, optComplete, optContinue})
-	if err != nil {
-		return agent.Input{}, false
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cancelled {
+		// a stop deferred its restore to this boundary while the dialog was open
+		c.stopLocked("plan workflow stopped")
+		return
+	}
+	if err != nil || c.phase != PhaseReviewing {
+		// dismissed, or stopped and already restored meanwhile: the answer is moot
+		return
 	}
 	switch choice {
 	case 0:
@@ -275,7 +302,6 @@ func (c *Controller) stalledReviewerLocked(ctx context.Context) (agent.Input, bo
 	case 1:
 		c.stopLocked("plan workflow complete")
 	}
-	return agent.Input{}, false
 }
 
 // kickoffInput wraps one round of workflow-authored turn text. Prepared marks it

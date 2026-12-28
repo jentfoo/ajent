@@ -34,6 +34,11 @@ type fakeHost struct {
 	head     string
 	askIndex int
 	askErr   error
+	// askGate holds each dialog open until closed, announcing the open on
+	// askOpened. Nil answers at once. askIndex and askErr are read at answer
+	// time, so a test can choose the answer while the dialog is open
+	askGate   chan struct{}
+	askOpened chan struct{}
 	// messages is what the live context carries, for the summary fallback
 	messages []llm.Message
 	// persist clears landed the way a real append would
@@ -142,7 +147,17 @@ func (f *fakeHost) host() Host {
 		},
 
 		SetInput: func(s string) { f.mu.Lock(); f.inputs = append(f.inputs, s); f.mu.Unlock() },
-		Ask: func(context.Context, string, []string) (int, error) {
+		Ask: func(_ context.Context, _ string, _ []string) (int, error) {
+			f.mu.Lock()
+			gate, opened := f.askGate, f.askOpened
+			f.mu.Unlock()
+			if gate != nil {
+				select {
+				case opened <- struct{}{}:
+				default:
+				}
+				<-gate
+			}
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			return f.askIndex, f.askErr

@@ -4,7 +4,9 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
@@ -189,6 +191,131 @@ func TestControllerBeforePrompt(t *testing.T) {
 		c := New(newFakeHost().host())
 		_, ok := c.BeforePrompt(t.Context(), agent.Input{Text: "hi"})
 		assert.False(t, ok)
+	})
+}
+
+// stalled drives the workflow to a review that ended with no verdict and holds
+// its dialog open. release lets the answer land and waits for Advance to return.
+func stalled(t *testing.T) (c *Controller, f *fakeHost, release func()) {
+	t.Helper()
+
+	c, f = started(t)
+	gate := make(chan struct{})
+	f.mu.Lock()
+	f.askGate, f.askOpened = gate, make(chan struct{}, 1)
+	f.mu.Unlock()
+	handOff(t, c, "the plan")
+	submitPlan(t, c, "the plan")
+	_, ok := c.Advance(t.Context(), done())
+	require.True(t, ok)
+
+	advanced := make(chan struct{})
+	go func() {
+		defer close(advanced)
+		c.Advance(t.Context(), done()) // the review ended with no verdict
+	}()
+	<-f.askOpened
+
+	var once sync.Once
+	release = func() {
+		once.Do(func() {
+			close(gate)
+			<-advanced
+		})
+	}
+	t.Cleanup(release)
+	return c, f, release
+}
+
+// within fails the test when fn does not return before a generous bound, for
+// calls that must not block behind the open dialog.
+func within(t *testing.T, fn func()) {
+	t.Helper()
+
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		fn()
+	}()
+	select {
+	case <-returned:
+	case <-time.After(2 * time.Second):
+		t.Fatal("call blocked behind the open dialog")
+	}
+}
+
+func TestControllerStalledReviewer(t *testing.T) {
+	t.Parallel()
+
+	// the dialog holds the drain but not the lock: a gate query and a stop answer
+	// while it is open, and the stop restores scope at once
+	t.Run("open_dialog_blocks_nothing", func(t *testing.T) {
+		c, f, release := stalled(t)
+		var parked bool
+		var status string
+		within(t, func() { parked = c.Parked() })
+		within(t, func() { status = c.Status() })
+		assert.False(t, parked)                       // reviewing, not the plan gate
+		assert.Contains(t, status, "phase=reviewing") // and still observable
+
+		within(t, c.Stop)
+		assert.Equal(t, PhaseDone, c.phase)
+		assert.Equal(t, []string{"read", "write", "edit", "bash"}, f.lastTools())
+		assert.Equal(t, 1, f.dropped)
+
+		release() // the late "Request revisions" changes nothing
+		assert.Equal(t, PhaseDone, c.phase)
+		assert.Equal(t, 1, f.dropped)
+	})
+
+	// a stop that found a turn running defers its restore to the boundary, which
+	// for an open dialog is the dialog's return
+	t.Run("deferred_stop_completes_on_return", func(t *testing.T) {
+		c, f, release := stalled(t)
+		f.mu.Lock()
+		f.askIndex = 1 // "Accept and finish" lands after the stop
+		f.running = true
+		f.mu.Unlock()
+		within(t, c.Stop)
+		assert.Equal(t, 1, f.aborted)
+		assert.Equal(t, PhaseReviewing, c.phase) // the boundary completes it
+
+		release()
+		assert.Equal(t, PhaseDone, c.phase)
+		assert.Equal(t, []string{"read", "write", "edit", "bash"}, f.lastTools())
+		assert.Equal(t, 1, f.dropped)
+		assert.Contains(t, f.notices[len(f.notices)-1], "stopped")
+	})
+
+	// the answer lands after the stop already restored: nothing applies twice
+	t.Run("late_answer_is_moot", func(t *testing.T) {
+		c, f, release := stalled(t)
+		f.mu.Lock()
+		f.askIndex = 1 // "Accept and finish"
+		f.mu.Unlock()
+		within(t, c.Stop)
+		f.mu.Lock()
+		forks, notices := len(f.forks), len(f.notices)
+		f.mu.Unlock()
+
+		release()
+		assert.Equal(t, PhaseDone, c.phase)
+		assert.Equal(t, 1, f.dropped)
+		assert.Len(t, f.forks, forks)     // no second restore
+		assert.Len(t, f.notices, notices) // and no completion on top of the stop
+	})
+
+	// Esc or a failed dialog pauses in place like a nil Ask
+	t.Run("dismissed_dialog_pauses", func(t *testing.T) {
+		c, f, release := stalled(t)
+		f.mu.Lock()
+		f.askIndex = 1
+		f.askErr = assert.AnError
+		f.mu.Unlock()
+
+		release()
+		assert.Equal(t, PhaseReviewing, c.phase)
+		assert.Equal(t, 0, f.dropped)
 	})
 }
 

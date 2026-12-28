@@ -54,9 +54,9 @@ func (p Phase) active() bool { return p != PhaseIdle && p != PhaseDone }
 
 // Host is the driver-supplied surface a workflow drives. The host wires each
 // field. A nil field disables that capability rather than panicking. Callbacks
-// run with Controller.mu held, PickModel aside, and Fork takes the host's state
-// lane under it, so the lock order is Controller.mu then the state lane: a
-// callback holding that lane must never call back into the Controller.
+// run with Controller.mu held, PickModel and Ask aside, and Fork takes the
+// host's state lane under it, so the lock order is Controller.mu then the state
+// lane: a callback holding that lane must never call back into the Controller.
 type Host struct {
 	PickModel   func(ctx context.Context, title string) (llm.Model, bool)
 	ActiveModel func() llm.Model
@@ -92,10 +92,12 @@ type Host struct {
 	Messages func() []llm.Message
 
 	SetInput func(string)
-	Ask      func(ctx context.Context, q string, opts []string) (int, error) // stalled-reviewer prompt
-	Notify   func(msg string, level agent.Level)
-	Status   func(text, short string) // phase segment publish, "" clears it
-	Git      func(ctx context.Context) (status, diffStat string)
+	// Ask is the stalled-reviewer prompt. It blocks on the user with mu released,
+	// so Parked and Stop answer while the dialog is open.
+	Ask    func(ctx context.Context, q string, opts []string) (int, error)
+	Notify func(msg string, level agent.Level)
+	Status func(text, short string) // phase segment publish, "" clears it
+	Git    func(ctx context.Context) (status, diffStat string)
 }
 
 // transition is a phase change a control tool recorded, applied once at the
@@ -149,7 +151,8 @@ func (c *Controller) Active() bool {
 	return c.phase.active()
 }
 
-// Parked reports whether the workflow waits at the plan gate.
+// Parked reports whether the workflow waits at the plan gate. It never blocks
+// behind an open dialog.
 func (c *Controller) Parked() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -234,7 +237,8 @@ func (c *Controller) Start(ctx context.Context, prefill string) string {
 }
 
 // Stop cancels the workflow and restores the model and tool set found at Start.
-// A running turn is aborted first. Its boundary completes the restore.
+// A running turn is aborted first. Its boundary completes the restore. An open
+// user dialog never holds Stop up: its late answer applies to nothing.
 func (c *Controller) Stop() {
 	c.mu.Lock()
 	if !c.phase.active() {
