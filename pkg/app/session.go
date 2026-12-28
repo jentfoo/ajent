@@ -634,8 +634,8 @@ func pickSessionRoot(dialogs *interactionBroker, list []session.Info) (int, erro
 
 // restoreState rebuilds resumed state into st from the transcript's branch,
 // seeding set with recorded session overrides. It returns that branch, for
-// replay, plus resume warnings; a failed read warns through those rather than
-// resuming as an unannounced empty conversation.
+// replay, plus resume warnings, so a failed read or a chain stopped before its
+// root never resumes as an unannounced empty or truncated conversation.
 func (r *sessRec) restoreState(set *config.Set, reg *registry.Registry, st *agent.State, toolsReg *tools.Registry) ([]session.Entry, []string) {
 	var entries []session.Entry
 	var rwarns []string
@@ -660,7 +660,12 @@ func (r *sessRec) restoreState(set *config.Set, reg *registry.Registry, st *agen
 	if head == "" && st.Model.ID != "" {
 		r.rec.ModelChange(st.Model, "resume")
 	}
-	branch := session.Branch(entries, head)
+	branch, walk := session.BranchInfo(entries, head)
+	if wmsg := walk.Warning(); wmsg != "" {
+		// a chain broken by a dropped line restores truncated context: say so,
+		// or it reads as the whole history
+		rwarns = append(rwarns, wmsg)
+	}
 	// stamp the threshold before state resolution so the trigger and context bar
 	// read one number after resume. permissions.mode is dropped (even when an older
 	// session recorded it) so a restart always starts from the configured default.
@@ -746,7 +751,11 @@ func (r *sessRec) switchState(ui *hubUI, ag *agent.Agent, reg *registry.Registry
 			return err
 		}
 		var warns []string
-		rebuilt, warns = session.State(session.Branch(entries, head), modelResolver(reg))
+		branch, walk := session.BranchInfo(entries, head)
+		if wmsg := walk.Warning(); wmsg != "" {
+			ui.Notify(prefix+wmsg, tui.LevelWarn)
+		}
+		rebuilt, warns = session.State(branch, modelResolver(reg))
 		for _, wmsg := range warns {
 			ui.Notify(prefix+wmsg, tui.LevelWarn)
 		}

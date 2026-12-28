@@ -319,6 +319,45 @@ func TestCompactRecompaction(t *testing.T) {
 		assert.Nil(t, res)
 	})
 
+	// the newest checkpoint is the one resolver for the merge too: damaged, the
+	// summariser folds the whole unreduced span with nothing merged rather than
+	// the older summary a separate backwards scan used to find
+	t.Run("damaged_newest_merges_nothing", func(t *testing.T) {
+		branch := toolBranch(t, 8, 400)
+		branch = append(branch, compactEntry("comp", "an earlier checkpoint", "a7"))
+		// "before" as a string populates summary and cut, then fails on the int
+		branch = append(branch, session.Entry{ID: "comp2", Type: session.TypeCompaction,
+			Data: []byte(`{"summary":"a damaged checkpoint","firstKeptEntryId":"a7","before":"x"}`)})
+		for i := 1; i <= 6; i++ {
+			s := strconv.Itoa(i)
+			branch = append(branch,
+				callMsg("na"+s, "nc"+s, "bash", ""),
+				resultMsg("nr"+s, "nc"+s, "new output "+strings.Repeat("y ", 400), false))
+		}
+
+		var got llm.Request
+		captured := func(_ context.Context, req llm.Request) (string, error) {
+			got = req
+			return sectionedGoal("folded from the root"), nil
+		}
+		res, err := Compact(t.Context(), branch, model, captured, Options{VerbatimTokens: 1})
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Len(t, res.Warnings, 1)
+		assert.Contains(t, res.Warnings[0], "invalid prior compaction entry")
+
+		prompt := textOf(got.Messages[0])
+		assert.NotContains(t, prompt, "<previous-summary>")
+		assert.NotContains(t, prompt, "an earlier checkpoint")
+		// the span starts at zero, so the oldest step reaches the summariser
+		assert.Contains(t, prompt, "[User]: do the work")
+		assert.Contains(t, prompt, "[Tool result]: output 1 ")
+
+		// the zero plan measures the raw branch, the same decision
+		raw := tokensFor(branch, session.CompactionData{}, model, llm.RetainNone, 0, noResolve)
+		assert.Equal(t, raw, res.Before)
+	})
+
 	// a decline records nothing and carries no result, so prior damage detected on
 	// the way there must fail the run instead of hiding behind "nothing to compact"
 	t.Run("decline_reports_corrupt_prior", func(t *testing.T) {

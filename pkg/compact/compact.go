@@ -120,7 +120,9 @@ func Compact(ctx context.Context, branch []session.Entry, model llm.Model, run R
 	// superseded as a marker rather than as bytes.
 	stubs := spanStubs(branch, priorCut, band, opts.Cwd)
 
-	summary, nsum, err := summarise(ctx, view, priorCut, band, stubs, model, run, opts)
+	// the resolved prior is the summariser's merge input too: a damaged newest
+	// checkpoint merges nothing, never an older summary describing a subset of the span
+	summary, nsum, err := summarise(ctx, view, priorCut, band, prior.Summary, stubs, model, run, opts)
 	if err != nil {
 		return nil, err
 	}

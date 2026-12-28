@@ -206,6 +206,34 @@ func TestCompactorPlansFromLiveHeadAfterRewind(t *testing.T) {
 	assert.Contains(t, textOfMain(st.Messages[0]), "story")
 }
 
+func TestCompactorWarnsBrokenChain(t *testing.T) {
+	t.Parallel()
+
+	// compacted as found, with one warning naming the break: the plan and the
+	// rebuild after it read the same chain
+	model := llm.Model{Provider: "test", ID: "m", ContextWindow: 8000, MaxOutput: 1000}
+	sp := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+		{Events: textStream(fullSummary)},
+	}}
+	c, _, w := testCompactor(t, model, 0, sp)
+	var notices []string
+	c.notify = func(msg string, _ agent.Level) { notices = append(notices, msg) }
+
+	prompt := appendText(t, w, llm.RoleUser, "read me a short story")
+	last := appendSteps(t, w, 6)
+	corruptLine(t, w.Path(), prompt.ID) // every step now chains to a parent no read can find
+
+	did, err := c.run(t.Context(), nil, agent.CompactManual, "")
+	require.NoError(t, err)
+	require.True(t, did)
+
+	breaks := bulk.SliceFilter(func(n string) bool {
+		return strings.Contains(n, "branch from "+last.ID+" ends at missing parent "+prompt.ID)
+	}, notices)
+	require.Len(t, breaks, 1)
+	assert.True(t, strings.HasPrefix(breaks[0], "compact: "))
+}
+
 func TestCompactorOverflowRunsMidTurn(t *testing.T) {
 	t.Parallel()
 	model := llm.Model{Provider: "test", ID: "m", ContextWindow: 600, MaxOutput: 1000}

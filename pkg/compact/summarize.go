@@ -132,12 +132,12 @@ func missingSections(s string) []string {
 }
 
 // summarise folds the message entries in [spanStart, end) into a checkpoint with
-// run, merging any previous summary on the branch. It returns the summary text and
-// how many messages it covered. An empty summary with no error means there was
-// nothing new to fold. stubs are replacement markers for the span, applied so the
-// summariser reads what compaction already reduced rather than raw output.
-func summarise(ctx context.Context, v *branchView, spanStart, end int, stubs []session.Stub, model llm.Model, run RunPrompt, opts Options) (string, int, error) {
-	prev := priorSummary(v.branch)
+// run, merging prev, the summary of the checkpoint the caller resolved as prior,
+// when there is one. It returns the summary text and how many messages it
+// covered. An empty summary with no error means there was nothing new to fold.
+// stubs are replacement markers for the span, applied so the summariser reads
+// what compaction already reduced rather than raw output.
+func summarise(ctx context.Context, v *branchView, spanStart, end int, prev string, stubs []session.Stub, model llm.Model, run RunPrompt, opts Options) (string, int, error) {
 	if spanStart < 0 {
 		spanStart = 0
 	}
@@ -207,20 +207,6 @@ func summariseRegion(ctx context.Context, v *branchView, start, end int, prev st
 		return summary, kept + v.countMessages(from, end), nil
 	}
 	return merge, kept, nil // unreachable: every pass either returns or advances from
-}
-
-// priorSummary returns the newest summary recorded on the branch, for merging.
-func priorSummary(branch []session.Entry) string {
-	for i := len(branch) - 1; i >= 0; i-- {
-		if branch[i].Type != session.TypeCompaction {
-			continue
-		}
-		var cd session.CompactionData
-		if err := branch[i].Decode(&cd); err == nil && cd.Summary != "" {
-			return cd.Summary
-		}
-	}
-	return ""
 }
 
 // buildPrompt assembles one user message for the summariser: conversation tags,

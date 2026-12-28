@@ -76,6 +76,23 @@ func readEntriesRewind(t *testing.T, p string) []session.Entry {
 	return e
 }
 
+// corruptLine rewrites the line carrying id as garbage, the dropped-line shape:
+// Read skips it with a warning, and its children name a parent no read finds.
+func corruptLine(t *testing.T, path, id string) {
+	t.Helper()
+
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	for i, line := range lines {
+		var e session.Entry
+		if json.Unmarshal([]byte(line), &e) == nil && e.ID == id {
+			lines[i] = "{not json}"
+		}
+	}
+	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600))
+}
+
 func TestRewindStateRebuild(t *testing.T) {
 	t.Parallel()
 
@@ -1872,6 +1889,88 @@ func TestRewindWarnsUnreadable(t *testing.T) {
 		return strings.Contains(out(), "rewind: ")
 	}, 2*time.Second, 5*time.Millisecond)
 	assert.NotContains(t, out(), "nothing to rewind onto yet")
+}
+
+func TestRewindWarnsBrokenChain(t *testing.T) {
+	t.Parallel()
+
+	// one warning names the break: the switch reports it, so the replay that
+	// follows never repeats it
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "m"}}}},
+	}, nil, registry.RegistryOptions{})
+	require.Empty(t, warnings)
+
+	p := filepath.Join(t.TempDir(), "2026-01-02T03-04-05Z-broken.jsonl")
+	w, err := session.Create(p, session.SessionData{Version: session.Version(), Model: "p/m"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = w.Close() })
+	r := &sessRec{w: w, rec: session.NewRecorder(w), lane: newStateLane()}
+	prompt, err := w.Append(session.TypeMessage,
+		session.MessageData{Message: llm.Text(llm.RoleUser, "hello")})
+	require.NoError(t, err)
+	reply, err := w.Append(session.TypeMessage,
+		session.MessageData{Message: llm.Text(llm.RoleAssistant, "hi")})
+	require.NoError(t, err)
+	corruptLine(t, p, prompt.ID) // the reply now names a parent no read can find
+
+	ag := agent.New(&agent.State{Model: llm.Model{ID: "p/m"}, Tokens: tokens.New(llm.Model{ID: "p/m"}, 0)}, agent.Options{
+		Provider: func(llm.Model) (llm.Provider, error) { return &llm.ScriptedProvider{}, nil },
+		Env:      agent.Environment{Cwd: "/repo", OS: "linux/amd64"},
+	})
+	r.busy = func() bool { return ag.Running() }
+	ui := newSessionHub(hubDeps{dialogs: newInteractionBroker(nil, nil, nil)}).ui
+	var log emitLog
+	log.attach(ui.hub)
+
+	head, err := r.rewindTo(ui, ag, reg, reply.ID, rewindCauseRewind)
+	require.NoError(t, err)
+	assert.Equal(t, reply.ID, head)
+
+	require.Len(t, branchTexts(t, w), 1) // the restored context holds only what the chain still reaches
+	notices := log.noticesSeen()
+	require.Len(t, notices, 1)
+	assert.Contains(t, notices[0], "|rewind: branch from "+reply.ID+" ends at missing parent "+prompt.ID)
+}
+
+func TestRestoreStateWarnsBrokenChain(t *testing.T) {
+	t.Parallel()
+
+	// both the dropped line and the break it left are reported, so a truncated
+	// context never reads as the whole history
+	reg, warnings := registry.NewRegistry(llmconfig.File{
+		Providers: map[string]llmconfig.ProviderConfig{"p": {Models: []llmconfig.ModelConfig{{ID: "a"}}}},
+	}, nil, registry.RegistryOptions{})
+	require.Empty(t, warnings)
+
+	p := filepath.Join(t.TempDir(), "2026-01-02T03-04-05Z-broken.jsonl")
+	w, err := session.Create(p, session.SessionData{Version: session.Version(), Model: "p/a"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = w.Close() })
+	prompt, err := w.Append(session.TypeMessage,
+		session.MessageData{Message: llm.Text(llm.RoleUser, "hello")})
+	require.NoError(t, err)
+	reply, err := w.Append(session.TypeMessage,
+		session.MessageData{Message: llm.Text(llm.RoleAssistant, "hi")})
+	require.NoError(t, err)
+	corruptLine(t, p, prompt.ID)
+
+	set, _, cerr := config.Load(config.Options{
+		Workspace: t.TempDir(),
+		Env:       func(string) string { return "" },
+	})
+	require.NoError(t, cerr)
+	model, err := reg.Resolve("p/a")
+	require.NoError(t, err)
+
+	r := &sessRec{w: w, rec: session.NewRecorder(w)}
+	st := &agent.State{Model: model, Tokens: tokens.New(model, 0)}
+	branch, warns := r.restoreState(set, reg, st, nil)
+	require.Len(t, branch, 1) // only what the chain still reaches
+	assert.Equal(t, reply.ID, branch[0].ID)
+	require.Len(t, warns, 2)
+	assert.Contains(t, warns[0], "unparseable entry")
+	assert.Contains(t, warns[1], "branch from "+reply.ID+" ends at missing parent "+prompt.ID)
 }
 
 func TestNewSessionSeedsSnapshot(t *testing.T) {

@@ -149,7 +149,12 @@ func (c *compactor) run(ctx context.Context, t loop.Transcript, reason agent.Com
 	}
 	// plan against the live head, not the file tail (they differ after a rewind)
 	head := c.rec.w.Head()
-	branch := session.Branch(entries, head)
+	branch, walk := session.BranchInfo(entries, head)
+	if wmsg := walk.Warning(); wmsg != "" {
+		// the plan and the rebuild below both read this chain, so its break is
+		// reported once here
+		c.notify("compact: "+wmsg, agent.LevelWarn)
+	}
 
 	provider, perr := c.providerFor(model)
 	if perr != nil {
