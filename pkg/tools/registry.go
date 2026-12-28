@@ -12,9 +12,10 @@ import (
 	"github.com/jentfoo/ajent/pkg/agent"
 )
 
-// Registry holds the tool set and its enable state. It satisfies agent.ToolSet
-// so the loop reads tools straight off it. MCP notification goroutines mutate it
-// while the loop reads, so every method takes the mutex.
+// Registry holds the tool set and its enable state. It satisfies agent.ToolSet,
+// though a turn reads it only through Snapshot, so a step's handlers and the
+// schemas it advertises come from one capture. MCP notification goroutines mutate
+// it while the loop reads, so every method takes the mutex.
 type Registry struct {
 	mu        sync.RWMutex
 	tools     []registeredTool // declaration order drives Names/Schemas
@@ -114,6 +115,15 @@ func (r *Registry) RegisterFrom(source string, t agent.Tool, defaultEnabled bool
 // wrapped with the generic bound, so no registered tool can flood the context.
 func (r *Registry) RegisterState(source string, t agent.Tool, s State) {
 	r.mu.Lock()
+	r.registerLocked(source, t, s)
+	r.schema = nil // schema cache is stale until rebuilt
+	r.unlockAndNotify()
+}
+
+// registerLocked appends t under source at the end of the declaration order,
+// wrapped in the generic output bound unless it bounds itself. The first
+// registration of a name owns the index. Callers must hold r.mu.
+func (r *Registry) registerLocked(source string, t agent.Tool, s State) {
 	if _, ok := t.(SelfBounding); !ok {
 		t = &boundTool{t: t, sessionID: r.sessionID}
 	}
@@ -125,8 +135,6 @@ func (r *Registry) RegisterState(source string, t agent.Tool, s State) {
 		}
 		r.byName[name] = len(r.tools) - 1
 	}
-	r.schema = nil // schema cache is stale until rebuilt
-	r.unlockAndNotify()
 }
 
 // RegisterGroup records g as one toggleable /tools row over its member tools.
@@ -145,10 +153,25 @@ func (r *Registry) RegisterGroup(g ToolGroup) {
 // Unregister drops every tool registered under source. Used on disconnect and
 // re-discovery so a dead server's tools stop being offered.
 func (r *Registry) Unregister(source string) {
+	r.ReplaceSource(source, nil, nil)
+}
+
+// ReplaceSource swaps every tool registered under source for tools in one lock
+// hold, so no reader sees the source empty between the old list leaving and the
+// new one landing. state maps each tool's name to the state it lands with; nil
+// or an unmapped name registers disabled. The change observer fires once.
+func (r *Registry) ReplaceSource(source string, tools []agent.Tool, state func(name string) State) {
 	r.mu.Lock()
 	r.tools = bulk.SliceFilterInPlace(func(rt registeredTool) bool { return rt.source != source }, r.tools)
 	r.rebuildIndexLocked()
-	r.schema = nil
+	for _, t := range tools {
+		var s State
+		if state != nil {
+			s = state(t.Name())
+		}
+		r.registerLocked(source, t, s)
+	}
+	r.schema = nil // schema cache is stale until rebuilt
 	r.unlockAndNotify()
 }
 
@@ -259,29 +282,41 @@ func (r *Registry) DryRun(call agent.ToolCall) error {
 	return d.DryRun(call)
 }
 
-// guardSnapshot returns an immutable copy of the guards and asker under read
-// lock, so Execute runs a stable chain against concurrent registration.
-func (r *Registry) guardSnapshot() ([]Guard, Asker) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+// gate is the guard chain registered tools execute through, with the asker
+// resolving its Ask verdicts. Get, Lookup and Snapshot capture one under the
+// lock, so a tool runs one stable chain however InstallGate moves under it.
+type gate struct {
+	guards []Guard
+	asker  Asker
+}
 
-	return slices.Clone(r.guards), r.asker
+// gateLocked returns the live gate. Callers must hold r.mu.
+func (r *Registry) gateLocked() gate {
+	return gate{guards: slices.Clone(r.guards), asker: r.asker}
 }
 
 // MustSerialize reports whether any call in batch would open an approval dialog
 // under the current guard chain, so dispatch runs them one at a time to keep
-// prompts in submission order. It mirrors Execute's first-non-allow-wins walk
+// prompts in submission order.
+func (r *Registry) MustSerialize(calls []agent.ToolCall) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	return r.gateLocked().prompts(calls)
+}
+
+// prompts reports whether any call in batch reaches an Ask under g, the one
+// verdict that opens a dialog. It mirrors Execute's first-non-allow-wins walk
 // (probed on a bare context: these are model calls, so the user-initiated
 // exemption never applies): a Deny resolves without prompting and only an Ask
 // forces serial execution. A denial ends its own call's scan but not the
 // batch's, since later calls can still prompt.
-func (r *Registry) MustSerialize(calls []agent.ToolCall) bool {
-	guards, _ := r.guardSnapshot()
-	if len(guards) == 0 {
+func (g gate) prompts(calls []agent.ToolCall) bool {
+	if len(g.guards) == 0 {
 		return false // no gate: nothing can prompt
 	}
 	for _, call := range calls {
-		for _, guard := range guards {
+		for _, guard := range g.guards {
 			d := guard(context.Background(), call)
 			if d.Action == ActionAllow {
 				continue
@@ -377,7 +412,7 @@ func (r *Registry) Get(name string) (agent.Tool, bool) {
 	if !ok || rt.state != StateEnabled {
 		return nil, false
 	}
-	return &guardedTool{t: rt.tool, reg: r}, true
+	return &guardedTool{t: rt.tool, gate: r.gateLocked()}, true
 }
 
 // Lookup returns a guard-wrapped tool by name regardless of enable state. Use
@@ -391,7 +426,7 @@ func (r *Registry) Lookup(name string) (agent.Tool, bool) {
 	if !ok {
 		return nil, false
 	}
-	return &guardedTool{t: rt.tool, reg: r}, true
+	return &guardedTool{t: rt.tool, gate: r.gateLocked()}, true
 }
 
 // Disabled returns currently disabled tools in declaration order, for the
@@ -431,6 +466,48 @@ func (r *Registry) Units(offered []agent.Tool) []Row {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
+	return r.unitsLocked(offered)
+}
+
+// RowState is one toggleable /tools row with the state it was captured at:
+// enabled when every member is on, read-only when every member is marked.
+type RowState struct {
+	Row
+	Enabled  bool
+	ReadOnly bool
+}
+
+// Rows captures every toggleable row over all registered tools, any state,
+// with its enabled and read-only state in one lock hold, so a reshape landing
+// mid-read cannot split a row's flags from its members.
+func (r *Registry) Rows() []RowState {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	all := make([]agent.Tool, 0, len(r.tools))
+	var on, marked []string
+	for _, rt := range r.tools {
+		all = append(all, rt.tool)
+		if rt.state == StateEnabled {
+			on = append(on, rt.tool.Name())
+		}
+		if rt.readOnly {
+			marked = append(marked, rt.tool.Name())
+		}
+	}
+	enabled, readOnly := bulk.SliceToSet(on), bulk.SliceToSet(marked)
+	rows := r.unitsLocked(all)
+	out := make([]RowState, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, RowState{Row: row,
+			Enabled:  AllPresent(row.Names, enabled),
+			ReadOnly: AllPresent(row.Names, readOnly)})
+	}
+	return out
+}
+
+// unitsLocked is Units for a caller holding r.mu.
+func (r *Registry) unitsLocked(offered []agent.Tool) []Row {
 	present := bulk.SliceToSetBy(func(t agent.Tool) string { return t.Name() }, offered)
 	sourceOf := make(map[string]string, len(r.tools))
 	for i := range r.tools {
@@ -564,20 +641,24 @@ func (r *Registry) Schemas() []llm.ToolSchema {
 	}
 	out := make([]llm.ToolSchema, 0, len(r.tools))
 	for _, rt := range r.tools {
-		if rt.state != StateEnabled {
-			continue
+		if rt.state == StateEnabled {
+			out = append(out, schemaOf(rt.tool))
 		}
-		schema := rt.tool.Schema()
-		out = append(out, llm.ToolSchema{
-			Name:        rt.tool.Name(),
-			Description: rt.tool.Description(),
-			Parameters:  schema.Parameters,
-			Deferred:    schema.Deferred,
-			Grammar:     schema.Grammar,
-		})
 	}
 	r.schema = out
 	return slices.Clone(out)
+}
+
+// schemaOf returns the schema t is advertised with.
+func schemaOf(t agent.Tool) llm.ToolSchema {
+	schema := t.Schema()
+	return llm.ToolSchema{
+		Name:        t.Name(),
+		Description: t.Description(),
+		Parameters:  schema.Parameters,
+		Deferred:    schema.Deferred,
+		Grammar:     schema.Grammar,
+	}
 }
 
 // Names returns the enabled tool names in declaration order.
@@ -594,12 +675,62 @@ func (r *Registry) Names() []string {
 	return out
 }
 
+// Snapshot captures the enabled tools in one lock hold: an immutable view whose
+// Get, Schemas and Names agree with each other and with the gate its tools
+// execute through, whatever lands in the registry afterwards. The loop takes one
+// per step.
+func (r *Registry) Snapshot() agent.ToolSet {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	s := &snapshot{byName: make(map[string]agent.Tool, len(r.tools)), gate: r.gateLocked()}
+	for _, rt := range r.tools {
+		if rt.state != StateEnabled {
+			continue
+		}
+		name := rt.tool.Name()
+		s.names = append(s.names, name)
+		s.schemas = append(s.schemas, schemaOf(rt.tool))
+		s.byName[name] = &guardedTool{t: rt.tool, gate: s.gate}
+	}
+	return s
+}
+
 var _ agent.ToolSet = (*Registry)(nil)
 
-// guardedTool runs the guard chain and any asker inside Execute.
+// snapshot is the immutable view Registry.Snapshot captures: one hold's enabled
+// names and schemas in declaration order, the tools behind them and their gate.
+type snapshot struct {
+	names   []string
+	schemas []llm.ToolSchema
+	byName  map[string]agent.Tool
+	gate    gate
+}
+
+var (
+	_ agent.ToolSet    = (*snapshot)(nil)
+	_ agent.Serializer = (*snapshot)(nil)
+)
+
+func (s *snapshot) Get(name string) (agent.Tool, bool) {
+	t, ok := s.byName[name]
+	return t, ok
+}
+
+func (s *snapshot) Schemas() []llm.ToolSchema { return slices.Clone(s.schemas) }
+func (s *snapshot) Names() []string           { return slices.Clone(s.names) }
+
+// Snapshot returns s: a snapshot is already one capture.
+func (s *snapshot) Snapshot() agent.ToolSet { return s }
+
+// MustSerialize answers from the captured gate, so a step's serial verdict
+// holds however the live chain moves after the read.
+func (s *snapshot) MustSerialize(calls []agent.ToolCall) bool { return s.gate.prompts(calls) }
+
+// guardedTool runs a captured guard chain and its asker inside Execute.
 type guardedTool struct {
-	t   agent.Tool
-	reg *Registry
+	t    agent.Tool
+	gate gate
 }
 
 func (g *guardedTool) Name() string { return g.t.Name() }
@@ -625,8 +756,7 @@ func (g *guardedTool) Execute(ctx context.Context, c agent.ToolCall, out agent.O
 		}
 	}
 
-	guards, asker := g.reg.guardSnapshot()
-	for _, guard := range guards {
+	for _, guard := range g.gate.guards {
 		d := guard(ctx, c)
 		if d.Action == ActionAllow {
 			continue
@@ -636,7 +766,7 @@ func (g *guardedTool) Execute(ctx context.Context, c agent.ToolCall, out agent.O
 		if d.Action != ActionAsk {
 			return denied(d.Reason)
 		}
-		resolved := asker(ctx, c)
+		resolved := g.gate.asker(ctx, c)
 		if resolved.Action != ActionAllow {
 			reason := resolved.Reason
 			if reason == "" { // ask treated as a denial carries the original reason

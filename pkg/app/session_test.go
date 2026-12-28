@@ -41,6 +41,7 @@ type singleToolSet struct{ tool agent.Tool }
 func (s singleToolSet) Get(name string) (agent.Tool, bool) { return s.tool, name == tools.ToolBash }
 func (s singleToolSet) Schemas() []llm.ToolSchema          { return []llm.ToolSchema{s.tool.Schema()} }
 func (s singleToolSet) Names() []string                    { return []string{tools.ToolBash} }
+func (s singleToolSet) Snapshot() agent.ToolSet            { return s }
 
 // noopRewindTool executes instantly so the loop never blocks.
 type noopRewindTool struct{}

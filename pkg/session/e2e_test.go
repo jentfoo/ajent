@@ -47,6 +47,7 @@ type singleSet struct{ tool agent.Tool }
 func (s *singleSet) Get(name string) (agent.Tool, bool) { return s.tool, name == s.tool.Schema().Name }
 func (s *singleSet) Schemas() []llm.ToolSchema          { return []llm.ToolSchema{s.tool.Schema()} }
 func (s *singleSet) Names() []string                    { return []string{s.tool.Name()} }
+func (s *singleSet) Snapshot() agent.ToolSet            { return s }
 
 // toolTurn frames one assistant turn ending in a single tool call.
 func toolTurn(id, name string) []llm.Event {

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -823,5 +824,218 @@ func TestRegistryCloseFanOut(t *testing.T) {
 
 		r.Close()
 		assert.True(t, spy.closed)
+	})
+}
+
+// schemaNames returns the tool names of schemas, in order.
+func schemaNames(schemas []llm.ToolSchema) []string {
+	out := make([]string, len(schemas))
+	for i, s := range schemas {
+		out[i] = s.Name
+	}
+	return out
+}
+
+func TestRegistrySnapshot(t *testing.T) {
+	t.Parallel()
+
+	// a snapshot reports the state it was taken at through every later
+	// mutation, and the next snapshot reports the new state
+	t.Run("frozen_through_mutations", func(t *testing.T) {
+		r := New()
+		r.Register(&fakeTool{name: "read"}, true)
+		r.RegisterState("mcp: srv", &fakeTool{name: "srv__a"}, StateEnabled)
+		r.RegisterState("mcp: srv", &fakeTool{name: "srv__b"}, StateDisabled)
+		before := r.Snapshot()
+
+		r.RegisterState("mcp: late", &fakeTool{name: "late__x"}, StateEnabled)
+		r.Unregister("mcp: srv")
+		r.SetEnabled([]string{"read", "late__x"})
+
+		assert.Equal(t, []string{"read", "srv__a"}, before.Names())
+		assert.Equal(t, []string{"read", "srv__a"}, schemaNames(before.Schemas()))
+		tool, ok := before.Get("srv__a")
+		require.True(t, ok) // the captured handler outlives its registration
+		_, err := tool.Execute(t.Context(), callWith([]byte(`{}`)), agent.NewOutput(agent.NopSink{}, "c"))
+		require.NoError(t, err)
+		_, ok = before.Get("srv__b")
+		assert.False(t, ok) // disabled at the read
+		_, ok = before.Get("late__x")
+		assert.False(t, ok) // registered after the read
+
+		assert.Equal(t, []string{"read", "late__x"}, r.Snapshot().Names())
+	})
+
+	// the live gate moving after the read changes nothing the snapshot runs
+	t.Run("execute_through_captured_chain", func(t *testing.T) {
+		r := New()
+		inner := &recordingTool{}
+		r.Register(inner, true)
+		r.InstallGate([]Guard{func(context.Context, agent.ToolCall) Decision { return Deny("blocked") }}, gateAsk)
+		tool, ok := r.Snapshot().Get("bash")
+		require.True(t, ok)
+
+		r.InstallGate(nil, nil)
+		res, err := tool.Execute(t.Context(), callWith([]byte(`{}`)), agent.NewOutput(agent.NopSink{}, "c"))
+		require.NoError(t, err)
+		assert.True(t, res.IsError)
+		assert.False(t, inner.done) // still the chain the snapshot captured
+
+		live, ok := r.Get("bash")
+		require.True(t, ok)
+		_, err = live.Execute(t.Context(), callWith([]byte(`{}`)), agent.NewOutput(agent.NopSink{}, "c"))
+		require.NoError(t, err)
+		assert.True(t, inner.done) // the live gate lets it through
+	})
+
+	t.Run("serialize_through_captured_chain", func(t *testing.T) {
+		r := New()
+		r.Register(&recordingTool{}, true)
+		ask := func(context.Context, agent.ToolCall) Decision {
+			return Decision{Action: ActionAsk, Reason: "approval"}
+		}
+		r.InstallGate([]Guard{ask}, gateAsk)
+		ser, ok := r.Snapshot().(agent.Serializer)
+		require.True(t, ok)
+
+		r.InstallGate(nil, nil) // the live gate stops asking
+		assert.False(t, r.MustSerialize([]agent.ToolCall{callWith(nil)}))
+		assert.True(t, ser.MustSerialize([]agent.ToolCall{callWith(nil)})) // the captured chain still asks
+	})
+
+	t.Run("snapshot_of_itself", func(t *testing.T) {
+		r := New()
+		r.Register(&fakeTool{name: "read"}, true)
+		snap := r.Snapshot()
+		assert.Same(t, snap, snap.Snapshot())
+	})
+
+	t.Run("empty_registry", func(t *testing.T) {
+		snap := New().Snapshot()
+		assert.Empty(t, snap.Names())
+		assert.Empty(t, snap.Schemas())
+		_, ok := snap.Get("read")
+		assert.False(t, ok)
+	})
+
+	// the schemas are a copy: a caller editing its request cannot reshape the snapshot
+	t.Run("schemas_are_copies", func(t *testing.T) {
+		r := New()
+		r.Register(&fakeTool{name: "read"}, true)
+		snap := r.Snapshot()
+		snap.Schemas()[0].Name = "mutated"
+		assert.Equal(t, []string{"read"}, schemaNames(snap.Schemas()))
+	})
+}
+
+func TestRegistryReplaceSource(t *testing.T) {
+	t.Parallel()
+
+	t.Run("state_per_name", func(t *testing.T) {
+		r := New()
+		r.Register(&fakeTool{name: "read"}, true)
+		list := []agent.Tool{&fakeTool{name: "srv__a"}, &fakeTool{name: "srv__b"}}
+		r.ReplaceSource("mcp: srv", list, func(name string) State { return boolState(name == "srv__a") })
+
+		assert.Equal(t, []string{"srv__a"}, r.EnabledNames("mcp: srv"))
+		assert.Equal(t, []string{"srv__b"}, r.DisabledNames("mcp: srv"))
+		assert.Equal(t, []string{"read", "srv__a"}, r.Names()) // builtins first, then the list in its order
+		assert.True(t, entryWrapped(r, "srv__a"))              // the generic bound applies as on RegisterState
+	})
+
+	// nil state registers everything disabled, as a config-off server does
+	t.Run("nil_state_disables_all", func(t *testing.T) {
+		r := New()
+		r.ReplaceSource("mcp: srv", []agent.Tool{&fakeTool{name: "srv__a"}}, nil)
+		assert.Empty(t, r.EnabledNames("mcp: srv"))
+		assert.Equal(t, []string{"srv__a"}, r.DisabledNames("mcp: srv"))
+	})
+
+	// the previous list leaves whole, so nothing of it answers afterwards
+	t.Run("drops_previous_list", func(t *testing.T) {
+		r := New()
+		r.ReplaceSource("mcp: srv", []agent.Tool{&fakeTool{name: "srv__a"}}, nil)
+		r.ReplaceSource("mcp: srv", []agent.Tool{&fakeTool{name: "srv__b"}}, nil)
+		assert.Equal(t, []string{"srv__b"}, r.AllNames("mcp: srv"))
+		_, ok := r.Lookup("srv__a")
+		assert.False(t, ok)
+		assert.False(t, r.IsEnabled("srv__a"))
+	})
+
+	// one swap, one change event: /tools and the status ratio repaint once
+	t.Run("notifies_once", func(t *testing.T) {
+		r := New()
+		var changes int
+		r.OnChanged(func() { changes++ })
+		r.ReplaceSource("mcp: srv", []agent.Tool{&fakeTool{name: "srv__a"}, &fakeTool{name: "srv__b"}}, nil)
+		assert.Equal(t, 1, changes)
+	})
+
+	// a reader looping through swaps always sees the whole list: the source
+	// never stands empty between the old list leaving and the new one landing
+	t.Run("never_empty_under_readers", func(t *testing.T) {
+		const src = "mcp: srv"
+		r := New()
+		list := []agent.Tool{&fakeTool{name: "srv__a"}, &fakeTool{name: "srv__b"}, &fakeTool{name: "srv__c"}}
+		r.ReplaceSource(src, list, nil)
+		require.Len(t, r.AllNames(src), 3)
+
+		var reads atomic.Int64
+		var short atomic.Bool // a reader caught the source below its full list
+		var done atomic.Bool
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				for !done.Load() {
+					reads.Add(1)
+					if len(r.AllNames(src)) != 3 || len(r.Rows()) != 3 {
+						short.Store(true)
+					}
+				}
+			})
+		}
+		for range 200 {
+			r.ReplaceSource(src, list, nil)
+		}
+		done.Store(true)
+		wg.Wait()
+
+		assert.Positive(t, reads.Load())
+		assert.False(t, short.Load(), "a reader saw the source mid-swap")
+	})
+}
+
+func TestRegistryRows(t *testing.T) {
+	t.Parallel()
+
+	// a group collapses whenever every member is registered, whatever its state:
+	// enabled and read-only then read as every member on / every member marked
+	t.Run("rows_mirror_registry", func(t *testing.T) {
+		r := New()
+		r.Register(&fakeTool{name: "alpha"}, true)
+		r.Register(&fakeTool{name: "beta"}, false)
+		r.RegisterGroup(ToolGroup{Name: "pair", Source: SourceBuiltin, Tools: []string{"alpha", "beta"}})
+		r.RegisterFrom("mcp: srv", &fakeTool{name: "srv__x"}, true)
+		r.Register(&fakeTool{name: "gamma"}, true)
+		r.Register(&fakeTool{name: "delta"}, true)
+		r.RegisterGroup(ToolGroup{Name: "duo", Source: SourceBuiltin, Tools: []string{"gamma", "delta"}})
+		r.MarkReadOnly([]string{"alpha", "beta", "srv__x"})
+
+		assert.Equal(t, []RowState{
+			{Row: Row{Name: "pair", Source: SourceBuiltin, Names: []string{"alpha", "beta"}}, ReadOnly: true},
+			{Row: Row{Name: "srv__x", Source: "mcp: srv", Names: []string{"srv__x"}}, Enabled: true, ReadOnly: true},
+			{Row: Row{Name: "duo", Source: SourceBuiltin, Names: []string{"gamma", "delta"}}, Enabled: true},
+		}, r.Rows())
+	})
+
+	t.Run("enabled_follows_members", func(t *testing.T) {
+		r := New()
+		r.Register(&fakeTool{name: "alpha"}, true)
+		r.Register(&fakeTool{name: "beta"}, false)
+		r.RegisterGroup(ToolGroup{Name: "pair", Source: SourceBuiltin, Tools: []string{"alpha", "beta"}})
+		assert.False(t, r.Rows()[0].Enabled) // one member still off
+
+		r.Enable([]string{"beta"})
+		assert.True(t, r.Rows()[0].Enabled) // both members on now
 	})
 }

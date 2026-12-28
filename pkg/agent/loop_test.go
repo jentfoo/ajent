@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -170,6 +171,10 @@ func (s *mapSet) Names() []string {
 	return names
 }
 
+// Snapshot returns s: tests reshape the set between steps, so the live set
+// stands in for a capture.
+func (s *mapSet) Snapshot() ToolSet { return s }
+
 // toolResults returns the message's tool result blocks in order.
 func toolResults(m llm.Message) []llm.ToolResultBlock {
 	var out []llm.ToolResultBlock
@@ -275,6 +280,117 @@ func TestLoopAddedToolNames(t *testing.T) {
 	idx := slices.IndexFunc(reqs[1].Tools, func(s llm.ToolSchema) bool { return s.Name == "deep" })
 	require.GreaterOrEqual(t, idx, 0)
 	assert.True(t, reqs[1].Tools[idx].Deferred)
+}
+
+// recordingSet wraps a ToolSet and counts every live read against every
+// Snapshot, so a test can show the loop reached the set only through snapshots.
+type recordingSet struct {
+	ToolSet
+	live  atomic.Int32
+	snaps atomic.Int32
+}
+
+func (r *recordingSet) Get(name string) (Tool, bool)  { r.live.Add(1); return r.ToolSet.Get(name) }
+func (r *recordingSet) Schemas() []llm.ToolSchema     { r.live.Add(1); return r.ToolSet.Schemas() }
+func (r *recordingSet) Names() []string               { r.live.Add(1); return r.ToolSet.Names() }
+func (r *recordingSet) MustSerialize([]ToolCall) bool { r.live.Add(1); return false }
+func (r *recordingSet) Snapshot() ToolSet             { r.snaps.Add(1); return r.ToolSet.Snapshot() }
+
+// reshapeTool runs a hook inside Execute, standing in for a registry reshape
+// landing between a step's read and the next one.
+type reshapeTool struct {
+	stubTool
+	after func()
+}
+
+func (t *reshapeTool) Execute(ctx context.Context, call ToolCall, out Output) (ToolResult, error) {
+	t.after()
+	return t.stubTool.Execute(ctx, call, out)
+}
+
+// advertisedNames returns the tool names req offers, in order.
+func advertisedNames(req llm.Request) []string {
+	out := make([]string, len(req.Tools))
+	for i, s := range req.Tools {
+		out[i] = s.Name
+	}
+	return out
+}
+
+func TestLoopOptions(t *testing.T) {
+	t.Parallel()
+
+	// every read a step makes goes through Snapshot: the handlers, the header
+	// paint and the serial verdict per step, plus the transcript mirror at turn
+	// start, never a live read
+	t.Run("snapshot_per_step", func(t *testing.T) {
+		set := &mapSet{tools: map[string]Tool{"bash": &stubTool{name: "bash", result: "ok", parallel: true}}}
+		rec := &recordingSet{ToolSet: set}
+		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+			{Events: toolCallEvents("c1", "bash")},
+			{Events: textOnly("done")},
+		}}
+		a := newTestAgent(nil, p, nil)
+		a.opts.Tools = rec
+		a.state.Model.Caps.ParallelTools = true // the batch takes the concurrent path
+
+		require.NoError(t, a.Prompt(t.Context(), Input{Text: "x"}))
+
+		assert.Zero(t, rec.live.Load())
+		assert.Equal(t, int32(3), rec.snaps.Load()) // the mirror plus one per step
+		reqs := p.Requests()
+		require.Len(t, reqs, 2)
+		for _, req := range reqs {
+			assert.Equal(t, []string{"bash"}, advertisedNames(req)) // advertised exactly what the step resolved
+		}
+		assert.Equal(t, []string{"bash"}, a.state.Tools)
+	})
+
+	// resolution stays per step: a tool the live set gains mid-turn is offered
+	// on the next step's request
+	t.Run("registered_midturn_offered_next_step", func(t *testing.T) {
+		deep := &stubTool{name: "deep", result: "deep"}
+		set := &mapSet{tools: map[string]Tool{}}
+		set.tools["search"] = &reshapeTool{stubTool: stubTool{name: "search", result: "found"},
+			after: func() { set.tools["deep"] = deep }}
+		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+			{Events: toolCallEvents("c1", "search")},
+			{Events: textOnly("done")},
+		}}
+		a := newTestAgent(nil, p, nil)
+		a.opts.Tools = set
+
+		require.NoError(t, a.Prompt(t.Context(), Input{Text: "x"}))
+
+		reqs := p.Requests()
+		require.Len(t, reqs, 2)
+		assert.Equal(t, []string{"search"}, advertisedNames(reqs[0]))
+		assert.Equal(t, []string{"deep", "search"}, advertisedNames(reqs[1]))
+	})
+
+	// a tool the live set loses after a step's read still answers that step
+	// through its captured handler, since the model was shown it when it called
+	t.Run("unregistered_still_executes", func(t *testing.T) {
+		set := &mapSet{tools: map[string]Tool{}}
+		set.tools["search"] = &reshapeTool{stubTool: stubTool{name: "search", result: "found"},
+			after: func() { delete(set.tools, "search") }}
+		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
+			{Events: toolCallEvents("c1", "search")},
+			{Events: textOnly("done")},
+		}}
+		a := newTestAgent(nil, p, nil)
+		a.opts.Tools = set
+
+		require.NoError(t, a.Prompt(t.Context(), Input{Text: "x"}))
+
+		tr, ok := a.state.Messages[2].Content[0].(llm.ToolResultBlock)
+		require.True(t, ok)
+		assert.False(t, tr.IsError)
+		assert.Equal(t, "search", tr.ToolName)
+		reqs := p.Requests()
+		require.Len(t, reqs, 2)
+		assert.Empty(t, advertisedNames(reqs[1])) // gone from the live set, so gone from the next step
+	})
 }
 
 func TestLoopParallelCalls(t *testing.T) {

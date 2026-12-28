@@ -94,6 +94,13 @@ func TestToolSetView(t *testing.T) {
 	assert.Len(t, set.Schemas(), len(set.Names()))
 }
 
+func TestToolSetSnapshot(t *testing.T) {
+	t.Parallel()
+
+	set := newToolSet(childTools(fullSource(), true))
+	assert.Same(t, set, set.Snapshot())
+}
+
 func toolNames(ts []agent.Tool) []string {
 	out := make([]string, len(ts))
 	for i, t := range ts {

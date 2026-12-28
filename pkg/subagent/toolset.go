@@ -95,4 +95,7 @@ func (t *toolSet) Names() []string {
 	return out
 }
 
+// Snapshot returns t: the set is fixed for the child's whole run.
+func (t *toolSet) Snapshot() agent.ToolSet { return t }
+
 var _ agent.ToolSet = (*toolSet)(nil)

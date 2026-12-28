@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -650,6 +651,84 @@ func TestHubToolsPublishOnChange(t *testing.T) {
 	snap := hub.Snapshot()
 	require.Len(t, snap.Tools, 2)
 	assert.False(t, snap.Tools[1].Enabled)
+}
+
+// holdNameTool parks the next Name call made while armed, so a test can land a
+// registry mutation between two reads inside one registry hold.
+type holdNameTool struct {
+	stubTool
+	armed   atomic.Bool
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (h *holdNameTool) Name() string {
+	if h.armed.Swap(false) {
+		close(h.entered)
+		<-h.release
+	}
+	return h.stubTool.Name()
+}
+
+func TestToolSnapshot(t *testing.T) {
+	t.Parallel()
+
+	// a registered group collapses whatever its members' state, enabled and
+	// read-only reading as every member on / every member marked
+	t.Run("rows_mirror_registry", func(t *testing.T) {
+		reg := tools.New()
+		reg.Register(&stubTool{name: "alpha"}, true)
+		reg.Register(&stubTool{name: "beta"}, false)
+		reg.RegisterGroup(tools.ToolGroup{Name: "pair", Source: tools.SourceBuiltin, Tools: []string{"alpha", "beta"}})
+		reg.RegisterFrom("mcp: srv", &stubTool{name: "srv__x"}, true)
+		reg.Register(&stubTool{name: "gamma"}, true)
+		reg.Register(&stubTool{name: "delta"}, true)
+		reg.RegisterGroup(tools.ToolGroup{Name: "duo", Source: tools.SourceBuiltin, Tools: []string{"gamma", "delta"}})
+		reg.MarkReadOnly([]string{"alpha", "beta", "srv__x"})
+
+		assert.Equal(t, []hubTool{
+			{Name: "pair", Source: "builtin", ReadOnly: true},
+			{Name: "srv__x", Source: "mcp: srv", Enabled: true, ReadOnly: true},
+			{Name: "duo", Source: "builtin", Enabled: true},
+		}, toolSnapshot(reg))
+	})
+
+	// one registry hold backs every field: a mutation landing between two reads
+	// inside it waits for the read, so no row splits from its state
+	t.Run("one_hold_under_mutation", func(t *testing.T) {
+		reg := tools.New()
+		tool := &holdNameTool{stubTool: stubTool{name: "alpha"},
+			entered: make(chan struct{}), release: make(chan struct{})}
+		reg.Register(tool, true)
+		tool.armed.Store(true) // registration named it already: the next read parks
+
+		rows := make(chan []hubTool, 1)
+		go func() { rows <- toolSnapshot(reg) }()
+		<-tool.entered
+
+		mutated := make(chan struct{})
+		go func() {
+			reg.SetEnabled(nil)
+			close(mutated)
+		}()
+		require.Never(t, func() bool {
+			select {
+			case <-mutated:
+				return true
+			default:
+				return false
+			}
+		}, 200*time.Millisecond, 10*time.Millisecond) // the write waits on the held read
+
+		close(tool.release)
+		assert.Equal(t, []hubTool{{Name: "alpha", Source: "builtin", Enabled: true}}, <-rows)
+		select {
+		case <-mutated:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the mutation never landed after the read")
+		}
+		assert.Equal(t, []hubTool{{Name: "alpha", Source: "builtin"}}, toolSnapshot(reg))
+	})
 }
 
 func TestHubContextMirrorsSink(t *testing.T) {

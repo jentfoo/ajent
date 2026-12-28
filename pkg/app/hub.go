@@ -817,25 +817,18 @@ func (h *sessionHub) syncLedger() {
 }
 
 // toolSnapshot reads the registry as /tools does: one row per toggleable unit,
-// enabled when every member is on, read-only when every member is marked.
+// enabled when every member is on, read-only when every member is marked. One
+// registry hold backs every field, so a reshape landing mid-read cannot split a
+// row's flags from its members.
 func toolSnapshot(reg *tools.Registry) []hubTool {
-	rows := reg.Units(reg.All())
-	enabled := bulk.SliceToSet(reg.Names())
+	rows := reg.Rows()
 	out := make([]hubTool, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, hubTool{
-			Name:     row.Name,
-			Source:   row.Source,
-			Enabled:  tools.AllPresent(row.Names, enabled),
-			ReadOnly: allReadOnly(reg, row.Names),
+			Name: row.Name, Source: row.Source, Enabled: row.Enabled, ReadOnly: row.ReadOnly,
 		})
 	}
 	return out
-}
-
-// allReadOnly reports whether every name is marked read-only.
-func allReadOnly(reg *tools.Registry, names []string) bool {
-	return !slices.ContainsFunc(names, func(n string) bool { return !reg.ReadOnly(n) })
 }
 
 // redactQueueRows strips the text of secret-prefixed rows on a wire copy,

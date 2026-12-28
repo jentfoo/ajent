@@ -179,9 +179,10 @@ func (a *Agent) runTurn(ctx context.Context, head Input, leads []Input) error {
 
 	sink := a.sink
 	// mirror the enabled set into state so the transcript records what this turn
-	// could call and resume can restore it.
+	// could call and resume can restore it. The loop reads the set only through
+	// snapshots, never live.
 	if ts := a.opts.Tools; ts != nil {
-		a.state.Tools = ts.Names()
+		a.state.Tools = ts.Snapshot().Names()
 	} else {
 		a.state.Tools = nil
 	}
@@ -239,11 +240,31 @@ func (a *Agent) loopOptions(sink Sink, open *openBlocks, prog *toolProgress,
 		MaxConcurrency: runtime.NumCPU(),
 		Sleep:          a.retrySleep,
 	}
+	// step is the snapshot the current step resolves through. Tools sets it on the
+	// turn goroutine before the kernel calls Serialize or OnDispatch, so every read
+	// a step makes sees the one set its handlers came from.
+	var step ToolSet
 	if a.opts.Tools != nil {
-		opts.Tools = func(context.Context) []loop.Tool { return LoopTools(a.opts.Tools, sink, dones) }
+		// one snapshot per step: a reshape landing mid-turn (an MCP re-scan, /tools)
+		// never advertises a name this step cannot answer. A tool that leaves after
+		// the read still executes through its captured handler; the next step
+		// resolves the live set again.
+		opts.Tools = func(context.Context) []loop.Tool {
+			step = a.opts.Tools.Snapshot()
+			return LoopTools(step, sink, dones)
+		}
+		opts.OnDispatch = func(_ context.Context, s loop.Schedule) {
+			// every call that will race paints its header here, in message order and
+			// before any launch; serial calls paint at execution time inside the Handler
+			for i := 0; i < s.Len(); i++ {
+				if s.Concurrent(i) {
+					paintHeader(step, sink, s.Call(i), dones)
+				}
+			}
+		}
 	}
 	opts.Serialize = func(calls []loop.Call) bool {
-		return !a.state.Model.Caps.ParallelTools || a.mustSerialize(calls)
+		return !a.state.Model.Caps.ParallelTools || mustSerialize(step, calls)
 	}
 	opts.Decorate = func(_ context.Context, req *llm.Request) {
 		a.decorateRequest(req)
@@ -281,15 +302,6 @@ func (a *Agent) loopOptions(sink Sink, open *openBlocks, prog *toolProgress,
 			fn(ctx, batch)
 		}
 		return nil, nil
-	}
-	opts.OnDispatch = func(_ context.Context, s loop.Schedule) {
-		// every call that will race paints its header here, in message order and
-		// before any launch; serial calls paint at execution time inside the Handler
-		for i := 0; i < s.Len(); i++ {
-			if s.Concurrent(i) {
-				a.paintHeader(sink, s.Call(i), dones)
-			}
-		}
 	}
 	if a.opts.Compact != nil {
 		opts.ShouldCompact = func(_ context.Context, _ loop.Transcript, o loop.Occasion) bool {
@@ -395,22 +407,23 @@ func (a *Agent) clearProgress(sink Sink, prog *toolProgress) {
 // paintHeader commits one tool-call header on the turn goroutine before its
 // launch, so scrollback reads submission order however the launches race for the
 // sink. A call the Handler answers without a header (malformed args, unknown
-// tool) leaves no entry, so nothing paints for it here either.
-func (a *Agent) paintHeader(sink Sink, c ToolCall, dones *headerDones) {
+// tool) leaves no entry, so nothing paints for it here either. ts is the step's
+// snapshot, so a tool that left the live set mid-step still paints.
+func paintHeader(ts ToolSet, sink Sink, c ToolCall, dones *headerDones) {
 	if !json.Valid(c.Input) {
 		return // malformed args are answered without a header
 	}
-	tool, ok := a.opts.Tools.Get(c.Name)
+	tool, ok := ts.Get(c.Name)
 	if !ok {
 		return // an unknown tool's error result stands alone
 	}
 	dones.put(c.ID, sink.ToolStart(c, tool.Label(c), false))
 }
 
-// mustSerialize reports whether the tool set's guard chain would open a dialog
-// in this batch, which is the kernel's Serialize gate.
-func (a *Agent) mustSerialize(calls []loop.Call) bool {
-	s, ok := a.opts.Tools.(Serializer)
+// mustSerialize reports whether ts's guard chain would open a dialog in this
+// batch, which is the kernel's Serialize gate.
+func mustSerialize(ts ToolSet, calls []loop.Call) bool {
+	s, ok := ts.(Serializer)
 	if !ok {
 		return false
 	}

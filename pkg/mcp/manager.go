@@ -31,7 +31,10 @@ const (
 // Registrar is what a server registers its bridged tools into, declaring it
 // here keeps pkg/mcp free of pkg/tools.
 type Registrar interface {
-	RegisterState(source string, t agent.Tool, s State)
+	// ReplaceSource swaps a source's whole tool list in one step, so a reader
+	// never sees it empty in between. state maps each tool name to the state it
+	// lands with, an unmapped name registering disabled.
+	ReplaceSource(source string, tools []agent.Tool, state func(name string) State)
 	Unregister(source string)
 	EnabledNames(source string) []string  // currently enabled names under source
 	DisabledNames(source string) []string // currently disabled (inactive) names under source
@@ -313,15 +316,13 @@ func (m *Manager) dial(ctx context.Context, name string, s *server, disc int) er
 		_ = c.Close()
 		return err
 	}
-	// drop anything registered under this source before bridging the fresh list
-	m.opts.Registrar.Unregister(s.source)
 	s.mu.Lock()
 	s.c = c
 	s.down = false // a reconnect loop succeeded, clear its state so future connects short-circuit again
 	s.reopenKeep = nil
 	s.failures = 0
 	s.mu.Unlock()
-	m.register(s, c, defs, keep) // register never fails, it logs and continues
+	m.register(s, c, defs, keep) // register never fails, it logs and continues; its swap drops any stale list
 	// a disconnect or removal that landed while we installed still wins: tear the
 	// fresh registration back out rather than leaving tools live against it
 	if err := m.preempted(name, s, disc); err != nil {
@@ -396,27 +397,29 @@ func (m *Manager) registerLocked(s *server, c *Client, defs []ToolDef, keep *too
 
 	// the era write and the swap are one critical section, so a capture never mixes generations
 	s.regEra = cfg
+	tools := make([]agent.Tool, 0, len(defs))
 	for _, d := range defs {
-		n := s.name + "__" + d.Name
-		tool := Bridge(s.name, d, c, BridgeOptions{
+		tools = append(tools, Bridge(s.name, d, c, BridgeOptions{
 			ReadOnly: d.ReadOnly,
 			Timeout:  dur,
 			Diag:     s.diag,
-		})
+		}))
+	}
+	m.opts.Registrar.ReplaceSource(s.source, tools, func(name string) State {
 		st := StateDisabled // known but inactive by default, config-off or a restored subset leaves the rest off
-		if m.impliedEnabled(s, cfg, n) {
+		if m.impliedEnabled(s, cfg, name) {
 			st = StateEnabled
 		}
 		if keep != nil {
-			// live enablement wins over restore/default; an explicit /tools off survives re-registration too
-			if _, ok := keep.enabled[n]; ok {
+			// live enablement wins over restore/default, an explicit /tools off survives re-registration too
+			if _, ok := keep.enabled[name]; ok {
 				st = StateEnabled
-			} else if _, ok := keep.disabled[n]; ok {
+			} else if _, ok := keep.disabled[name]; ok {
 				st = StateDisabled
 			}
 		}
-		m.opts.Registrar.RegisterState(s.source, tool, st)
-	}
+		return st
+	})
 
 	if ro := readOnlyOf(defs, s.name); len(ro) > 0 { // sub-agent publication metadata
 		m.opts.Registrar.MarkReadOnly(ro)
@@ -847,23 +850,23 @@ func (m *Manager) rediscan(ctx context.Context, s *server, keep *toolState) {
 }
 
 // installScan replaces a source's registration with defs discovered from c,
-// layering keep over current defaults as register does. regMu spans the whole
-// check → install → revert window, so the pass is the source's sole
-// registration writer inside it: a disconnect landing mid-swap still wins, and
-// the source-wide revert can only tear out the pass's own fresh registration,
-// since a death or successor dial serializes behind the pass.
+// layering keep over current defaults as register does, in one swap so a reader
+// never sees the source empty. regMu spans the whole check → install → revert
+// window, so the pass is the source's sole registration writer inside it: a
+// disconnect landing mid-swap still wins, and the source-wide revert can only
+// tear out the pass's own fresh registration, since a death or successor dial
+// serializes behind the pass.
 func (m *Manager) installScan(s *server, c *Client, defs []ToolDef, keep *toolState) {
 	s.regMu.Lock()
 	defer s.regMu.Unlock()
 	if !s.stillServing(c) { // replaced or disconnected mid-list: what stands in the registry now stays
 		return
 	}
-	m.opts.Registrar.Unregister(s.source)
 	m.registerLocked(s, c, defs, keep)
-	// a disconnect landing during the swap already unregistered under us, so this
-	// fresh registration must be torn back out (dial's post-check-and-revert). A
-	// successor cannot own the source here: its registration parks behind regMu
-	// until this window closes
+	// a disconnect landing between the check and the swap already unregistered
+	// under us, so this fresh registration must be torn back out (dial's
+	// post-check-and-revert). A successor cannot own the source here: its
+	// registration parks behind regMu until this window closes
 	if !s.stillServing(c) {
 		m.opts.Registrar.Unregister(s.source)
 		m.updateStatus() // registration removed, the ratio must follow

@@ -11,13 +11,15 @@ import (
 )
 
 // serializeSet wraps mapSet with a fixed MustSerialize answer, so dispatch's
-// Serializer path can be driven directly.
+// Serializer path can be driven directly. It is its own snapshot, since the
+// embedded mapSet's would drop the Serializer.
 type serializeSet struct {
 	*mapSet
 	must bool
 }
 
 func (s *serializeSet) MustSerialize([]ToolCall) bool { return s.must }
+func (s *serializeSet) Snapshot() ToolSet             { return s }
 
 // blockStub blocks its Execute until released, and aStarted closes once it is running,
 // so the test knows when the first call is in flight.

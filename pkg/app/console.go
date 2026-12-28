@@ -639,10 +639,10 @@ func (a agentsAdapter) StopAll() int         { return a.m.StopAll() }
 // pkg/tools. The State enums are numerically identical, so a direct cast bridges them.
 type registryAdapter struct{ reg *tools.Registry }
 
-func (a registryAdapter) RegisterState(source string, t agent.Tool, s mcp.State) {
-	a.reg.RegisterState(source, t, tools.State(s))
+func (a registryAdapter) Unregister(source string) { a.reg.Unregister(source) }
+func (a registryAdapter) ReplaceSource(source string, list []agent.Tool, state func(string) mcp.State) {
+	a.reg.ReplaceSource(source, list, func(name string) tools.State { return tools.State(state(name)) })
 }
-func (a registryAdapter) Unregister(source string)            { a.reg.Unregister(source) }
 func (a registryAdapter) EnabledNames(source string) []string { return a.reg.EnabledNames(source) }
 func (a registryAdapter) DisabledNames(source string) []string {
 	return a.reg.DisabledNames(source)

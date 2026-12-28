@@ -36,31 +36,54 @@ type fakeRegistrar struct {
 	tool     map[string]State // namespaced name to state, latest registration wins
 	impls    map[string]agent.Tool
 	readOnly []string // names marked read-only via MarkReadOnly
+	replaces int      // ReplaceSource calls, the one-step swap a scan must use
+	drops    int      // Unregister calls, the two-step path a scan must not use
 }
 
 func newFakeRegistrar() *fakeRegistrar {
 	return &fakeRegistrar{tool: make(map[string]State), impls: make(map[string]agent.Tool)}
 }
 
-// RegisterState records the tool and its state under source.
-func (f *fakeRegistrar) RegisterState(source string, t agent.Tool, s State) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	_ = source
-	f.tool[t.Name()] = s
-	f.impls[t.Name()] = t
-}
-
 // Unregister drops every tool registered under a source.
 func (f *fakeRegistrar) Unregister(source string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.drops++
+	f.drop(source)
+}
+
+// ReplaceSource swaps a source's tools in one step; state maps each name to its
+// state, an unmapped name or a nil func registering disabled.
+func (f *fakeRegistrar) ReplaceSource(source string, tools []agent.Tool, state func(string) State) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replaces++
+	f.drop(source)
+	for _, t := range tools {
+		var s State
+		if state != nil {
+			s = state(t.Name())
+		}
+		f.tool[t.Name()] = s
+		f.impls[t.Name()] = t
+	}
+}
+
+// drop removes a source's tools. Callers hold f.mu.
+func (f *fakeRegistrar) drop(source string) {
 	for n := range f.impls {
 		if sourceOf(n) == source {
 			delete(f.tool, n)
 			delete(f.impls, n)
 		}
 	}
+}
+
+// swaps reports how many ReplaceSource and Unregister calls landed.
+func (f *fakeRegistrar) swaps() (replaces, drops int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.replaces, f.drops
 }
 
 // EnabledNames returns names currently registered enabled.
@@ -925,8 +948,9 @@ func TestManagerRediscoverAfterListChanged(t *testing.T) {
 	assert.False(t, res2.IsError)
 }
 
-// heldRegistrar stalls RegisterState calls made while armed, so a test can land
-// a disconnect between a scan's live check and its registration.
+// heldRegistrar stalls the first ReplaceSource made while armed, parking a
+// re-registration swap after its liveness check so a test can land a disconnect
+// inside that window.
 type heldRegistrar struct {
 	*fakeRegistrar
 	hold    atomic.Bool
@@ -934,7 +958,7 @@ type heldRegistrar struct {
 	release chan struct{}
 }
 
-func (h *heldRegistrar) RegisterState(source string, t agent.Tool, s State) {
+func (h *heldRegistrar) ReplaceSource(source string, tools []agent.Tool, state func(string) State) {
 	if h.hold.Load() {
 		select {
 		case h.started <- struct{}{}:
@@ -942,7 +966,7 @@ func (h *heldRegistrar) RegisterState(source string, t agent.Tool, s State) {
 		}
 		<-h.release // closed channels read freely, so later calls pass through
 	}
-	h.fakeRegistrar.RegisterState(source, t, s)
+	h.fakeRegistrar.ReplaceSource(source, tools, state)
 }
 
 func TestRediscanRevertAfterDisconnect(t *testing.T) {
@@ -963,7 +987,7 @@ func TestRediscanRevertAfterDisconnect(t *testing.T) {
 	s := mgr.serverByName("fake")
 	require.Len(t, fr.AllNames("mcp: fake"), 3)
 
-	// park the pass inside its first RegisterState, after its live check passed
+	// park the pass inside its swap, after its live check passed
 	fr.hold.Store(true)
 	mgr.rediscan(t.Context(), s, nil)
 	select {
@@ -1027,35 +1051,61 @@ func TestDisconnectDuringRediscan(t *testing.T) {
 	}, 300*time.Millisecond, 10*time.Millisecond)
 }
 
-func TestInstallScanStaleClient(t *testing.T) {
+func TestInstallScan(t *testing.T) {
 	t.Parallel()
 
-	srv := buildFakeServer(t)
-	fr := newFakeRegistrar()
-	mgr := New(map[string]ServerConfig{
-		"fake": {Command: srv},
-	}, wired(Options{Registrar: fr}))
-	t.Cleanup(mgr.Close)
+	// a pass bound to a replaced client must not touch the successor's tools
+	t.Run("stale_client_keeps_successor", func(t *testing.T) {
+		srv := buildFakeServer(t)
+		fr := newFakeRegistrar()
+		mgr := New(map[string]ServerConfig{
+			"fake": {Command: srv},
+		}, wired(Options{Registrar: fr}))
+		t.Cleanup(mgr.Close)
 
-	require.NoError(t, mgr.Connect(t.Context(), "fake"))
-	s := mgr.serverByName("fake")
-	stale := s.client()
-	defs := s.defsSnapshot()
+		require.NoError(t, mgr.Connect(t.Context(), "fake"))
+		s := mgr.serverByName("fake")
+		stale := s.client()
+		defs := s.defsSnapshot()
 
-	// disconnect then reconnect: a successor owns the registration now
-	mgr.Disconnect("fake")
-	require.NoError(t, mgr.Connect(t.Context(), "fake"))
-	names := fr.AllNames("mcp: fake")
-	before, ok := fr.toolByName("fake__tool_00")
-	require.True(t, ok)
+		// disconnect then reconnect: a successor owns the registration now
+		mgr.Disconnect("fake")
+		require.NoError(t, mgr.Connect(t.Context(), "fake"))
+		names := fr.AllNames("mcp: fake")
+		before, ok := fr.toolByName("fake__tool_00")
+		require.True(t, ok)
 
-	// a pass bound to the replaced client must not touch the successor's tools
-	mgr.installScan(s, stale, defs, nil)
+		mgr.installScan(s, stale, defs, nil)
 
-	after, ok := fr.toolByName("fake__tool_00")
-	require.True(t, ok)
-	assert.Same(t, before, after) // no re-registration happened at all
-	assert.Equal(t, names, fr.AllNames("mcp: fake"))
+		after, ok := fr.toolByName("fake__tool_00")
+		require.True(t, ok)
+		assert.Same(t, before, after) // no re-registration happened at all
+		assert.Equal(t, names, fr.AllNames("mcp: fake"))
+	})
+
+	// the happy-path pass is one registrar swap: the whole list lands in a single
+	// call and nothing is dropped ahead of it, so no reader catches the source empty
+	t.Run("one_swap_no_drop", func(t *testing.T) {
+		srv := buildFakeServer(t)
+		fr := newFakeRegistrar()
+		mgr := New(map[string]ServerConfig{
+			"fake": {Command: srv},
+		}, wired(Options{Registrar: fr}))
+		t.Cleanup(mgr.Close)
+
+		require.NoError(t, mgr.Connect(t.Context(), "fake"))
+		s := mgr.serverByName("fake")
+		before := fr.AllNames("mcp: fake")
+		require.Len(t, before, 3)
+		replaces, drops := fr.swaps()
+
+		mgr.installScan(s, s.client(), s.defsSnapshot(), nil)
+
+		gotReplaces, gotDrops := fr.swaps()
+		assert.Equal(t, replaces+1, gotReplaces) // one swap for the whole pass
+		assert.Equal(t, drops, gotDrops)         // never a drop ahead of the swap
+		assert.Equal(t, before, fr.AllNames("mcp: fake"))
+	})
 }
 
 func TestReportScanError(t *testing.T) {
@@ -1441,7 +1491,7 @@ func (b *blockingRegistrar) Unregister(source string) {
 	<-b.release
 }
 
-// pauseRegistrar stalls the first Unregister made while armed, parking a
+// pauseRegistrar stalls the first ReplaceSource made while armed, parking a
 // re-registration swap after its liveness check so a test can fire a capture
 // inside that window.
 type pauseRegistrar struct {
@@ -1451,12 +1501,12 @@ type pauseRegistrar struct {
 	release chan struct{}
 }
 
-func (p *pauseRegistrar) Unregister(source string) {
+func (p *pauseRegistrar) ReplaceSource(source string, tools []agent.Tool, state func(string) State) {
 	if p.hold.Swap(false) { // later calls pass through
 		p.started <- struct{}{}
 		<-p.release
 	}
-	p.fakeRegistrar.Unregister(source)
+	p.fakeRegistrar.ReplaceSource(source, tools, state)
 }
 
 func TestReconnectCaptureEra(t *testing.T) {

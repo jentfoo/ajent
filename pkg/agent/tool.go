@@ -41,11 +41,16 @@ type Output interface {
 	Diff(path, before, after string)
 }
 
-// ToolSet is a read-only view of the tools declared for a turn.
+// ToolSet is a read-only view of the tools declared for a turn. A set that may
+// change mid-turn is read through Snapshot, once per step, so the handlers a
+// step resolves and the schemas it advertises come from one read.
 type ToolSet interface {
 	Get(name string) (Tool, bool)
 	Schemas() []llm.ToolSchema
 	Names() []string // enabled names in declaration order
+	// Snapshot returns an immutable view whose Get, Schemas and Names are backed
+	// by data captured once. A set that never changes returns itself.
+	Snapshot() ToolSet
 }
 
 // Serializer optionally reports whether a batch must run one at a time because
@@ -56,8 +61,9 @@ type Serializer interface {
 	MustSerialize(calls []ToolCall) bool
 }
 
-// LoopTools adapts a ToolSet into loop.Tools for one turn, each Handler running
-// its tool's Execute with display streamed to sink. dones holds the tool headers
+// LoopTools adapts a step's ToolSet snapshot into loop.Tools, each Handler
+// running its tool's Execute with display streamed to sink. The kernel builds the
+// advertised tool block from what is returned here. dones holds the tool headers
 // PlanBatch committed and is safe for concurrent use.
 func LoopTools(ts ToolSet, sink Sink, dones *headerDones) []loop.Tool {
 	if ts == nil {
