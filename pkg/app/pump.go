@@ -78,7 +78,7 @@ func newStartState(committed bool) *startState {
 // runPump serves submitted lines until ctx (appRoot) is canceled. The pump
 // channel is never closed, so senders never race a close. lane serializes the
 // dispatch decision against branch swaps.
-func runPump(ctx context.Context, pump <-chan pumpLine, ag *agent.Agent, console *uiConsole, stager *command.Stager, expander *refs.Expander, recording bool, ui *hubUI, starts *startState, q *steerQueue, lane *stateLane, gate *typingGate, st *agent.State, editSinks []agent.Sink, seedToolsOnce *sync.Once, pushContext func(), hooks planHooks, drain *drainWaiter) {
+func runPump(ctx context.Context, pump <-chan pumpLine, ag *agent.Agent, console *uiConsole, expander *refs.Expander, recording bool, ui *hubUI, starts *startState, q *steerQueue, lane *stateLane, gate *typingGate, st *agent.State, editSinks []agent.Sink, seedToolsOnce *sync.Once, pushContext func(), hooks planHooks, drain *drainWaiter) {
 	// harnesses drive the pump without a terminal's typing gate
 	gateTaken := func() {
 		if gate != nil {
@@ -129,14 +129,10 @@ func runPump(ctx context.Context, pump <-chan pumpLine, ag *agent.Agent, console
 				in, echo, pending := promptInput(line, expander, func(n string) {
 					console.Notify(n, tui.LevelWarn)
 				})
-				if line.queueID != "" {
-					// only a submitter that sent a correlation holds a pending row to
-					// resolve; the queue replaces this at join with the run's ids
-					id := line.queueID
-					in.Dropped = func() {
-						ui.QueueDropped("interrupt", []ctl.QueueRow{{ID: id, Text: echo}})
-					}
-				}
+				// an interrupt dropping this input before it lands recovers the
+				// submission like a queue abort; a queued run replaces this at join
+				// with the batch's rows
+				in.Dropped = func() { recoverStoppedDispatch(ui, line, echo) }
 				est := submitEstimate(in, pending)
 				// the dispatch decision commits under the state lane: a rewind can
 				// neither slip between this check and the turn nor land a line the
@@ -153,11 +149,25 @@ func runPump(ctx context.Context, pump <-chan pumpLine, ag *agent.Agent, console
 				// read once: a held submit must consume nothing, and beforePrompt may
 				// clear the gate but never sets one
 				parked := hooks.atGate()
+				// the dispatch arms before any staged wait, so an interrupt during it
+				// ends the wait and stops this dispatch instead of starting the prompt
+				dctx, cancel := context.WithCancel(ctx)
+				armed := q.armDispatch(dctx, cancel)
 				if !parked {
-					// direct dispatch: delivery is now, so staged shell output flushes ahead
-					// of the message, waiting for any in-flight command to finish first
-					before := stager.Flush(ctx)
-					in.Before = append(before, in.Before...)
+					// direct dispatch: delivery is now, so staged shell output flushes
+					// ahead of the message, waiting out any in-flight command through
+					// the same stager seams the drain's take delivers through
+					q.waitReady(dctx)
+					if dctx.Err() != nil {
+						// interrupt during the wait: the submission recovers like a
+						// queue abort, the staged output stays for a later flush
+						armed.release()
+						q.stopDrain()
+						gateTaken()
+						recoverStoppedDispatch(ui, line, echo)
+						continue
+					}
+					in.Before = append(q.takeReady(), in.Before...)
 					est = submitEstimate(in, pending)
 				}
 				// only reached with no drain running, so a workflow may branch here
@@ -172,6 +182,7 @@ func runPump(ctx context.Context, pump <-chan pumpLine, ag *agent.Agent, console
 				// parked at a user gate: only the captured submission clears it, so
 				// anything else joins the queued rows and delivers once the gate passes
 				if !captured && parked {
+					armed.release() // held behind the gate, no drain will own this arming
 					q.hold(in, echo, est)
 					gateTaken()
 					continue // held as a dimmed row, the echo lands at delivery
@@ -186,9 +197,34 @@ func runPump(ctx context.Context, pump <-chan pumpLine, ag *agent.Agent, console
 				submitPrompt(st, editSinks, est, pushContext)
 				in.Settled = q.settled // the batch landed: release the submit reserve
 				gateTaken()            // the submitted line starts its own turn, no handoff to wait for
-				startDrain(ctx, ui, recording, ag, q, []agent.Input{in}, starts, hooks, drain)
+				startDrain(ui, recording, ag, q, []agent.Input{in}, starts, hooks, drain, armed)
 			}
 		}
+	}
+}
+
+// recoverStoppedDispatch recovers a prompt an interrupt stopped before its
+// turn landed, the same recovery a queue abort gives a queued prompt: the
+// submitter's pending row resolves, a typed line returns to the editor, and a
+// run with no editor drops with a notice. The pump's flush stop and
+// Input.Dropped share it.
+func recoverStoppedDispatch(ui recoverySurface, line pumpLine, echo string) {
+	if line.queueID != "" {
+		// only a submitter that sent a correlation holds a pending row to resolve
+		ui.QueueDropped("interrupt", []ctl.QueueRow{{ID: line.queueID, Text: echo}})
+	}
+	if !ui.Interactive() {
+		ui.Notify("prompt dropped; the interrupt stopped it before it started", tui.LevelWarn)
+		return
+	}
+	if line.origin != "" {
+		// remote text recovers with its submitter through the row above, never
+		// into the host draft
+		ui.NotifyLocal("controller prompt dropped; the interrupt stopped it before it started", tui.LevelWarn)
+		return
+	}
+	if label := refiledLabel(echo, line.blocks); label != "" {
+		ui.PrependInput(label)
 	}
 }
 
@@ -258,9 +294,9 @@ func submitEstimate(in agent.Input, pending int) int {
 	return est
 }
 
-// recoverySurface is what an aged-out prompt recovers onto: the hub's drop
-// seam resolving its submitter's pending row, and a local editor when one
-// exists. *hubUI satisfies it.
+// recoverySurface is what a prompt that never landed recovers onto: the
+// submitting surface's drop seam resolving its pending row, and a local editor
+// when one exists. *hubUI satisfies it.
 type recoverySurface interface {
 	QueueDropped(cause string, rows []ctl.QueueRow)
 	Interactive() bool
@@ -347,27 +383,23 @@ func (d *drainWaiter) wait(timeout time.Duration) bool {
 }
 
 // startDrain runs inputs as the turn goroutine, its exit observable on drain.
-// The drain's context is cancellable through the queue, so an interrupt between
-// turns releases the staged-command wait its take() may sit in.
-func startDrain(ctx context.Context, ui *hubUI, recording bool, ag *agent.Agent, q *steerQueue, inputs []agent.Input, starts *startState, hooks planHooks, drain *drainWaiter) {
+// armed carries the dispatch's arming: the turn runs on the context the
+// staged-command wait already used, so an interrupt that reached the wait also
+// stops the turn, and one arriving later finds the release still armed.
+func startDrain(ui *hubUI, recording bool, ag *agent.Agent, q *steerQueue, inputs []agent.Input, starts *startState, hooks planHooks, drain *drainWaiter, armed armedDispatch) {
 	// stamped before idle drops so a stale exit skips rather than races this write
 	gen := q.nextGen()
 	ui.SetIdle(false)
 	starts.dispatched.mark() // record the dispatched prompt, committing the tool block with it
 	starts.committed.mark()
-	dctx, cancel := context.WithCancel(ctx)
-	disarm := q.armDrain(cancel)
 	drain.launch(func() {
-		defer func() {
-			cancel() // release the context child even when nothing aborted
-			disarm()
-		}()
+		defer armed.release() // the context child and the queue's arming drop even when nothing aborted
 		for {
-			err := ag.PromptBatch(dctx, inputs)
+			err := ag.PromptBatch(armed.ctx, inputs)
 			// a workflow owns the next turn when it says so, errored turns included:
 			// its executor-retry rule depends on being reached after a failure.
 			if hooks.advance != nil {
-				if next, ok := hooks.advance(dctx); ok {
+				if next, ok := hooks.advance(armed.ctx); ok {
 					inputs = []agent.Input{next}
 					continue
 				}
@@ -383,7 +415,7 @@ func startDrain(ctx context.Context, ui *hubUI, recording bool, ag *agent.Agent,
 				q.stopDrain() // leave items queued as rows, do not hammer a failing provider
 				break
 			}
-			next, ok := q.take(dctx)
+			next, ok := q.take(armed.ctx)
 			if !ok {
 				break
 			}

@@ -1049,8 +1049,9 @@ func TestControlEscapeStopsDrainStagedWait(t *testing.T) {
 			require.True(t, q.offer(agent.Input{Text: "queued question"}, "queued question", 0))
 			starts := newStartState(false)
 			var drain drainWaiter
-			startDrain(t.Context(), wrapUI(t, ui), false, ag, q,
-				[]agent.Input{{Text: "first"}}, starts, planHooks{}, &drain)
+			armed := armedQueue(t, q)
+			startDrain(wrapUI(t, ui), false, ag, q,
+				[]agent.Input{{Text: "first"}}, starts, planHooks{}, &drain, armed)
 			require.Eventually(t, func() bool { return len(p.Requests()) == 1 },
 				5*time.Second, 5*time.Millisecond)
 

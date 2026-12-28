@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -265,11 +264,9 @@ func TestUIConsoleMutatorsQueueMidTurn(t *testing.T) {
 	c := &uiConsole{ui: wrapUI(t, ui), set: set, reg: reg, st: st, q: q, lane: newStateLane()}
 
 	starts := newStartState(false)
-	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
 	var drain drainWaiter
 	q.offer(agent.Input{Text: "run"}, "run", 0) // marks draining, like the pump
-	startDrain(ctx, wrapUI(t, ui), false, ag, q, []agent.Input{{Text: "run"}}, starts, planHooks{}, &drain)
+	startDrain(wrapUI(t, ui), false, ag, q, []agent.Input{{Text: "run"}}, starts, planHooks{}, &drain, armedQueue(t, q))
 
 	<-entered // the turn owns State from here until it settles
 

@@ -807,7 +807,7 @@ func Driver(term *tui.UI, set *config.Set, reg *registry.Registry, thresholds co
 	// a drain exit wakes the pump so queued state writes land without input
 	drain.wake = func() { send(pumpLine{wake: true}) }
 	go runPump(appRoot,
-		pump, ag, console, stager, expander, rec != nil, ui, starts,
+		pump, ag, console, expander, rec != nil, ui, starts,
 		q, lane, gate, st, editSinks, &seedToolsOnce, pushContext, hooks, &drain)
 
 	// an argv prompt is the user's own input, recalled like a typed line. It carries no
@@ -1032,10 +1032,10 @@ func subagentPollWait(set *config.Set, warn func(string)) time.Duration {
 
 // abortRunning stops a running turn Esc-style: queued prompts return to the
 // editor, the stream cancels, any staged shell beside it dies too. The drain's
-// between-turns window counts as running: its staged-command wait must stop
-// and its queued prompts recover, or the prompts run as the turn Esc tried to
-// stop. Reports whether anything was stopped so callers can fall through to
-// other cancel targets.
+// between-turns window counts as running, and so does a direct dispatch parked
+// in its staged-command wait: its arming makes the wait cancellable, so the
+// pending prompt never starts. Reports whether anything was stopped so callers
+// can fall through to other cancel targets.
 func abortRunning(ag *agent.Agent, q *steerQueue, stager *command.Stager) bool {
 	if !ag.Running() && !q.drainLive() {
 		return false

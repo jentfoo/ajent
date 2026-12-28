@@ -79,6 +79,32 @@ type steerQueue struct {
 // release from a newer drain's by identity.
 type drainRelease struct{ cancel context.CancelFunc }
 
+// armedDispatch is one dispatch's drain cancellation: the context its
+// staged-command wait and turn run on, armed as the queue's release before the
+// wait starts. Arming first is what lets an interrupt during the wait reach it,
+// and adopting the same arming into the drain leaves no window an interrupt can
+// slip through between the wait and the turn.
+type armedDispatch struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	disarm func()
+}
+
+// armDispatch pairs a dispatch context with the queue, arming its cancel as
+// the live drain's release, the one cancelDrain fires. Callers derive the
+// context so the wait and the turn share one cancellation chain. A dispatch
+// that stops before its drain runs release; startDrain adopts the arming.
+func (s *steerQueue) armDispatch(ctx context.Context, cancel context.CancelFunc) armedDispatch {
+	return armedDispatch{ctx: ctx, cancel: cancel, disarm: s.armDrain(cancel)}
+}
+
+// release unarms the dispatch and cancels its context: a dispatch that stops
+// before its drain calls this directly, the drain's exit on the way out.
+func (a armedDispatch) release() {
+	a.disarm()
+	a.cancel()
+}
+
 // steerItem is one queued prompt: its expanded input (carrying the row's
 // correlation id), the typed line shown in rows / recalled / echoed, and the
 // token estimate carried until it lands.

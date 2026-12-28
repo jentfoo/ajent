@@ -468,7 +468,7 @@ func wireControlPump(t *testing.T, rig *controlRig, prov llm.Provider, turn agen
 	t.Cleanup(cancel)
 	var once sync.Once
 	var drain drainWaiter
-	go runPump(ctx, pump, ag, console, stager, expander, true, rig.hub.ui,
+	go runPump(ctx, pump, ag, console, expander, true, rig.hub.ui,
 		newStartState(false), q, newStateLane(), gate, st, nil, &once, func() {}, planHooks{}, &drain)
 }
 

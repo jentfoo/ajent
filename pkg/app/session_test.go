@@ -1546,7 +1546,7 @@ func newRewindRig(t *testing.T, prompts int) *rewindRig {
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	var drain drainWaiter
-	go runPump(ctx, pump, ag, console, command.NewStager(ctx, nil, nil), expander,
+	go runPump(ctx, pump, ag, console, expander,
 		true, ui, starts, q, lane, nil, st, nil, &sync.Once{}, func() {}, planHooks{}, &drain)
 
 	// a seed exchange the rewinds fork away from, present in live state too

@@ -124,7 +124,7 @@ func TestRunPump(t *testing.T) {
 			var drain drainWaiter
 			stager := command.NewStager(ctx, nil, nil)
 			go func() {
-				runPump(ctx, pump, nil, console, stager, nil,
+				runPump(ctx, pump, nil, console, nil,
 					false, wrapUI(t, ui), starts,
 					newSteerQueue(&fakeQueueUI{}, func(int) {}, stager.WaitReady, stager.TakeReady, noopDrop),
 					newStateLane(), nil, &agent.State{Tokens: tokens.New(llm.Model{}, 0)}, nil, &sync.Once{}, func() {}, planHooks{}, &drain)
@@ -181,7 +181,7 @@ func TestRunPump(t *testing.T) {
 		done := make(chan struct{})
 		var drain drainWaiter
 		go func() {
-			runPump(ctx, pump, nil, console, command.NewStager(ctx, nil, nil), nil,
+			runPump(ctx, pump, nil, console, nil,
 				false, wrapUI(t, ui), starts,
 				q, newStateLane(), nil, st, nil, &sync.Once{}, func() {}, planHooks{}, &drain)
 			close(done)
@@ -227,7 +227,7 @@ func TestRunPump(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		t.Cleanup(cancel)
 		var drain drainWaiter
-		go runPump(ctx, pump, ag, console, command.NewStager(ctx, nil, nil), nil,
+		go runPump(ctx, pump, ag, console, nil,
 			false, wrapUI(t, ui), starts, q, newStateLane(), nil, st, nil, &sync.Once{}, func() {}, hooks, &drain)
 
 		pump <- pumpLine{kind: command.KindPrompt, rest: "note", input: &agent.Input{Text: "note", Injected: true}}
@@ -277,7 +277,7 @@ func TestRunPump(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		t.Cleanup(cancel)
 		var drain drainWaiter
-		go runPump(ctx, pump, ag, console, stager, expander,
+		go runPump(ctx, pump, ag, console, expander,
 			false, wrapUI(t, ui), starts, q, newStateLane(), nil, st, nil, &sync.Once{}, func() {}, hooks, &drain)
 
 		stager.Run("echo boom", false)
@@ -333,7 +333,7 @@ func TestRunPump(t *testing.T) {
 		line.gen = lane.stamp()
 		pump <- line
 		lane.bump()
-		go runPump(ctx, pump, ag, console, command.NewStager(ctx, nil, nil), expander,
+		go runPump(ctx, pump, ag, console, expander,
 			false, wrapped, starts, q, lane, nil, st, nil, &sync.Once{}, func() {}, planHooks{}, &drain)
 
 		require.Eventually(t, func() bool {
@@ -385,7 +385,7 @@ func TestRunPump(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		t.Cleanup(cancel)
 		var drain drainWaiter
-		go runPump(ctx, pump, ag, console, command.NewStager(ctx, nil, nil), expander,
+		go runPump(ctx, pump, ag, console, expander,
 			false, wrapped, starts, q, lane, nil, st, nil, &sync.Once{}, func() {}, planHooks{}, &drain)
 
 		line := pumpLine{kind: command.KindPrompt, rest: "held question", queueID: "row-held"}
@@ -405,6 +405,74 @@ func TestRunPump(t *testing.T) {
 		assert.Equal(t, []ctl.QueueRow{{ID: "row-held", Text: "held question"}}, qd.Rows)
 		assert.Empty(t, p.Requests()) // the turn never streamed
 		assert.Empty(t, st.Messages)  // nothing landed in context either
+	})
+
+	// Esc during the direct dispatch's staged-command wait must stop the pending
+	// prompt, not run it with the cancelled output attached
+	t.Run("interrupt_during_flush", func(t *testing.T) {
+		ui := newPumpTestUI(t)
+		wrapped := wrapUI(t, ui)
+		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textTurn("ran")}}}
+		ag, st := scriptedAgent(p)
+		console := &uiConsole{ui: wrapped, commands: command.NewRegistry(), lane: newStateLane(), q: &steerQueue{}}
+
+		// a real stager over a bash that blocks until cancelled: the dispatch
+		// parks in its flush behind the running command, and only an interrupt
+		// ends the wait before the command finishes
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		reg := tools.New()
+		reg.Register(holdBash{release: release, entered: entered}, true)
+		stager := command.NewStager(ctx, reg, agent.NopSink{})
+		t.Cleanup(stager.Cancel)
+
+		// the flush's entry is the deterministic signal that the dispatch armed
+		// and parked, so the interrupt cannot race the wait it must reach
+		flushEntered := make(chan struct{})
+		var once sync.Once
+		waitReady := func(c context.Context) {
+			once.Do(func() { close(flushEntered) })
+			stager.WaitReady(c)
+		}
+		q := newSteerQueue(&fakeQueueUI{}, func(int) {}, waitReady, stager.TakeReady, noopDrop)
+		expander := refs.NewExpander(nil, agent.NopSink{}, tools.PathPolicy{Cwd: t.TempDir()}, nil)
+		log := &emitLog{}
+		log.attach(wrapped.hub)
+
+		pump := make(chan pumpLine, 4)
+		starts := newStartState(false)
+		var drain drainWaiter
+		go runPump(ctx, pump, ag, console, expander,
+			false, wrapped, starts, q, newStateLane(), nil, st, nil, &sync.Once{}, func() {}, planHooks{}, &drain)
+
+		stager.Run("long job", false)
+		<-entered // the `!` command runs, any flush behind it blocks
+
+		pump <- pumpLine{kind: command.KindPrompt, rest: "held question", queueID: "row-flush"}
+		<-flushEntered
+
+		require.True(t, abortRunning(ag, q, stager)) // the Esc path: stops the command and the wait
+
+		require.Eventually(t, func() bool {
+			return len(log.named(ctl.EventQueueDropped)) > 0
+		}, 5*time.Second, 5*time.Millisecond)
+		var qd ctl.QueueDroppedData
+		require.NoError(t, log.named(ctl.EventQueueDropped)[0].Decode(&qd))
+		assert.Equal(t, "interrupt", qd.Cause)
+		assert.Equal(t, []ctl.QueueRow{{ID: "row-flush", Text: "held question"}}, qd.Rows)
+		assert.Empty(t, p.Requests())  // the prompt never started
+		assert.False(t, q.drainLive()) // the queue is idle again
+		assert.False(t, starts.dispatched.marked())
+
+		// the run continues: the next prompt delivers, carrying the cancelled
+		// command's output the stopped dispatch never took
+		pump <- pumpLine{kind: command.KindPrompt, rest: "fresh question"}
+		require.Eventually(t, func() bool { return len(p.Requests()) == 1 },
+			5*time.Second, 5*time.Millisecond)
+		assert.Contains(t, texts(p.Requests()[0]), "fresh question")
+		assert.Contains(t, texts(p.Requests()[0]), "User Ran: long job")
 	})
 }
 
@@ -482,6 +550,83 @@ func TestStalePrompt(t *testing.T) {
 	}
 }
 
+func TestRecoverStoppedDispatch(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		line pumpLine
+		echo string
+		ui   fakeRecoveryUI
+		want fakeRecoveryUI // every seam the recovery touches, recorded wholesale
+	}{
+		{
+			name: "typed_line_returns_to_editor",
+			line: pumpLine{kind: command.KindPrompt, rest: "typed question"},
+			echo: "typed question",
+			want: fakeRecoveryUI{prepended: []string{"typed question"}},
+		},
+		{
+			name: "blank_line_recovers_nothing",
+			line: pumpLine{kind: command.KindPrompt, rest: "   "},
+			echo: "",
+			want: fakeRecoveryUI{},
+		},
+		{
+			name: "remote_row_resolves",
+			line: pumpLine{kind: command.KindPrompt, rest: "controller question",
+				queueID: "row-1", origin: submitOriginController},
+			echo: "controller question",
+			want: fakeRecoveryUI{
+				drops: []ctl.QueueDroppedData{{Cause: "interrupt",
+					Rows: []ctl.QueueRow{{ID: "row-1", Text: "controller question"}}}},
+				locals: []string{"controller prompt dropped; the interrupt stopped it before it started"},
+			},
+		},
+		{
+			name: "serve_drops_with_notice",
+			ui:   fakeRecoveryUI{headless: true},
+			line: pumpLine{kind: command.KindPrompt, rest: "queued question",
+				queueID: "row-2", origin: submitOriginController},
+			echo: "queued question",
+			want: fakeRecoveryUI{
+				headless: true,
+				drops: []ctl.QueueDroppedData{{Cause: "interrupt",
+					Rows: []ctl.QueueRow{{ID: "row-2", Text: "queued question"}}}},
+				reports: []string{"prompt dropped; the interrupt stopped it before it started"},
+			},
+		},
+		{
+			name: "serve_without_row_reports",
+			ui:   fakeRecoveryUI{headless: true},
+			line: pumpLine{kind: command.KindPrompt, rest: "argv question"},
+			echo: "argv question",
+			want: fakeRecoveryUI{
+				headless: true,
+				reports:  []string{"prompt dropped; the interrupt stopped it before it started"},
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ui := tc.ui
+			recoverStoppedDispatch(&ui, tc.line, tc.echo)
+			assert.Equal(t, tc.want, ui)
+		})
+	}
+
+	// an image-only submission refiles its blocks under a fresh slot, so the
+	// recovered draft can resubmit them; the token's id is table-global
+	t.Run("image_only_refiles_slot", func(t *testing.T) {
+		var ui fakeRecoveryUI
+		recoverStoppedDispatch(&ui, pumpLine{kind: command.KindPrompt, rest: " ",
+			blocks: llm.BlockList{llm.ImageBlock{MediaType: "image/png", Data: []byte("png")}}}, "")
+		require.Len(t, ui.prepended, 1)
+		assert.Regexp(t, `^\[image #\d+\]$`, ui.prepended[0])
+		assert.Empty(t, ui.drops)
+	})
+}
+
 func TestRunCommandRecoversPanickingHandler(t *testing.T) {
 	t.Parallel()
 
@@ -539,14 +684,13 @@ func TestStartDrain(t *testing.T) {
 			q.offer(agent.Input{Text: "seed"}, "seed", 0) // marks draining, like the pump
 			require.True(t, q.offer(agent.Input{Text: "steering"}, "steering", 0))
 			starts := newStartState(false)
-			ctx, cancel := context.WithCancel(t.Context())
-			t.Cleanup(cancel)
 			var drain drainWaiter
 			hooks := planHooks{
 				advance: func(context.Context) (agent.Input, bool) { return agent.Input{}, false },
 				parked:  func() bool { return true },
 			}
-			startDrain(ctx, wrapUI(t, ui), false, ag, q, []agent.Input{{Text: "plan"}}, starts, hooks, &drain)
+			armed := armedQueue(t, q)
+			startDrain(wrapUI(t, ui), false, ag, q, []agent.Input{{Text: "plan"}}, starts, hooks, &drain, armed)
 			drain.wait(5 * time.Second)
 
 			require.True(t, starts.dispatched.marked())
@@ -568,10 +712,9 @@ func TestStartDrain(t *testing.T) {
 			q.offer(agent.Input{Text: "seed"}, "seed", 0) // marks draining, like the pump
 			require.True(t, q.offer(agent.Input{Text: "steering"}, "steering", 0))
 			starts := newStartState(false)
-			ctx, cancel := context.WithCancel(t.Context())
-			t.Cleanup(cancel)
 			var drain drainWaiter
-			startDrain(ctx, wrapUI(t, ui), false, ag, q, []agent.Input{{Text: "plan"}}, starts, planHooks{}, &drain)
+			armed := armedQueue(t, q)
+			startDrain(wrapUI(t, ui), false, ag, q, []agent.Input{{Text: "plan"}}, starts, planHooks{}, &drain, armed)
 			drain.wait(5 * time.Second)
 
 			require.Len(t, p.Requests(), 2) // no workflow: steering delivers as before
@@ -588,10 +731,9 @@ func TestStartDrain(t *testing.T) {
 			waitReady, takeReady := stagePair(t)
 			q := newSteerQueue(&fakeQueueUI{}, func(int) {}, waitReady, takeReady, noopDrop)
 			starts := newStartState(false)
-			ctx, cancel := context.WithCancel(t.Context())
-			t.Cleanup(cancel)
 			var drain drainWaiter
-			startDrain(ctx, wrapUI(t, ui), true, ag, q, []agent.Input{{Text: "run"}}, starts, planHooks{}, &drain)
+			armed := armedQueue(t, q)
+			startDrain(wrapUI(t, ui), true, ag, q, []agent.Input{{Text: "run"}}, starts, planHooks{}, &drain, armed)
 
 			assert.False(t, ui.Idle()) // the dispatch owns Esc's interrupt role at once
 
@@ -607,10 +749,9 @@ func TestStartDrain(t *testing.T) {
 			waitReady, takeReady := stagePair(t)
 			q := newSteerQueue(&fakeQueueUI{}, func(int) {}, waitReady, takeReady, noopDrop)
 			starts := newStartState(false)
-			ctx, cancel := context.WithCancel(t.Context())
-			t.Cleanup(cancel)
 			var drain drainWaiter
-			startDrain(ctx, wrapUI(t, ui), false, ag, q, []agent.Input{{Text: "run"}}, starts, planHooks{}, &drain)
+			armed := armedQueue(t, q)
+			startDrain(wrapUI(t, ui), false, ag, q, []agent.Input{{Text: "run"}}, starts, planHooks{}, &drain, armed)
 
 			drain.wait(5 * time.Second)
 			assert.False(t, ui.Idle()) // recording off: Esc never returns to rewind
@@ -636,10 +777,9 @@ func TestStartDrain(t *testing.T) {
 		q := newSteerQueue(&fakeQueueUI{}, func(int) {}, waitReady, takeReady, noopDrop)
 		q.offer(agent.Input{Text: "run"}, "run", 0) // marks draining, like the pump
 		starts := newStartState(false)
-		ctx, cancel := context.WithCancel(t.Context())
-		t.Cleanup(cancel)
 		var drain drainWaiter
-		startDrain(ctx, wrapUI(t, ui), false, ag, q, []agent.Input{{Text: "run"}}, starts, planHooks{}, &drain)
+		armed := armedQueue(t, q)
+		startDrain(wrapUI(t, ui), false, ag, q, []agent.Input{{Text: "run"}}, starts, planHooks{}, &drain, armed)
 
 		<-entered // the turn is pinned inside its tool call
 

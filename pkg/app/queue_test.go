@@ -31,6 +31,15 @@ func stagePair(t *testing.T) (func(context.Context), func() []agent.MessageInfo)
 // noopDrop stands in for the hub's drop seam, which production wiring always supplies.
 func noopDrop(string, []ctl.QueueRow) {}
 
+// armedQueue derives a dispatch arming over q, cancelled at cleanup.
+func armedQueue(t *testing.T, q *steerQueue) armedDispatch {
+	t.Helper()
+
+	dctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	return q.armDispatch(dctx, cancel)
+}
+
 // fakeQueueUI records every call the steer queue makes, so tests assert on what reached the TUI.
 type fakeQueueUI struct {
 	queued    [][]ctl.QueueRow
