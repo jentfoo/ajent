@@ -11,7 +11,8 @@ type Scan struct {
 	// Segments split on unquoted control operators, quoted regions collapsing to "".
 	Segments []string
 	// Raw is the index-aligned verbatim counterpart of Segments, sed/awk/rg/sort/date/file
-	// reading it.
+	// reading it. File redirect targets are already stripped from it, so one entry
+	// names its command's head whether or not the line redirects.
 	Raw []string
 	// Redirects are the targets of every > or >> found outside quotes, fd merges
 	// and /dev/null excluded, raw verbatim text when it differs from the target.

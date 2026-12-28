@@ -146,18 +146,10 @@ func namedSessionLabel(names []string) string {
 func sessionNames(command string) ([]string, bool) {
 	s := scanCommand(command)
 	if !s.HasSplitOp && len(s.Segments) <= 1 { // a single simple command
-		if s.HasUnsafeOp || s.RedirectsUnresolved() { // substitution: not nameable
+		if s.HasUnsafeOp || s.RedirectsUnresolved() || len(s.Raw) == 0 { // substitution or nothing to name
 			return nil, false
 		}
-		line := strings.TrimSpace(command)
-		if len(s.Redirects) > 0 {
-			// a leading redirect strips from the segment, so the head comes from it
-			if len(s.Raw) == 0 {
-				return nil, false
-			}
-			line = strings.TrimSpace(s.Raw[0])
-		}
-		h, ok := headKey(line)
+		h, ok := headKey(s.Raw[0])
 		if !ok || h == "" {
 			return nil, false
 		}
@@ -198,7 +190,8 @@ func compoundGoverningHeads(command string) ([]string, bool) {
 		if segmentIsReadOnly(seg, raw) {
 			continue // read-only segments never drive the prompt
 		}
-		h, ok := headKey(seg)
+		// the verbatim segment, so quoting stays visible to the key walk
+		h, ok := headKey(raw)
 		if !ok || h == "" { // env-prefixed or unidentifiable head defeats analysis
 			return nil, false
 		}
@@ -212,28 +205,19 @@ func compoundGoverningHeads(command string) ([]string, bool) {
 
 // allowSessionKey names what an "allow for session" remembers: the command name
 // (bash:<head>) for shell commands, the tool name otherwise. The head comes from
-// the raw command, the same derivation sessionNames uses when the grant is
-// written, so a quoted head ('git' log) looks up the key it was stored under.
+// the segment's raw text, the same derivation sessionNames uses when the grant
+// is written, so a line looks up exactly the key its dialog offered.
 // Lines no grant can cover are never keyed this way, offering no session memory
 // instead.
 func allowSessionKey(call agent.ToolCall) string {
 	if call.Name != tools.ToolBash {
 		return call.Name
 	}
-	cmd := bashCommand(call.Input)
-	s := scanCommand(cmd)
-	if len(s.Segments) == 0 {
+	s := scanCommand(bashCommand(call.Input))
+	if len(s.Raw) == 0 {
 		return tools.ToolBash
 	}
-	line := strings.TrimSpace(cmd)
-	if len(s.Redirects) > 0 {
-		// a leading redirect strips from the segment, so the head comes from it
-		if len(s.Raw) == 0 {
-			return "bash:"
-		}
-		line = strings.TrimSpace(s.Raw[0])
-	}
-	h, ok := headKey(line)
+	h, ok := headKey(s.Raw[0])
 	if !ok || h == "" { // env-prefixed/unnameable: never matches a grant
 		return "bash:"
 	}

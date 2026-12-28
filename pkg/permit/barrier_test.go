@@ -1355,26 +1355,51 @@ func TestAskerSessionGrants(t *testing.T) {
 		assert.Equal(t, 3, p.count()) // every attack line opened its own dialog
 	})
 
-	// the grant write path (sessionNames) and lookup path (allowSessionKey) must
-	// derive one key for a quoted head, or the line re-prompts forever
-	t.Run("quoted_head_grants_one_key", func(t *testing.T) {
+	// a quoted head or verb is no verbatim word: neither path derives a key, so the
+	// line re-prompts rather than storing something a later quoted-head line matches
+	t.Run("quoted_word_names_no_key", func(t *testing.T) {
 		b := newTestBarrierOpts(nil, Options{})
-		for _, cmd := range []string{`'git' log`, `ec'ho' hi`} {
-			c := bashCall(cmd)
-			keys, ok := b.allowSessionKeys(c)
-			require.True(t, ok, cmd)
-			b.mu.Lock()
-			for _, k := range keys {
-				b.allows[k] = true
-			}
-			b.mu.Unlock()
-			_, granted := b.sessionAllowed(c)
-			assert.True(t, granted, cmd)
+		for _, cmd := range []string{`'git' log`, `ec'ho' hi`, `"git" status`, `git 'log'`} {
+			keys, ok := b.allowSessionKeys(bashCall(cmd))
+			assert.False(t, ok, cmd)
+			assert.Empty(t, keys, cmd)
+			_, granted := b.sessionAllowed(bashCall(cmd))
+			assert.False(t, granted, cmd)
 		}
 	})
 
-	// a quoted path-qualified head in a compound collapses to quote debris; it must
-	// name no grant at all, or one approval would cover every other quoted-head line
+	// the key walks past the pre-verb flags the table knows, so the dialog names the
+	// verb and the grant covers later flag-prefixed forms, never a sibling verb
+	t.Run("pre_verb_flags_narrow_grant", func(t *testing.T) {
+		p := newFakePrompter()
+		b := newTestBarrier(p)
+
+		got := runAndAnswer(t, p, b, "bash", []byte(`{"command":"git -C repo fetch origin"}`), int(optAllowSession))
+		assert.Equal(t, tools.ActionAllow, got.Action)
+
+		for _, cmd := range []string{"git -C other fetch --all", "git fetch upstream"} {
+			_, ok := b.sessionAllowed(bashCall(cmd))
+			assert.True(t, ok, cmd)
+		}
+		// an unknown pre-verb flag, a quoted verb or a config flag stays outside the grant
+		for _, cmd := range []string{"git -C other push", "git --no-pager push", "git 'push'", "git -c core.pager=x fetch"} {
+			_, ok := b.sessionAllowed(bashCall(cmd))
+			assert.False(t, ok, cmd)
+		}
+	})
+
+	// a --allow-tools entry keyed on the verb covers the flag-prefixed forms too
+	t.Run("flag_grant_covers_pre_verb_flags", func(t *testing.T) {
+		b := newTestBarrierOpts(nil, Options{Grants: []string{"git log"}})
+
+		_, ok := b.sessionAllowed(bashCall("git -C repo log -p"))
+		assert.True(t, ok)
+		_, ok = b.sessionAllowed(bashCall("git -c core.pager=x log"))
+		assert.False(t, ok) // a config flag names no key, so no grant covers the line
+	})
+
+	// a quoted path-qualified head in a compound must name no grant at all, or one
+	// approval would cover every other quoted-head line
 	t.Run("quoted_path_compound_names_nothing", func(t *testing.T) {
 		b := newTestBarrierOpts(nil, Options{})
 		for _, cmd := range []string{`echo hi && './cat' x`, `echo hi && "/tmp/evil" f`} {

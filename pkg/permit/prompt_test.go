@@ -23,10 +23,17 @@ func TestBuildOptions(t *testing.T) {
 		// not be the binary its basename suggests), so no grant can cover the line
 		{"/usr/bin/ifconfig eth0", 3, ""},
 		{"./deploy.sh --dry-run", 3, ""},
-		// a quoted path-qualified head collapses to debris naming no grant
+		// a quoted path-qualified head names no command, so no grant covers the line
 		{"echo hi && './cat' x", 3, ""},
 		// subcommand heads narrow the grant: git status never covers git push
 		{"git status", 4, "Allow `git status` for session"},
+		// the known pre-verb flags are walked past, so the label names the verb
+		{"git -C repo log", 4, "Allow `git log` for session"},
+		{"npm --prefix x test", 4, "Allow `npm test` for session"},
+		{"git -C repo add x && git commit -m y", 4, "Allow `git add` and `git commit` for session"},
+		// a config flag or a quoted verb names no key, so no session memory is offered
+		{"git -c core.pager=cat log", 3, ""},
+		{"git 'log'", 3, ""},
 		// a launcher prefix names what executes, not the wrapper
 		{"time go test ./...", 4, "Allow `go test` for session"},
 		{"nice -n 5 ifconfig eth0", 4, "Allow `ifconfig` for session"},
@@ -116,8 +123,20 @@ func TestAllowSessionKey(t *testing.T) {
 	}{
 		// subcommand heads narrow the key, so a git status grant never covers push
 		{"bash", `git status`, "bash:git status"},
-		// a flag first defeats narrowing rather than guessing which value is the verb
-		{"bash", `git -C repo log --oneline`, "bash:git"},
+		// the known pre-verb flags are walked past, so the verb still narrows the key
+		{"bash", `git -C repo log --oneline`, "bash:git log"},
+		{"bash", `go -C dir test ./...`, "bash:go test"},
+		{"bash", `npm --prefix x test`, "bash:npm test"},
+		{"bash", `docker --context remote ps -a`, "bash:docker ps"},
+		// a flag the table does not know keeps the bare head rather than guessing
+		{"bash", `git --no-pager log`, "bash:git"},
+		// a config flag naming a command git runs refuses the key, so the line re-prompts
+		{"bash", `git -c core.pager=cat log`, "bash:"},
+		{"bash", `git --config-env=a=b log`, "bash:"},
+		// a quoted head or verb is no verbatim word: no key
+		{"bash", `git 'log'`, "bash:"},
+		{"bash", `'git' log`, "bash:"},
+		{"bash", `ec'ho' hi`, "bash:"},
 		// a path-qualified head names no command, so it can never match a grant
 		{"bash", `/usr/bin/git status`, "bash:"},
 		{"bash", `go test ./...`, "bash:go test"},
@@ -134,12 +153,8 @@ func TestAllowSessionKey(t *testing.T) {
 		// PATH/LD_PRELOAD hijack what `cmd` executes and must re-prompt
 		{"bash", `PATH=/tmp/evil git status`, "bash:"},
 		{"write", `{}`, "write"}, // tool name for non-bash
-		// a quoted head keys the same way the grant was stored (sessionNames reads
-		// the raw command too), so allow-for-session covers the line again
-		{"bash", `'git' log`, "bash:'git'"},
-		{"bash", `ec'ho' hi`, "bash:ec'ho'"},
-		// a double-quoted head overlaps a quoted region (scanCommand's placeholder in
-		// the collapsed segment), naming nothing any grant could match
+		// a double-quoted head is no verbatim word either, naming nothing any grant
+		// could match
 		{"bash", `"git" status`, "bash:"},
 	}
 	for _, c := range cases {

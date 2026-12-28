@@ -11,7 +11,9 @@ import (
 // gitReadonlySubcommands are read-only for every flag except the ones checked
 // in gitReadOnly (--output, --ext-diff). Only commands with no write form at
 // all belong here, anything with a mutating mode living below as an explicit
-// checker so its specific invocation can be verified.
+// checker so its specific invocation can be verified. Signature verification
+// (verify-tag, verify-commit, tag -v, --show-signature) runs gpg.program, so it
+// is never read-only either.
 var gitReadonlySubcommands = bulk.SliceToSet([]string{
 	"status", "log", "diff", "show", "blame", "shortlog", "describe",
 	"rev-parse", "rev-list", "ls-files", "ls-tree", "grep",
@@ -25,10 +27,8 @@ var gitReadonlySubcommands = bulk.SliceToSet([]string{
 	"diff-tree",    // plumbing diff of trees/commits
 	"diff-files",
 	"diff-index",
-	"verify-tag",    // verify tag signature, print result
-	"verify-commit", // verify commit signature, print result
-	"verify-pack",   // validate pack files, reports only
-	"cherry",        // show commits missing upstream, no write form
+	"verify-pack", // validate pack files, reports only
+	"cherry",      // show commits missing upstream, no write form
 	"check-ref-format",
 	"show-ref", // list refs (update-ref is the writer)
 })
@@ -49,8 +49,9 @@ var gitActionActions = map[string]map[string]struct{}{
 }
 
 // gitExecOrWriteLongs are the long options that make git write a file or run
-// a command: --output writes, the rest hand the blob to a config-named command.
-var gitExecOrWriteLongs = []string{"--output", "--ext-diff", "--textconv", "--filters"}
+// a command: --output writes, --show-signature hands the commit to gpg.program,
+// the rest hand the blob to a config-named textconv or filter driver.
+var gitExecOrWriteLongs = []string{"--output", "--ext-diff", "--textconv", "--filters", "--show-signature"}
 
 // isGitExecOrWriteToken reports whether t makes git write a file or run a
 // command, abbreviated spellings of the long options included.
@@ -168,11 +169,12 @@ func isGitBranchReadOnly(args []string) bool {
 }
 
 // git tag flags that print only. Creating (-a/-s/-u/-m/-F or a bare name),
-// deleting (-d) and force replacement (-f) write.
+// deletion (-d) and force replacement (-f) write; -v/--verify hands the tag to
+// gpg.program, so it is no more read-only than verify-tag.
 var (
-	gitTagShortRead = "lniv"
+	gitTagShortRead = "lni"
 	gitTagLongRead  = bulk.SliceToSet([]string{
-		"--list", "--ignore-case", "--verify", gitFlagColor, gitFlagColumn,
+		"--list", "--ignore-case", gitFlagColor, gitFlagColumn,
 		"--no-column", "--omit-empty", gitFlagContains, gitFlagNoContain,
 		gitFlagMerged, gitFlagNoMerged, gitFlagPointsAt, gitFlagSort, gitFlagFormat,
 	})
@@ -191,11 +193,9 @@ func isGitTagReadOnly(args []string) bool {
 	if len(positionals) == 0 {
 		return true // bare `git tag` lists
 	}
-	// names are patterns under -l/-n (-n implies listing), tags-to-check under
-	// --verify, a name in any other mode creating a tag.
-	return hasGitFlag(args, "l", "--list") ||
-		hasGitFlag(args, "n", "-n") ||
-		hasGitFlag(args, "v", "--verify")
+	// names are patterns under -l (-n implies listing), a name in any other mode
+	// creating a tag
+	return hasGitFlag(args, "l", "--list") || hasGitFlag(args, "n", "-n")
 }
 
 // git config query flags only. --edit/-e opens the config in an editor and

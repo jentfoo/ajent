@@ -29,16 +29,26 @@ func lineContinuation(s string, i int) int {
 // A backslash-newline outside single quotes joins like bash does, both chars
 // dropping before tokens form, so tokens carry what the process receives.
 func tokenizeRaw(segment string) []string {
+	tokens, _ := tokenizeRawQuoted(segment)
+	return tokens
+}
+
+// tokenizeRawQuoted is tokenizeRaw also reporting, per token, whether a quote
+// char shaped it, so a verbatim-word check (headKey) can refuse a quoted head
+// or verb instead of keying on what the shell would strip.
+func tokenizeRawQuoted(segment string) ([]string, []bool) {
 	var tokens []string
+	var quoted []bool
 	b := strings.Builder{}
-	var started bool
+	var started, hadQuote bool
 	flush := func() {
 		if !started {
 			return
 		}
 		tokens = append(tokens, b.String())
+		quoted = append(quoted, hadQuote)
 		b.Reset()
-		started = false
+		started, hadQuote = false, false
 	}
 	var i int
 	n := len(segment)
@@ -61,6 +71,7 @@ func tokenizeRaw(segment string) []string {
 		}
 		if ch == '"' || ch == '\'' {
 			quote := ch
+			hadQuote = true
 			i++
 			for i < n && segment[i] != quote {
 				if quote == '"' {
@@ -91,7 +102,7 @@ func tokenizeRaw(segment string) []string {
 		i++
 	}
 	flush()
-	return tokens
+	return tokens, quoted
 }
 
 // stripPath returns everything after the last / in tok, else trims a .sh suffix.
@@ -122,7 +133,9 @@ var (
 // such heads anyway, so leaving it in place fails safe toward prompting. Each
 // grammar matches its binary's options exactly, an unknown flag or a missing
 // command returning the original tokens to fail safe. sudo/env/xargs/stdbuf
-// change privilege or environment and are never unwrapped.
+// change privilege or environment and are never unwrapped. The result is always
+// a suffix of tokens, so per-token companions stay aligned once shifted by the
+// dropped count.
 func unwrapLaunchers(tokens []string) []string {
 	cmd := firstToken(tokens)
 	switch cmd {
@@ -248,24 +261,30 @@ var shellKeywords = bulk.SliceToSet([]string{
 var nestedInterpreters = bulk.SliceToSet([]string{"sh", "bash", "zsh", "dash", "eval"})
 
 // headOf returns the command name a segment runs after unwrapping launchers, or
-// ("",false) when none can be named reliably. Only a slash-free first token names
-// anything (PATH lookup is the one resolution this analysis trusts), so ./bin/cat
-// or /tmp/x/git name no command: an executable written earlier under an allowlisted
-// name must never inherit its verdict, and such a segment never auto-allows nor
-// matches a grant. A double quote is refused with it: the token overlaps a quoted
-// region (at worst scanCommand's collapsed placeholder), which would fold every
-// quoted head into one untrustworthy name. A leading VAR= assignment is likewise
-// refused: PATH/LD_PRELOAD/BASH_ENV/ENV, plus any other var a binary reads, can
-// hijack what the head actually executes. A shell keyword or nested interpreter
-// head names nothing either: the real command lives in its arguments.
+// ("",false) when none can be named reliably.
 func headOf(seg string) (string, bool) {
-	toks := segmentTokens(seg)
+	return headOfTokens(segmentTokens(seg))
+}
+
+// headOfTokens names the head of an argv slice, or ("",false) when none can be
+// named reliably. Only a plain first token names anything (PATH lookup is
+// the one resolution this analysis trusts), so ./bin/cat or /tmp/x/git name no
+// command: an executable written earlier under an allowlisted name must never
+// inherit its verdict, and such a line never auto-allows nor matches a grant.
+// A double quote is refused with it: the token overlaps a quoted region (at
+// worst scanCommand's collapsed placeholder), which would fold every quoted head
+// into one untrustworthy name. Inner whitespace too: only an escape yields it,
+// and the word would collide with a head-and-verb key. A leading VAR= assignment
+// is likewise refused: PATH/LD_PRELOAD/BASH_ENV/ENV, plus any other var a binary
+// reads, can hijack what the head actually executes. A shell keyword or nested
+// interpreter head names nothing either: the real command lives in its arguments.
+func headOfTokens(toks []string) (string, bool) {
 	if len(toks) == 0 || envAssignRe.MatchString(firstToken(toks)) {
 		return "", false
 	}
 	h := firstToken(toks)
-	if strings.ContainsAny(h, `/"`) {
-		return "", false // path-qualified or quoted: the basename need not be what ran
+	if strings.ContainsAny(h, "/\" \t") {
+		return "", false // path-qualified, quoted or escape-joined whitespace: no plain word
 	}
 	if _, kw := shellKeywords[h]; kw {
 		return "", false
@@ -276,32 +295,66 @@ func headOf(seg string) (string, bool) {
 	return h, true
 }
 
-// headKey returns the session-grant key a segment's head stores under: the
+// headKey returns the session-grant key a segment's raw text stores under: the
 // command name, narrowed by one subcommand word when the head takes
-// subcommands, so a `go test` grant never covers `go run`. Empty when headOf
+// subcommands, so a `go test` grant never covers `go run`. The verb is read past
+// the pre-verb flags subcommandHeads names for the head (git -C repo log keys as
+// git log); any other flag keeps the bare head, so the key widens only for forms
+// the analyser cannot read. The head and every word the walk interprets must be
+// verbatim: a quoted one, or an exec flag naming a command the head runs, names
+// no key at all, so the line offers no session memory. Empty when headOf
 // would refuse the head.
-func headKey(seg string) (string, bool) {
-	h, ok := headOf(seg)
-	if !ok {
+func headKey(raw string) (string, bool) {
+	toks, quoted := tokenizeRawQuoted(raw)
+	unwrapped := unwrapLaunchers(toks)
+	toks, quoted = unwrapped, quoted[len(toks)-len(unwrapped):] // launchers drop from the front
+	h, ok := headOfTokens(toks)
+	if !ok || quoted[0] {
 		return "", false
 	}
-	if _, sub := subcommandHeads[h]; sub {
-		toks := segmentTokens(seg)
-		if len(toks) > 1 {
-			if s := toks[1]; subcommandWordRe.MatchString(s) {
-				h += " " + s
-			}
-		}
+	pv, sub := subcommandHeads[h]
+	if !sub {
+		return h, true
+	}
+	i := 1
+	for i < len(toks) && !quoted[i] && slices.Contains(pv.valued, toks[i]) {
+		i += 2 // the flag and its value, the value never read
+	}
+	if i >= len(toks) {
+		return h, true
+	}
+	if quoted[i] || slices.ContainsFunc(pv.exec, func(f string) bool { return strings.HasPrefix(toks[i], f) }) {
+		return "", false
+	}
+	if subcommandWordRe.MatchString(toks[i]) {
+		h += " " + toks[i]
 	}
 	return h, true
 }
 
-// subcommandHeads name commands whose first operand is a subcommand verb, the
-// only heads a grant narrows on. Operand commands (rm, ifconfig) stay
-// head-granular: their second word names a file, not a capability.
-var subcommandHeads = bulk.SliceToSet([]string{
-	"git", "go", "make", "docker", "kubectl", "npm", "cargo",
-})
+// subcommandHeads are the heads whose first operand is a subcommand verb, the
+// only heads a grant narrows on, each carrying the pre-verb flags the key walk
+// reads past. Operand commands (rm, ifconfig) stay head-granular: their second
+// word names a file, not a capability.
+var subcommandHeads = map[string]preVerbFlags{
+	"git":    {valued: []string{"-C"}, exec: []string{"-c", "--config-env", "--exec-path"}},
+	"go":     {valued: []string{"-C"}},
+	"npm":    {valued: []string{"--prefix"}},
+	"docker": {valued: []string{"-H", "--context"}},
+	// nothing read past: the verb must follow the head directly
+	"make":    {},
+	"kubectl": {},
+	"cargo":   {},
+}
+
+// preVerbFlags describes what one subcommand head accepts ahead of its verb.
+// A flag absent here keeps the bare head. git's exec flags can name a command
+// git runs (-c core.pager=<cmd>, --exec-path), so a line carrying one is never
+// keyed.
+type preVerbFlags struct {
+	valued []string // flags taking their value from the next token, walked past
+	exec   []string // prefixes naming a command or config the head executes: no key
+}
 
 // subcommandWordRe matches one plain word, the only argument shape allowed to
 // narrow a grant: paths, flags and punctuation carry no subcommand meaning.

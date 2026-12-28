@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestLineContinuation(t *testing.T) {
@@ -62,6 +61,36 @@ func TestTokenizeRaw(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			assert.Equal(t, c.want, tokenizeRaw(c.in))
+		})
+	}
+}
+
+func TestTokenizeRawQuoted(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		in     string
+		want   []string
+		quoted []bool
+	}{
+		{"plain", "ls -la foo", []string{"ls", "-la", "foo"}, []bool{false, false, false}},
+		// quoting marks the token it shaped, so a verbatim check can refuse it
+		{"quoted head", `'git' log`, []string{"git", "log"}, []bool{true, false}},
+		{"quoted verb", `git 'log'`, []string{"git", "log"}, []bool{false, true}},
+		{"joined quoting", `ec'ho' hi`, []string{"echo", "hi"}, []bool{true, false}},
+		{"quoted value", `git -C "my repo" log`, []string{"git", "-C", "my repo", "log"}, []bool{false, false, true, false}},
+		{"empty quotes", `echo '' x`, []string{"echo", "", "x"}, []bool{false, true, false}},
+		// an escape or a line continuation shapes a token without quoting it
+		{"escaped space", `a\ b c`, []string{"a b", "c"}, []bool{false, false}},
+		{"continuation joins", "rg --\\\npre f", []string{"rg", "--pre", "f"}, []bool{false, false, false}},
+		{"empty", "", nil, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tokens, quoted := tokenizeRawQuoted(c.in)
+			assert.Equal(t, c.want, tokens)
+			assert.Equal(t, c.quoted, quoted)
 		})
 	}
 }
@@ -190,42 +219,129 @@ func TestSkipQuoted(t *testing.T) {
 	assert.Equal(t, 3, skipQuoted("'ab", 0))
 }
 
-func TestHeadOfPathQualified(t *testing.T) {
+func TestHeadOfTokens(t *testing.T) {
 	t.Parallel()
 
-	// a path-qualified head names no command: no basename verdict, no grant match
-	for _, seg := range []string{
-		"./bin/cat x",
-		"../tooling/jq f",
-		"/tmp/x/git status",
-		`'./cat' x`,              // a quoted spelling keeps the path in the token
-		`"git" log`,              // a double quote overlaps a quoted region: no faithful word
-		"/usr/bin/nohup git log", // launcher not unwrapped, head refused outright
-		"./time ls",              // a path-qualified time could be any binary
-	} {
-		h, ok := headOf(seg)
-		assert.False(t, ok, seg)
-		assert.Empty(t, h)
+	cases := []struct {
+		name string
+		in   []string
+		want string
+		ok   bool
+	}{
+		{"plain", []string{"git", "log"}, "git", true},
+		{"empty", nil, "", false},
+		// the same refusals headOf applies to a segment's text
+		{"env assign", []string{"PATH=/x", "git"}, "", false},
+		{"keyword", []string{"do", "git"}, "", false},
+		{"nested interpreter", []string{"sh", "-c", "rm"}, "", false},
+		{"retained double quote", []string{"g\"it"}, "", false},
+		// only an escape yields inner whitespace: a word no list could match
+		{"escape joined word", []string{"git status", "push"}, "", false},
 	}
-
-	// a script-suffixed head keeps its literal name, never renamed to the bare word
-	h, ok := headOf("deploy.sh --dry-run")
-	require.True(t, ok)
-	assert.Equal(t, "deploy.sh", h)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h, ok := headOfTokens(c.in)
+			assert.Equal(t, c.want, h)
+			assert.Equal(t, c.ok, ok)
+		})
+	}
 }
 
-func TestHeadOfKeywords(t *testing.T) {
+func TestHeadKey(t *testing.T) {
 	t.Parallel()
 
-	// control keywords head shell syntax, never a nameable command
-	for _, seg := range []string{"if", "then rm y", "for", "do head -20 x", "{", "! true"} {
-		h, ok := headOf(seg)
-		assert.False(t, ok, seg)
-		assert.Empty(t, h)
+	cases := []struct {
+		name string
+		in   string
+		want string
+		ok   bool
+	}{
+		// subcommand heads narrow by the verb, operand heads stay bare
+		{"git status", "git status", "git status", true},
+		{"operand head", "rm -rf build", "rm", true},
+		// the known pre-verb flags are walked past, their values never read
+		{"git -C", "git -C repo log --oneline", "git log", true},
+		{"go -C", "go -C dir test ./...", "go test", true},
+		{"npm prefix", "npm --prefix x test", "npm test", true},
+		{"docker host", "docker -H host ps -a", "docker ps", true},
+		{"docker context", "docker --context remote ps", "docker ps", true},
+		{"repeated flags", "docker -H a -H b ps", "docker ps", true},
+		{"quoted value", `git -C "my repo" log`, "git log", true},
+		{"launcher then flag", "time git -C repo log", "git log", true},
+		// a flag the table does not know keeps the bare head
+		{"unknown flag", "git --no-pager log", "git", true},
+		{"flag after known flag", "git -C repo --no-pager log", "git", true},
+		// no verb left to read still keys the bare head
+		{"no verb", "git -C repo", "git", true},
+		{"missing value", "git -C", "git", true},
+		{"non word verb", "git -C repo ./log", "git", true},
+		// quoting after the verb never matters
+		{"quoted argument", `git commit -m "fix \"quotes\""`, "git commit", true},
+		// an exec flag naming a command the head runs refuses the whole key
+		{"git -c", "git -c core.pager=cat log", "", false},
+		{"git --config-env", "git --config-env=a=b log", "", false},
+		{"git --exec-path", "git --exec-path log", "", false},
+		{"git --exec-path attached", "git --exec-path=/x log", "", false},
+		// a quoted head, flag or verb is no verbatim word
+		{"quoted verb", "git 'log'", "", false},
+		{"quoted head", "'git' log", "", false},
+		{"joined quoted head", "ec'ho' hi", "", false},
+		{"double quoted head", `"git" status`, "", false},
+		{"quoted flag", "git '-C' repo log", "", false},
+		// an escape-joined head is one word to the shell, never the git status grant
+		{"escape joined head", `git\ status push`, "", false},
+		// headOf's refusals carry over
+		{"path qualified head", "/usr/bin/git status", "", false},
+		{"env assign head", "PATH=/x git status", "", false},
+		{"keyword head", "do git push", "", false},
+		{"empty", "", "", false},
 	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h, ok := headKey(c.in)
+			assert.Equal(t, c.want, h)
+			assert.Equal(t, c.ok, ok)
+		})
+	}
+}
 
-	// a launcher chain unwraps to what actually runs, so a timed write names rm
-	h, ok := headOf("timeout 5 time rm x")
-	require.True(t, ok)
-	assert.Equal(t, "rm", h)
+func TestHeadOf(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		in   string
+		want string
+		ok   bool
+	}{
+		// a script-suffixed head keeps its literal name, never renamed to the bare word
+		{"script suffix", "deploy.sh --dry-run", "deploy.sh", true},
+		// a launcher chain unwraps to what actually runs, so a timed write names rm
+		{"launcher chain", "timeout 5 time rm x", "rm", true},
+		// a path-qualified head names no command: no basename verdict, no grant match
+		{"relative path", "./bin/cat x", "", false},
+		{"parent path", "../tooling/jq f", "", false},
+		{"absolute path", "/tmp/x/git status", "", false},
+		// a quoted spelling keeps the path in the token
+		{"quoted path", `'./cat' x`, "", false},
+		// a double quote overlaps a quoted region: no faithful word
+		{"double quoted head", `"git" log`, "", false},
+		// a path-qualified launcher could be any binary, never unwrapped
+		{"absolute launcher", "/usr/bin/nohup git log", "", false},
+		{"relative launcher", "./time ls", "", false},
+		// control keywords head shell syntax, never a nameable command
+		{"if", "if", "", false},
+		{"then", "then rm y", "", false},
+		{"for", "for", "", false},
+		{"do", "do head -20 x", "", false},
+		{"brace", "{", "", false},
+		{"negation", "! true", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h, ok := headOf(c.in)
+			assert.Equal(t, c.want, h)
+			assert.Equal(t, c.ok, ok)
+		})
+	}
 }

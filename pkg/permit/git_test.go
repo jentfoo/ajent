@@ -31,8 +31,14 @@ func TestGitReadOnly(t *testing.T) {
 		{"tag bare lists", "git tag", true},
 		{"tag list flag", "git tag --list v*", true},
 		{"tag num lines", "git tag -n5", true},
-		{`tag verify`, `git tag -v v1.0`, true},
-		{`tag name creates`, `git tag foo`, false},
+		// signature verification hands the object to gpg.program: never read-only
+		{"tag verify runs gpg", "git tag -v v1.0", false},
+		{"tag verify long runs gpg", "git tag --verify v1.0", false},
+		{"verify tag runs gpg", "git verify-tag v1.0", false},
+		{"verify commit runs gpg", "git verify-commit HEAD", false},
+		{"show signature runs gpg", "git log --show-signature", false},
+		{"show signature abbrev", "git show --show-s HEAD", false},
+		{"tag name creates", "git tag foo", false},
 		// config: read vs write
 		{"config get flag", "git config --get user.name", true},
 		{"config list", "git config --list", true},
@@ -123,7 +129,9 @@ func TestIsGitTagReadOnly(t *testing.T) {
 	}{
 		{"num lines", "-n5 v*", true},
 		{"list glob", "--list 'v1.*'", true},
-		{"verify", "--verify v1.0", true},
+		// -v/--verify runs gpg.program over the named tags
+		{"verify runs gpg", "--verify v1.0", false},
+		{"verify short runs gpg", "-v v1.0", false},
 		// annotated / delete write
 		{"annotated creates", "-a -m msg v1.0", false},
 		{"delete writes", "-d v1.0", false},
@@ -189,6 +197,10 @@ func TestIsGitExecOrWriteToken(t *testing.T) {
 		{"ext diff", "--ext-diff", true},
 		{"textconv", "--textconv", true},
 		{"filters", "--filters", true},
+		// signature display hands the commit to gpg.program
+		{"show signature", "--show-signature", true},
+		{"show signature prefix", "--show-s", true},
+		{"short stays unrelated", "--short", false},
 		// every prefix of a guarded flag counts as the flag itself
 		{"output minimal prefix", "--o", true},
 		{"output eq prefix", "--outp=/tmp/x", true},
