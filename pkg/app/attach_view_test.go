@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -422,7 +424,7 @@ func TestAttachRedrawKeepsLiveAppends(t *testing.T) {
 	require.Eventually(t, func() bool { return strings.Contains(a.out(), "live prompt") },
 		ctlWait, 5*time.Millisecond)
 
-	a.view.requestRedraw()
+	a.view.call(func() { a.view.requestRedraw() }) // the redraw flag is actor-owned
 	a.view.waitIdle()
 
 	branch := rigBranch(t, rig.rec)
@@ -434,6 +436,70 @@ func TestAttachRedrawKeepsLiveAppends(t *testing.T) {
 	})
 	a.view.waitIdle()
 	assert.Contains(t, a.out(), "live prompt")
+}
+
+func TestAttachBranchChangeFullMailbox(t *testing.T) {
+	t.Parallel()
+
+	// a minimal branch on disk: a session root plus one user prompt, whose id
+	// is the head a redraw of that branch reads back
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	rootEntry, err := json.Marshal(session.Entry{ID: "01REDRAWROOT01", Type: session.TypeSession,
+		TS: 1_700_000_000_000, Data: mustEncode(t, session.SessionData{Version: session.Version()})})
+	require.NoError(t, err)
+	msg, err := json.Marshal(session.Entry{ID: "01REDRAWPROM01", ParentID: "01REDRAWROOT01",
+		Type: session.TypeMessage, TS: 1_700_000_000_001,
+		Data: mustEncode(t, session.MessageData{Message: llm.Text(llm.RoleUser, "rewound prompt")})})
+	require.NoError(t, err)
+	line := slices.Concat(rootEntry, []byte{'\n'}, msg, []byte{'\n'})
+	require.NoError(t, os.WriteFile(path, line, 0o600))
+	head := "01REDRAWPROM01"
+
+	term, out := pipeUI(t)
+	root, stopRoot := context.WithCancel(t.Context())
+	t.Cleanup(stopRoot)
+	view := newAttachView(term, nil, root)
+	view.setHello(ctl.Hello{TranscriptPath: path})
+	view.send(func() { require.NoError(t, view.applyBackfill(ctl.State{}, nil, 0)) })
+	view.waitIdle() // live: events apply instead of buffering
+
+	// hold the actor inside one closure while the mailbox fills to capacity,
+	// then hand it the branch change exactly as a live event reaches it: on the
+	// actor, with no free slot. A redraw sent back through the mailbox would
+	// block here forever, the actor being its only drainer.
+	gate := make(chan struct{})
+	held := make(chan struct{})
+	view.send(func() {
+		close(held)
+		<-gate
+		view.apply(ctl.NewEvent(ctl.EventBranchChanged, 1,
+			ctl.BranchChangedData{Head: head, Cause: rewindCauseRewind}))
+	})
+	<-held
+	for i := 0; i < attachMailboxCap; i++ {
+		view.send(func() {})
+	}
+	close(gate)
+
+	// the actor drains the full mailbox and repaints at the empty point: a
+	// probe lands only once a slot frees, and the repaint fills rendered
+	require.Eventually(t, func() bool {
+		select {
+		case view.msgs <- func() {}:
+		default:
+			return false // no free slot: the mailbox has not drained
+		}
+		var painted bool
+		view.call(func() { _, painted = view.rendered[head] })
+		return painted
+	}, ctlWait, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return strings.Contains(out(), "rewound prompt") },
+		ctlWait, 5*time.Millisecond)
+
+	// event handling continues past the drain
+	view.handle(ctl.NewEvent(ctl.EventNotice, 2, ctl.NoticeData{Text: "still live"}))
+	require.Eventually(t, func() bool { return strings.Contains(out(), "still live") },
+		ctlWait, 5*time.Millisecond)
 }
 
 // blockingPick is a local surface whose dialogs return only when their ctx

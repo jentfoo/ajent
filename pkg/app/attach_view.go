@@ -21,6 +21,11 @@ import (
 // cannot grow it without limit while a turn streams.
 const preLiveBufMax = 1024
 
+// attachMailboxCap bounds the actor mailbox. A full one blocks senders, which
+// backpressures the event pump and request paths; the actor itself must never
+// wait on it (see requestRedraw).
+const attachMailboxCap = 256
+
 // attachView renders one remote session onto a local terminal: backfill from
 // the transcript file and snapshot, then the live event stream applied through
 // the shared applier, the same projection the host terminal paints its own
@@ -61,7 +66,7 @@ type attachView struct {
 	demoted      bool        // the last seat news was read-only: a later regain owes its own notice
 	live         bool        // backfill completed; events apply instead of buffering
 	buf          []ctl.Event // events seen before backfill, applied against its watermark
-	redrawQueued bool        // a full repaint is already queued; another head move needs none
+	redrawQueued bool        // a repaint is pending at the run loop; another head move needs none
 }
 
 // transcript reads the transcript file path from the greeting of the
@@ -153,7 +158,7 @@ func newAttachView(ui *tui.UI, conn *client.Conn, root context.Context) *attachV
 	v := &attachView{
 		ui: ui, sink: tuisink.New(ui), conn: conn, root: root,
 		dialogs: make(map[uint64]*openDialog),
-		msgs:    make(chan func(), 256),
+		msgs:    make(chan func(), attachMailboxCap),
 		closed:  make(chan struct{}),
 	}
 	// one board owns the hint line, so the wire's hint segments and every local
@@ -179,6 +184,19 @@ func newAttachView(ui *tui.UI, conn *client.Conn, root context.Context) *attachV
 func (v *attachView) run() {
 	defer close(v.closed)
 	for {
+		// the mailbox drains before any pending repaint, so the redraw runs
+		// behind every message the head move that asked for it was already behind
+		select {
+		case fn := <-v.msgs:
+			fn()
+			continue
+		default:
+		}
+		if v.redrawQueued {
+			v.redrawQueued = false
+			v.redraw()
+			continue
+		}
 		select {
 		case fn := <-v.msgs:
 			fn()
@@ -188,8 +206,10 @@ func (v *attachView) run() {
 	}
 }
 
-// send queues one mutation for the actor. After teardown it drops, matching
-// every other cancelled background write.
+// send queues one mutation for the actor, blocking while the mailbox is full:
+// backpressure for the event pump and request paths. After teardown it drops,
+// matching every other cancelled background write. The actor itself never
+// sends, or it would wait on the one mailbox it alone drains.
 func (v *attachView) send(fn func()) {
 	select {
 	case v.msgs <- fn:
@@ -582,17 +602,16 @@ func (v *attachView) showOutcome(text string) {
 	v.hints.ShowFor(text, "", hintNoticeTTL)
 }
 
-// requestRedraw queues one full repaint from the transcript file. Coalesced:
-// a second head move before the first repaint runs needs only the newest one.
+// requestRedraw schedules one full repaint from the transcript file, which the
+// actor's loop runs once the mailbox next drains. Coalesced: a second head
+// move before the repaint runs needs only the newest one. Never a mailbox
+// message: the branch change asking for it is handled on the actor, which must
+// never wait on the mailbox it alone drains. Runs on the actor.
 func (v *attachView) requestRedraw() {
 	if v.redrawQueued {
 		return
 	}
 	v.redrawQueued = true
-	v.send(func() {
-		v.redrawQueued = false
-		v.redraw()
-	})
 }
 
 // repaint resets the screen and renders one whole branch, the single shape
