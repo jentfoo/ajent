@@ -77,17 +77,18 @@ func hashBytes(data []byte) string {
 // observation keeps its recorded edit lines and completeness, since those still
 // name the same text.
 func (t *Tracker) Observe(path string, data []byte, info os.FileInfo, complete bool) {
-	t.observe(path, data, info, complete, false)
+	t.observe(path, hashBytes(data), info, complete, false)
 }
 
 // ObserveImage records an unpaged image read. A gate-blocked read, reduced to
 // the disabled note, vouches only while images stay disabled (see Unchanged).
 func (t *Tracker) ObserveImage(path string, data []byte, info os.FileInfo) {
-	t.observe(path, data, info, true, !ImagesEnabled())
+	t.observe(path, hashBytes(data), info, true, !ImagesEnabled())
 }
 
-// observe records one observation, noteOnly marking a gate-blocked image read.
-func (t *Tracker) observe(path string, data []byte, info os.FileInfo, complete, noteOnly bool) {
+// observe records one observation by content hash, noteOnly marking a
+// gate-blocked image read.
+func (t *Tracker) observe(path, hash string, info os.FileInfo, complete, noteOnly bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
@@ -100,7 +101,7 @@ func (t *Tracker) observe(path string, data []byte, info os.FileInfo, complete, 
 		mod = info.ModTime()
 		size = info.Size()
 	}
-	rec := Record{ModTime: mod, Size: size, Hash: hashBytes(data), complete: complete, noteOnly: noteOnly}
+	rec := Record{ModTime: mod, Size: size, Hash: hash, complete: complete, noteOnly: noteOnly}
 	if prev, ok := t.m[path]; ok && prev.Hash == rec.Hash {
 		rec.edited = prev.edited
 		rec.complete = rec.complete || prev.complete

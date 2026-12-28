@@ -146,10 +146,13 @@ func TestRead(t *testing.T) {
 		}
 		e.writeFile("big.txt", b.String())
 
-		res := e.readExec(t.Context(), `{"path":"big.txt","limit":1500}`)
-		assert.True(t, res.IsError)
-		assert.Contains(t, textOf(res), "exceeds the maximum of 1000 lines")
-		assert.Contains(t, textOf(res), "page with offset")
+		for _, args := range []string{`{"path":"big.txt","limit":1500}`, `{"path":"big.txt","offset":500,"limit":1500}`} {
+			res := e.readExec(t.Context(), args)
+			assert.True(t, res.IsError)
+			assert.Contains(t, textOf(res), "exceeds the maximum of 1000 lines")
+			assert.Contains(t, textOf(res), "page with offset")
+		}
+		assert.Empty(t, e.tracker.Records()) // a refused range observes nothing
 	})
 
 	// an explicitly scoped window that reaches EOF is complete, so the limit itself
@@ -211,12 +214,104 @@ func TestRead(t *testing.T) {
 		res = e.readExec(t.Context(), `{"path":"a.txt"}`)
 		assert.False(t, res.IsError)
 		assert.True(t, e.tracker.Unchanged(path))
+
+		// a later peek keeps it dedupeable: the whole text is still in context from
+		// the full read, and the window streamed the same hash the tracker holds
+		res = e.readExec(t.Context(), `{"path":"a.txt","offset":4,"limit":1}`)
+		assert.False(t, res.IsError)
+		assert.True(t, e.tracker.Unchanged(path))
+	})
+
+	// completeness follows the true line count the streaming pass counted to EOF,
+	// not what the window happened to show
+	t.Run("tracker_completeness_follows_window", func(t *testing.T) {
+		e := newToolEnv(t.TempDir())
+		e.writeFile("a.txt", "one\ntwo\nthree\nfour\n")
+		path := filepath.Join(e.cwd, "a.txt")
+
+		// an offset past EOF shows nothing, so it vouches for nothing
+		assert.False(t, e.readExec(t.Context(), `{"path":"a.txt","offset":10}`).IsError)
+		assert.False(t, e.tracker.Unchanged(path))
+
+		// a window that happens to cover the whole file is a whole read
+		assert.False(t, e.readExec(t.Context(), `{"path":"a.txt","limit":10}`).IsError)
+		assert.True(t, e.tracker.Unchanged(path))
+	})
+
+	// a window stopping one line short is a fragment; one ending exactly at EOF
+	// from the first line is whole (checked second: a whole read keeps vouching
+	// through later peeks)
+	t.Run("window_to_last_line_is_whole", func(t *testing.T) {
+		e := newToolEnv(t.TempDir())
+		var b strings.Builder
+		for i := 1; i <= ReadFileLimit().Lines; i++ {
+			_, _ = fmt.Fprintf(&b, "line %d\n", i)
+		}
+		e.writeFile("mid.txt", b.String())
+		mid := filepath.Join(e.cwd, "mid.txt")
+		limit := ReadFileLimit().Lines
+
+		assert.False(t, e.readExec(t.Context(), fmt.Sprintf(`{"path":"mid.txt","limit":%d}`, limit-1)).IsError)
+		assert.False(t, e.tracker.Unchanged(mid))
+		assert.False(t, e.readExec(t.Context(), fmt.Sprintf(`{"path":"mid.txt","limit":%d}`, limit)).IsError)
+		assert.True(t, e.tracker.Unchanged(mid))
+	})
+
+	// the streaming pass replaced a whole-file split: a window deep in a large
+	// file must render exactly what that split did, footer and all
+	t.Run("large_file_window_matches_reference", func(t *testing.T) {
+		e := newToolEnv(t.TempDir())
+		const lines = 200_000
+		var b strings.Builder
+		for i := 1; i <= lines; i++ {
+			_, _ = fmt.Fprintf(&b, "line %06d\n", i)
+		}
+		body := b.String()
+		require.NoError(t, os.WriteFile(filepath.Join(e.cwd, "big.log"), []byte(body), 0o644))
+
+		for _, tc := range []struct {
+			name, args string
+			start, n   int
+			explicit   bool
+		}{
+			{"middle_page", `{"path":"big.log","offset":150000,"limit":50}`, 150000, 50, true},
+			{"near_eof_page", `{"path":"big.log","offset":199980,"limit":50}`, 199980, 50, true},
+			{"default_window", `{"path":"big.log"}`, 1, ReadFileLimit().Lines, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				res := e.readExec(t.Context(), tc.args)
+				require.False(t, res.IsError)
+				want, last, cut, total := refNumberLines([]byte(body), tc.start, tc.n, ReadFileLimit().Bytes, tc.explicit)
+				assert.Equal(t, lines, total)
+				if cut > 0 {
+					want += fmt.Sprintf("\n... truncated at line %d of %d (%d more); read again with offset=%d\n", cut, total, total-cut, cut+1)
+				}
+				assert.Equal(t, want, textOf(res))
+				assert.True(t, strings.HasPrefix(res.Display, fmt.Sprintf("big.log:%d-%d\n", tc.start, last)))
+			})
+		}
+	})
+
+	// a line far past the rune cap inside the window is cut with its marker, and
+	// the lines around it still read whole
+	t.Run("overlong_line_in_window_capped", func(t *testing.T) {
+		e := newToolEnv(t.TempDir())
+		cjk := strings.Repeat("\u6f22\u5b57", MaxLineRunes) // 4096 runes of 3 bytes: half dropped past the cap
+		e.writeFile("mini.txt", "before\n"+cjk+"\nafter\n")
+
+		res := e.readExec(t.Context(), `{"path":"mini.txt","offset":1,"limit":3}`)
+		assert.False(t, res.IsError)
+		out := textOf(res)
+		assert.Contains(t, out, "     1\tbefore\n")
+		assert.Contains(t, out, "     2\t"+strings.Repeat("\u6f22\u5b57", MaxLineRunes/2)+" ... [line truncated, +6.0 KB]\n")
+		assert.Contains(t, out, "     3\tafter\n")
+		assert.Equal(t, "mini.txt:1-3\n"+out, res.Display)
 	})
 
 	// a rejected image lands nothing in context, so it must not let @refs dedupe
 	t.Run("failed_image_fit_records_nothing", func(t *testing.T) {
 		e := newToolEnv(t.TempDir())
-		// the bare jpeg marker makes probeFile classify as image; the body is undecodable
+		// the bare jpeg marker makes openProbed classify as image; the body is undecodable
 		require.NoError(t, os.WriteFile(filepath.Join(e.cwd, "pic.jpg"), []byte{0xff, 0xd8, 'j', 'u', 'n', 'k'}, 0o644))
 		c := agent.ToolCall{ID: "c", Name: "read", Input: json.RawMessage(`{"path":"pic.jpg"}`)}
 		tool := &readTool{policy: e.policy, tracker: e.tracker, vision: func() bool { return true }}
@@ -283,8 +378,7 @@ func TestReadImageGate(t *testing.T) {
 	assert.False(t, e.tracker.Unchanged(filepath.Join(e.cwd, "pic.png")))
 }
 
-// TestReadByteBoundNoDedupe narrows the shared read limit, so it runs in the
-// sequential phase rather than parallel with every limit reader.
+// Serial: narrows the shared read limit.
 func TestReadByteBoundNoDedupe(t *testing.T) {
 	applyTestLimits(t, Limits{Read: Limit{Bytes: 24}})
 

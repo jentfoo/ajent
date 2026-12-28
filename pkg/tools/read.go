@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -56,8 +57,9 @@ func (*readTool) selfBounding() {}
 const ReadTruncatedDetail = "truncated"
 
 // Execute reads path, observing it in the tracker and returning line-numbered
-// content bounded by ReadFile. Oversized output never spills: the footer pages
-// with offset instead. A range wider than the limit is an error result.
+// content bounded by ReadFile; only the requested window is ever held.
+// Oversized output never spills: the footer pages with offset instead. A range
+// wider than the limit is an error result.
 func (t *readTool) Execute(ctx context.Context, call agent.ToolCall, _ agent.Output) (agent.ToolResult, error) {
 	p, res, ok := decodeCall[readParams](call)
 	if !ok {
@@ -68,10 +70,11 @@ func (t *readTool) Execute(ctx context.Context, call agent.ToolCall, _ agent.Out
 		return res, nil
 	}
 
-	data, info, kind, err := probeFile(full)
+	f, info, kind, err := openProbed(full)
 	if err != nil {
 		return agent.ErrorToolResult("read: " + err.Error()), nil
 	}
+	defer func() { _ = f.Close() }()
 	switch kind {
 	case fileBinary:
 		return agent.ErrorToolResult("refusing to read a binary file; use bash if you need its bytes"), nil
@@ -79,7 +82,7 @@ func (t *readTool) Execute(ctx context.Context, call agent.ToolCall, _ agent.Out
 		if !t.visionOn() {
 			return agent.ErrorToolResult("model does not support images; this file can only be read by a vision model"), nil
 		}
-		return t.readImage(full, data, info)
+		return t.readImage(full, f, info)
 	}
 
 	lim := ReadFileLimit()
@@ -97,43 +100,50 @@ func (t *readTool) Execute(ctx context.Context, call agent.ToolCall, _ agent.Out
 			"read: limit %d exceeds the maximum of %d lines; narrow the range and page with offset", n, lim.Lines)), nil
 	}
 
-	out, lastEmitted, truncatedAt, total := numberLines(data, start, n, lim.Bytes, explicitLimit)
+	w, err := numberLines(f, start, n, lim.Bytes, explicitLimit)
+	if err != nil {
+		return agent.ErrorToolResult("read: " + err.Error()), nil
+	}
 
 	// complete covers every line from the first to EOF; not truncatedAt==0, which
 	// an explicit limit short of EOF also reports while hiding the tail
-	t.tracker.Observe(full, data, info, start == 1 && lastEmitted == total)
+	t.tracker.observe(full, w.hash, info, start == 1 && w.lastEmitted == w.total, false)
 
 	var b strings.Builder
-	b.WriteString(out)
-	if truncatedAt > 0 {
+	b.WriteString(w.out)
+	if w.truncatedAt > 0 {
 		_, _ = fmt.Fprintf(&b, "\n... truncated at line %d of %d (%d more); read again with offset=%d\n",
-			truncatedAt, total, total-truncatedAt, truncatedAt+1)
+			w.truncatedAt, w.total, w.total-w.truncatedAt, w.truncatedAt+1)
 	}
 	content := b.String()
 
 	// Display shows which section was read. Content stays the bare block so the
 	// model reads no path it already supplied.
 	display := content
-	if lastEmitted > 0 {
-		display = fmt.Sprintf("%s:%d-%d\n", relTo(t.policy.Cwd, full), start, lastEmitted) + content
+	if w.lastEmitted > 0 {
+		display = fmt.Sprintf("%s:%d-%d\n", relTo(t.policy.Cwd, full), start, w.lastEmitted) + content
 	}
 
 	result := agent.ToolResult{
 		Content: llmBlock(content),
 		Display: display,
 	}
-	if truncatedAt > 0 { // a tool-bound cut never poses as the whole file
+	if w.truncatedAt > 0 { // a tool-bound cut never poses as the whole file
 		result.Details = map[string]string{ReadTruncatedDetail: "true"}
 	}
 	return result, nil
 }
 
-// readImage fits one image file and returns it as model content. A rejected
-// image becomes an error result naming why, while a fitted one carries the sizing
-// note so answers stay honest against the source pixels. Every read observes
-// (images are not paged): a gate-blocked one lands the note and observes
+// readImage reads one image file whole, fits it and returns it as model content.
+// A rejected image becomes an error result naming why, while a fitted one carries
+// the sizing note so answers stay honest against the source pixels. Every read
+// observes (images are not paged): a gate-blocked one lands the note and observes
 // note-only, so repeats dedupe while images stay disabled.
-func (t *readTool) readImage(full string, data []byte, info os.FileInfo) (agent.ToolResult, error) {
+func (t *readTool) readImage(full string, r io.Reader, info os.FileInfo) (agent.ToolResult, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return agent.ErrorToolResult("read: " + err.Error()), nil
+	}
 	blocks, err := FitImage(data)
 	if err != nil {
 		return agent.ErrorToolResult(FitImageError(err)), nil

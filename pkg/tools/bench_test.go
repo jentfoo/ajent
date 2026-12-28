@@ -108,9 +108,9 @@ func BenchmarkEditExecute(b *testing.B) {
 	})
 }
 
-// BenchmarkReadExecute drives the read tool the way the registry does: sniff and
-// full file read, line numbering and tracker observation, first over the default
-// window and then over an explicit page deep in the file.
+// BenchmarkReadExecute drives the read tool the way the registry does: sniff,
+// one streaming pass with line numbering and tracker observation, first over
+// the default window and then over an explicit page deep in the file.
 func BenchmarkReadExecute(b *testing.B) {
 	e := newToolEnv(b.TempDir())
 	e.writeFile("big.go", benchFileContent())
