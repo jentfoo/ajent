@@ -171,8 +171,8 @@ type lineWindow struct {
 // numberLines streams r once and returns the line-numbered lines of its
 // window, from start for up to limit of them and at most maxBytes when positive
 // (always one line), each capped at MaxLineRunes, along with the file's whole
-// line count and content hash. Only the window is kept. An explicitLimit
-// reached counts as complete: leftover past it reports no truncation.
+// line count and content hash. An explicitLimit reached counts as complete:
+// leftover past it reports no truncation.
 func numberLines(r io.Reader, start, limit, maxBytes int, explicitLimit bool) (lineWindow, error) {
 	s := lineScanner{
 		start: start, end: start + limit - 1, maxBytes: maxBytes, explicitLim: explicitLimit,

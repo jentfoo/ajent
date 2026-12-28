@@ -20,9 +20,11 @@ import (
 // planHooks are the workflow seams the pump and drain loop consult. A zero
 // value disables them, leaving dispatch exactly as it is with no workflow running.
 type planHooks struct {
-	// beforePrompt may rewrite a submitted input before it starts a turn. It runs
-	// on the pump goroutine with the agent idle, so it may switch branches.
-	beforePrompt func(context.Context, agent.Input) (agent.Input, bool)
+	// beforePrompt decides a submitted input before it starts a turn: taken runs
+	// the returned input, recovered means the workflow already returned the text
+	// so the pump drops it, passed leaves it to the host. It runs on the pump
+	// goroutine with the agent idle, so it may switch branches.
+	beforePrompt func(context.Context, agent.Input) (agent.Input, plan.PromptVerdict)
 	// advance runs at every turn boundary on the drain goroutine, errored turns
 	// included. A returned input continues the same drain loop as the next turn.
 	advance func(context.Context) (agent.Input, bool)

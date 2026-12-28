@@ -363,7 +363,7 @@ func TestNumberLinesBoundedLine(t *testing.T) {
 
 	r := io.MultiReader(
 		strings.NewReader("head\n"),
-		&byteStream{c: 'x', remaining: lineBytes},
+		&byteStream{chunk: []byte("x"), remaining: lineBytes},
 		strings.NewReader("\ntail\n"),
 	)
 	w, err := numberLines(r, 1, 10, 0, false)
@@ -383,9 +383,9 @@ func TestNumberLinesBoundedLine(t *testing.T) {
 	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(16<<20), "bytes allocated")
 }
 
-// byteStream yields remaining copies of c without holding them.
+// byteStream yields remaining copies of chunk without holding them.
 type byteStream struct {
-	c         byte
+	chunk     []byte
 	remaining int64
 }
 
@@ -393,10 +393,10 @@ func (s *byteStream) Read(p []byte) (int, error) {
 	if s.remaining <= 0 {
 		return 0, io.EOF
 	}
-	n := min(len(p), int(s.remaining))
-	s.remaining -= int64(n)
-	for i := range n {
-		p[i] = s.c
+	n := 0
+	for s.remaining > 0 && len(p)-n >= len(s.chunk) {
+		n += copy(p[n:], s.chunk)
+		s.remaining--
 	}
 	return n, nil
 }

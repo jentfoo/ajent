@@ -417,7 +417,7 @@ func TestDo(t *testing.T) {
 		}
 	})
 
-	t.Run("nested_url_error_from_round_tripper_scrubbed", func(t *testing.T) {
+	t.Run("transport_url_error_scrubbed", func(t *testing.T) {
 		hc := New(Options{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
 			inner := &url.Error{Op: "Get", URL: "https://inner.test/v1?api_key=" + testAPIKey, Err: io.EOF}
 			return nil, fmt.Errorf("dial: %w", inner)
@@ -512,7 +512,7 @@ func TestDo(t *testing.T) {
 		assert.Contains(t, got, redactedMask)
 	})
 
-	t.Run("connection_cut_mid_secret_drops_fragment", func(t *testing.T) {
+	t.Run("cut_mid_secret_drops_fragment", func(t *testing.T) {
 		srv, _ := countingServer(t, func(w http.ResponseWriter, _ *http.Request) {
 			hj, ok := w.(http.Hijacker)
 			if !ok {

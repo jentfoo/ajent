@@ -1092,13 +1092,12 @@ func TestControlAbortKeepsStagedOutput(t *testing.T) {
 
 	reg, err := tools.Builtins(tools.Options{Cwd: t.TempDir(), SessionID: "ctrl-abort"})
 	require.NoError(t, err)
-	release := make(chan struct{})
 	entered := make(chan struct{})
 	p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: mainToolTurn()}}}
 	st := &agent.State{Model: llm.Model{ID: "test"}, Reasoning: llm.ReasoningConfig{}, Tokens: tokens.New(llm.Model{ID: "test"}, 0)}
 	ag := agent.New(st, agent.Options{
 		Provider: func(llm.Model) (llm.Provider, error) { return p, nil },
-		Tools:    singleToolSet{tool: holdBash{release: release, entered: entered}},
+		Tools:    singleToolSet{tool: holdBash{entered: entered}}, // parks until the turn's cancel
 		Env:      agent.Environment{Cwd: "/repo", OS: "linux/amd64"},
 	})
 
@@ -1133,11 +1132,12 @@ func TestControlAbortKeepsStagedOutput(t *testing.T) {
 	controls <- tui.ControlEscape
 
 	// the typed line is back in the editor, the staged output untouched: still
-	// counted on the bar and still consumable by the next delivery. pending()
-	// shares the queue mutex with abort, so its emptying is the sync point
+	// counted on the bar and still consumable by the next delivery. The queue
+	// empties before the interrupt reaches the agent, so the turn's end is what
+	// proves the whole abort landed
 	require.Eventually(t, func() bool {
-		return q.pending() == 0
-	}, time.Second, time.Millisecond)
+		return q.pending() == 0 && !ag.Running()
+	}, 5*time.Second, time.Millisecond)
 	assert.Equal(t, []string{"why did it fail"}, fake.prepended)
 	mu.Lock()
 	assert.Positive(t, barEst)
@@ -1146,7 +1146,6 @@ func TestControlAbortKeepsStagedOutput(t *testing.T) {
 	require.Len(t, msgs, 1)
 	assert.Contains(t, msgs[0].Message.Content[0].(llm.TextBlock).Text, "User Ran: echo boom")
 
-	close(release) // the interrupted turn still unwinds cleanly
 	err = <-errCh
 	require.NoError(t, err)
 }

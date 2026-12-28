@@ -627,8 +627,14 @@ func splitCountLine(line string) (string, int, bool) {
 func goGrep(r io.Reader, re *regexp.Regexp, ctxLines, limit int) (hits []grepHit, n int, ends []int, err error) {
 	ctxLines = max(ctxLines, 0) // negative rides as none: the rg path only enables context past zero
 	br := bufio.NewReaderSize(r, grepReadBuf)
-	var pending []grepHit // up to ctxLines unemitted lines: before-context for a match still to come
-	var open []int        // match lines whose context block has not fully emitted, oldest first
+	// pendLine is one held before-context line. Its buffer is reused once the
+	// line ages out of the window, so an unmatched stretch allocates nothing per line
+	type pendLine struct {
+		line int
+		text []byte
+	}
+	var pending []pendLine // up to ctxLines unemitted lines: before-context for a match still to come
+	var open []int         // match lines whose context block has not fully emitted, oldest first
 	for line := 1; ; line++ {
 		raw, rerr := br.ReadSlice('\n')
 		if errors.Is(rerr, bufio.ErrBufferFull) {
@@ -660,13 +666,21 @@ func goGrep(r io.Reader, re *regexp.Regexp, ctxLines, limit int) (hits []grepHit
 			}
 		case !isMatch:
 			if ctxLines > 0 { // hold it as before-context for a match still to come
-				pending = append(pending, grepHit{line: line, text: string(text)})
-				if len(pending) > ctxLines {
-					pending = slices.Delete(pending, 0, 1)
+				if len(pending) < ctxLines {
+					pending = append(pending, pendLine{})
+				} else {
+					oldest := pending[0] // ages out: its buffer takes the new line
+					copy(pending, pending[1:])
+					pending[len(pending)-1] = oldest
 				}
+				last := &pending[len(pending)-1]
+				last.line = line
+				last.text = append(last.text[:0], text...)
 			}
 		default:
-			hits = append(hits, pending...) // before-context rides first
+			for _, p := range pending { // before-context rides first
+				hits = append(hits, grepHit{line: p.line, text: string(p.text)})
+			}
 			pending = pending[:0]
 			hits = append(hits, grepHit{line: line, text: string(text), match: true})
 		}

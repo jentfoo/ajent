@@ -620,10 +620,12 @@ func TestInputReaderBulkCap(t *testing.T) {
 	t.Parallel()
 
 	t.Run("tail_drops_without_submit", func(t *testing.T) {
-		// one in-memory source: the whole run and its tail arrive gap-free, so the
-		// stall window can never split them and the cap path is deterministic
+		// one in-memory source: the whole run and its tail arrive gap-free. The stall
+		// window is lengthened so a loaded scheduler pausing the decoder between
+		// chunks cannot flush early and clear the cap before the tail lands
 		body := strings.Repeat("a", maxPasteLen)
 		r := newInputReader(strings.NewReader(body + "tail\rmore"))
+		r.stall = time.Hour
 		go r.run()
 
 		var pastes []string

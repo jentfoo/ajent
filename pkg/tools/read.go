@@ -134,11 +134,10 @@ func (t *readTool) Execute(ctx context.Context, call agent.ToolCall, _ agent.Out
 	return result, nil
 }
 
-// readImage reads one image file whole, fits it and returns it as model content.
-// A rejected image becomes an error result naming why, while a fitted one carries
-// the sizing note so answers stay honest against the source pixels. Every read
-// observes (images are not paged): a gate-blocked one lands the note and observes
-// note-only, so repeats dedupe while images stay disabled.
+// readImage reads one image whole, fits it and returns it as model content: an
+// error result naming why when rejected, a sizing note when fitted. Every read
+// observes, images not being paged: a gate-blocked one lands the note and
+// observes note-only, so repeats dedupe while images stay disabled.
 func (t *readTool) readImage(full string, r io.Reader, info os.FileInfo) (agent.ToolResult, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {

@@ -602,11 +602,9 @@ func (v *attachView) showOutcome(text string) {
 	v.hints.ShowFor(text, "", hintNoticeTTL)
 }
 
-// requestRedraw schedules one full repaint from the transcript file, which the
-// actor's loop runs once the mailbox next drains. Coalesced: a second head
-// move before the repaint runs needs only the newest one. Never a mailbox
-// message: the branch change asking for it is handled on the actor, which must
-// never wait on the mailbox it alone drains. Runs on the actor.
+// requestRedraw schedules one coalesced full repaint, which the actor runs once
+// its mailbox next drains. Runs on the actor, never as a mailbox message: the
+// actor must not wait on the mailbox it alone drains.
 func (v *attachView) requestRedraw() {
 	if v.redrawQueued {
 		return

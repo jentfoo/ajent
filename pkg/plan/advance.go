@@ -10,10 +10,21 @@ import (
 	"github.com/jentfoo/ajent/pkg/llmtext"
 )
 
-// BeforePrompt rewrites a submitted input before it starts a turn, reporting
-// whether it changed anything. It runs on the pump goroutine with the agent
-// idle, so it may switch branches.
-func (c *Controller) BeforePrompt(ctx context.Context, in agent.Input) (agent.Input, bool) {
+// PromptVerdict is BeforePrompt's decision on one submitted input.
+type PromptVerdict int
+
+const (
+	// PromptPasses leaves the input to the host: it runs as typed, or a parked gate holds it
+	PromptPasses PromptVerdict = iota
+	// PromptTaken runs the returned input as the next turn
+	PromptTaken
+	// PromptRecovered means the workflow already returned the text, so the host drops the input
+	PromptRecovered
+)
+
+// BeforePrompt decides a submitted input before it starts a turn. It runs on
+// the pump goroutine with the agent idle, so it may switch branches.
+func (c *Controller) BeforePrompt(ctx context.Context, in agent.Input) (agent.Input, PromptVerdict) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -25,19 +36,19 @@ func (c *Controller) BeforePrompt(ctx context.Context, in agent.Input) (agent.In
 		c.goalCaptured = true
 		c.persistLocked()
 		in.Blocks = append(llm.BlockList{llm.TextBlock{Text: planningContract()}}, in.Blocks...)
-		return in, true
+		return in, PromptTaken
 
 	case c.phase == PhaseAwaitingPlan && !in.Injected && text != "":
 		// whatever the user submits is the plan of record, edits included. The
 		// branch opens first: a failed switch leaves the gate and the draft as they
-		// were, the text back in the editor, and ok false, so the pump holds the
-		// submission behind the gate rather than running it
+		// were and the text back in the editor, so the pump drops the submission
+		// rather than running it or holding a second copy behind the gate
 		kickoff, ok := c.beginImplementationLocked(text, "")
 		if !ok {
 			if c.h.SetInput != nil {
 				c.h.SetInput(in.Text)
 			}
-			return in, false
+			return in, PromptRecovered
 		}
 		// staged output and images would pin themselves ahead of the kickoff and its
 		// planned @ reads behind it. The fresh root starts from the kickoff alone
@@ -48,7 +59,7 @@ func (c *Controller) BeforePrompt(ctx context.Context, in agent.Input) (agent.In
 		// the text is workflow-authored now, so the host's expansion seam skips it
 		in.Prepared = true
 		in.Injected = true
-		return in, true
+		return in, PromptTaken
 
 	case c.kickoffDue && (c.phase == PhaseImplementing || c.phase == PhaseReviewing):
 		// a crash recorded the phase before its kickoff landed, so it rides ahead
@@ -61,14 +72,14 @@ func (c *Controller) BeforePrompt(ctx context.Context, in agent.Input) (agent.In
 		if c.phase == PhaseImplementing && !in.Injected {
 			c.retries = 0 // hand continuation restarts the budget
 		}
-		return in, true
+		return in, PromptTaken
 
 	case c.phase == PhaseImplementing && !in.Injected:
 		// hand continuation restarts the budget, so a post-pause error retries
 		// rather than re-pausing with no attempts left
 		c.retries = 0
 	}
-	return in, false
+	return in, PromptPasses
 }
 
 // Advance applies the transition a control tool recorded, or the one a turn
@@ -271,11 +282,10 @@ func (c *Controller) retryImplementationLocked() (agent.Input, bool) {
 	return kickoffInput(execContinue()), true
 }
 
-// stalledReviewer asks the user what to do when a review ended without calling
-// either control tool. The dialog blocks on the user, so it runs with mu free:
-// Parked and Stop answer meanwhile, and a stop either restores at once or, when
-// it deferred its restore to this boundary, restores here. The answer applies
-// only while the workflow still reviews. The stall never starts a turn.
+// stalledReviewer asks the user what to do about a review that ended with no
+// verdict. It blocks on the user with mu free, so Parked, Status and Stop answer
+// meanwhile, and the answer applies only while the workflow still reviews.
+// Never starts a turn.
 func (c *Controller) stalledReviewer(ctx context.Context) {
 	const (
 		optRevise   = "Request revisions"

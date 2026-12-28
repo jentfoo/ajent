@@ -59,7 +59,8 @@ projection transform would leave every one of them reporting the wrong list.
 5. **Transition ordering is fixed**: capture the tip, `Fork`, apply the tool
    scope, persist, then return the kickoff. The `model_change` entry `Fork`
    writes is therefore the first entry of a new root, which is what lets
-   `session.State` resolve that branch's model on resume.
+   `session.State` resolve that branch's model on resume. A failed `Fork` ends
+   the transition there, before any of the rest changes.
 
 ## The `Host` seam
 
@@ -99,7 +100,11 @@ parked, queued and injected inputs hold rather than run on: they join the queue
 until a typed submission starts the implementor's turn behind its kickoff
 (injection rules: `prompt-design.md`). Without this bound a queued prompt would
 start an ungated planner turn at the gate, and an approval submitted during it
-would surface as ordinary steering instead of being captured.
+would surface as ordinary steering instead of being captured. A gate approval
+whose branch switch fails is the one submission that never joins the queue: the
+workflow puts its text back in the editor itself and reports the input as
+recovered, so the pump drops it rather than holding a second copy that the
+resubmit's kickoff would deliver behind itself as a duplicate.
 
 The captured submission is stripped to its text: staged `!shell` results never
 reach a gated submit, pasted images are dropped rather than pinned ahead of a
@@ -132,9 +137,23 @@ while Implementing restarts it, so pausing and resuming by hand gives fresh
 attempts instead of re-pausing on the first error. Auto-retries are injected
 continuations that bypass that reset and only spend the budget.
 
-A failed `Fork` or `Persist` is reported, never swallowed: branching is what
-isolates a phase, so continuing against stale state would quietly break the
-guarantee the workflow exists to provide.
+A failed `Fork` **aborts the transition** it opens (invariant 5). The notice
+carries the error and the workflow pauses in its previous phase, with scope,
+approval, draft and record untouched: fork first, commit only on success, so
+there is nothing to roll back. The user continues by hand or with
+`/plan-stop`, and the next clean boundary retries the switch. Only the two
+phase entries work this way. The forks no phase is built on (`Start`'s fork in
+place and the restore on exit) are only reported, and the workflow continues
+on the live branch. A failed `Persist` is reported rather than fatal: the
+branch already holds the model entry `Fork` wrote, and the warning says a
+resume will not pick the new state up.
+
+The stalled-reviewer dialog is the one host callback that blocks on the user, so
+`Advance` releases the controller lock across it, as `Start` does for the model
+picker. `Parked`, `Status` and `Stop` answer while it is open: a stop restores
+scope at once, or at the dialog's return when the host reported a turn in flight
+and the stop deferred its restore to that boundary. The answer is revalidated
+against the workflow still reviewing, so a late pick applies to nothing.
 
 ## Per-phase scope
 

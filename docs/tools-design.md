@@ -219,6 +219,12 @@ Line-numbered (`cat -n` style) output so `edit` and the model agree on positions
 Output is bounded by lines, bytes (each at whole lines) and a per-line rune cap.
 Binary files are refused. Every successful read is recorded in the tracker.
 
+A text read streams the file in one pass and holds only the requested window,
+each of its lines capped, so a one-line page of a huge log costs the window
+rather than the file. The pass still runs to EOF: the footer's total and the
+tracker's content hash both need the whole count, which is counted and hashed
+as it goes past, never stored.
+
 An image file reads as an image block plus its sizing note on a vision model, and
 is refused with a note on a text-only model, so the model does not spend a read it
 cannot be paid back for. The gate is a pull, not a mirror: `tools.Options.Vision`
@@ -334,7 +340,9 @@ never follow a symlink out of it.
 - `grep`: searches file contents in `files`, `content` and `count` modes. The rg
   path and the Go fallback share one output contract, so results read identically
   whichever engine ran. Enumeration stops at the match cap with a named note,
-  never silently.
+  never silently. Both engines stream: the fallback reads each candidate line by
+  line after its binary sniff, so a scan holds one line plus its context window,
+  never the file, and a read that fails mid-file reports the file as not searched.
 - `ls`: one directory's entries, or the files a wildcard pattern matches. A path
   that exists on disk wins over glob expansion, and a glob with no matches is an
   error so it is never mistaken for an empty listing.
@@ -555,7 +563,9 @@ the directory open immediately.
 
 The tracker records, per observed path, enough to detect that the file is
 unchanged on a later read (its modification time, size and a content hash) plus
-whether the read was whole. `@ref` expansion uses those records (via
+whether the read was whole. `read` streams its hash in rather than handing over
+the bytes, so a windowed read costs the window yet leaves the same baseline a
+whole one would. `@ref` expansion uses those records (via
 `Unchanged`) to dedupe against an unchanged in-context read, at plan time and
 again as each injection runs, so a batch of messages naming one path reads it
 once. Only a whole observation, every line displayed from the first, vouches: a

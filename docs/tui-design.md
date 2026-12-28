@@ -918,6 +918,13 @@ draft keeps that boundary open. Escape-sequence decoding is a pure function over
 a byte slice plus a goroutine feeding a channel, so it is testable without a
 terminal.
 
+Teardown never waits on the input source. The loops that feed the UI (`readKeys`,
+plain mode's `readLines`) select on `done` and own the `Messages` close, while
+every blocking read lives in a disposable pump (`inputReader.pump`, plain mode's
+`pumpLines`). `Close` expires the source's read deadline to free a parked pump;
+a source without deadline support (an unpollable file, an `io.Pipe`) leaves that
+pump parked until the source ends. Either way `Messages` closes.
+
 SS3 (`ESC O <x>`) maps only a safe subset: the four arrows plus Home, End and
 keypad Enter, and `p`-`y` are deliberately absent because tcell reads them as
 PC-keypad navigation rather than digits. A bare `CSI R` is a cursor report here
@@ -975,8 +982,13 @@ carries a per-session counter, entries are kept for the whole session and
 expanded oldest first, so a recalled prompt still resolves and nesting is
 deterministic. When a capped paste delivers its body (`key.partial`), the reader
 stays inside the paste and drops the tail up to and including the terminator,
-keeping only the bytes that could still begin one. Decoding that tail as ordinary
-keys is what let a `\r` in a pasted file submit the prompt mid-paste.
+keeping only the bytes that could still begin one. The bulk-run cap does the
+same without a marker: unbracketed input promises no terminator, so the tail, a
+raw Ctrl+C included, drops whole until the run goes quiet for the stall window,
+and only then does normal decoding resume. That is the trade: an interrupt typed
+into a still-streaming capped run lands only after the run goes quiet. Decoding
+that tail as ordinary keys is what let a `\r` in a pasted file submit the prompt
+mid-paste.
 
 Keys that resolve to nothing are emitted as control events so the host decides
 their meaning. Shift+Tab and Shift+←/→ are special: they reach the control
@@ -1080,7 +1092,9 @@ Things that look fine and are not:
   tools still read and motion/screen escapes never reach the terminal. A table
   commits as a structured line with empty text and its cells bypass that funnel:
   they are sanitized where they are built (`buildTable`), which covers every
-  renderer that lays them out later.
+  renderer that lays them out later. Plain mode is the exception downstream: it
+  strips even the kept SGR at its own renderer (`plainRow`), because a pipe
+  interprets no escapes at all.
 - **Do not add an unbudgeted row to the live block.** Anything that grows with
   content rather than with the terminal must yield to the rows below it.
 - **Do not leave the terminal cursor on the caret.** It is parked on the live

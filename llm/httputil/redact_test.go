@@ -136,7 +136,7 @@ func TestRedactURL(t *testing.T) {
 		})
 	}
 
-	t.Run("chained_tail_masked_with_the_name", func(t *testing.T) {
+	t.Run("chained_tail_masked_by_name", func(t *testing.T) {
 		got := redactURL(parseTestURL(t, "https://x.test/v1?key="+testPlainKey+";x=1"))
 		assert.Equal(t, "https://x.test/v1?key=redacted", got)
 	})
@@ -263,7 +263,7 @@ func TestRedactErrURL(t *testing.T) {
 		assert.NotContains(t, outer.Error(), testAPIKey)
 	})
 
-	t.Run("baked_text_left_for_redactErrText", func(t *testing.T) {
+	t.Run("baked_text_left_to_scrubber", func(t *testing.T) {
 		// fmt.Errorf formats eagerly, so the inner URL is baked into the message
 		// and no field rewrite can reach it; do.go scrubs that at render time
 		inner := &url.Error{Op: "Get", URL: "https://inner.test/v1?api_key=" + testAPIKey, Err: io.EOF}
@@ -304,7 +304,7 @@ func TestRedactErrText(t *testing.T) {
 		assert.Contains(t, got.Error(), redactedMask)
 	})
 
-	t.Run("scrubs_a_key_shape_without_a_secret", func(t *testing.T) {
+	t.Run("scrubs_key_shape_without_secret", func(t *testing.T) {
 		err := errors.New("rejected key " + testAPIKey)
 
 		assert.NotContains(t, redactErrText(err, nil).Error(), testAPIKey)
@@ -530,7 +530,7 @@ func TestReadErrorBody(t *testing.T) {
 		assert.Equal(t, prefix, got)
 	})
 
-	t.Run("capped_read_drops_secret_beyond_the_window", func(t *testing.T) {
+	t.Run("cap_drops_secret_past_window", func(t *testing.T) {
 		pad := strings.Repeat("a", 1000)
 		long := "k9" + strings.Repeat("x", 2498) // past the fixed overread
 		resp := &http.Response{Body: io.NopCloser(strings.NewReader(pad + long))}

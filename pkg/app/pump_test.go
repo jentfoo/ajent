@@ -17,6 +17,7 @@ import (
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/ctl"
+	"github.com/jentfoo/ajent/pkg/plan"
 	"github.com/jentfoo/ajent/pkg/refs"
 	"github.com/jentfoo/ajent/pkg/tokens"
 	"github.com/jentfoo/ajent/pkg/tools"
@@ -212,12 +213,12 @@ func TestRunPump(t *testing.T) {
 
 		var captured bool
 		hooks := planHooks{
-			beforePrompt: func(_ context.Context, in agent.Input) (agent.Input, bool) {
+			beforePrompt: func(_ context.Context, in agent.Input) (agent.Input, plan.PromptVerdict) {
 				if in.Injected {
-					return in, false // the gate never captures injected input
+					return in, plan.PromptPasses // the gate never captures injected input
 				}
 				captured = true // the gated submit starts the implementor's turn
-				return agent.Input{Text: "kickoff", Injected: true}, true
+				return agent.Input{Text: "kickoff", Injected: true}, plan.PromptTaken
 			},
 			parked: func() bool { return !captured },
 		}
@@ -242,6 +243,62 @@ func TestRunPump(t *testing.T) {
 		assert.Contains(t, texts(p.Requests()[1]), "note")    // held input landed behind it
 	})
 
+	// a failed plan fork already hands the text back to the editor: the pump drops
+	// the recovered submission rather than holding a copy the resubmit's kickoff
+	// would deliver behind itself as a duplicate user message
+	t.Run("parked_recovered_drops", func(t *testing.T) {
+		ui := newPumpTestUI(t)
+		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: textTurn("kickoff reply")}}}
+		ag, st := scriptedAgent(p)
+		console := &uiConsole{ui: wrapUI(t, ui), commands: command.NewRegistry(), lane: newStateLane(), q: &steerQueue{}}
+		fake := &fakeQueueUI{}
+		waitReady, takeReady := stagePair(t)
+		q := newSteerQueue(fake, func(int) {}, waitReady, takeReady, noopDrop)
+
+		recovered := make(chan struct{}) // the hook's recovery landed on the pump goroutine
+		var attempts int
+		var gateOpen bool
+		hooks := planHooks{
+			beforePrompt: func(_ context.Context, in agent.Input) (agent.Input, plan.PromptVerdict) {
+				if in.Injected {
+					return in, plan.PromptPasses
+				}
+				attempts++
+				if attempts > 1 { // the resubmit's fork succeeds
+					gateOpen = true
+					return agent.Input{Text: "kickoff", Injected: true}, plan.PromptTaken
+				}
+				fake.SetInput(in.Text) // the failed fork's recovery, as the controller does it
+				close(recovered)
+				return in, plan.PromptRecovered
+			},
+			parked: func() bool { return !gateOpen },
+		}
+
+		pump := make(chan pumpLine, 4)
+		starts := newStartState(false)
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		var drain drainWaiter
+		go runPump(ctx, pump, ag, console, nil,
+			false, wrapUI(t, ui), starts, q, newStateLane(), nil, st, nil, &sync.Once{}, func() {}, hooks, &drain)
+
+		pump <- pumpLine{kind: command.KindPrompt, rest: "the plan"}
+		<-recovered
+		// the drop also clears offer's drain mark; that unlock orders the reads below
+		require.Eventually(t, func() bool { return !q.drainLive() }, time.Second, time.Millisecond)
+		assert.Equal(t, []string{"the plan"}, fake.set)
+		assert.Empty(t, fake.queued)  // no dimmed row: the editor holds the only copy
+		assert.Empty(t, p.Requests()) // nothing ran
+
+		// the resubmit from the editor starts the kickoff, and nothing follows it
+		pump <- pumpLine{kind: command.KindPrompt, rest: "the plan"}
+		require.Eventually(t, func() bool { return len(p.Requests()) == 1 }, 5*time.Second, time.Millisecond)
+		require.False(t, drain.wait(5*time.Second))
+		assert.Len(t, p.Requests(), 1) // the recovered copy never ran behind the kickoff
+		assert.Zero(t, q.pending())
+	})
+
 	t.Run("parked_skips_flush", func(t *testing.T) {
 		ui := newPumpTestUI(t)
 		p := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
@@ -262,12 +319,12 @@ func TestRunPump(t *testing.T) {
 
 		var captured bool
 		hooks := planHooks{
-			beforePrompt: func(_ context.Context, in agent.Input) (agent.Input, bool) {
+			beforePrompt: func(_ context.Context, in agent.Input) (agent.Input, plan.PromptVerdict) {
 				if captured || in.Injected {
-					return in, false // approval taken, and the gate never captures injected input
+					return in, plan.PromptPasses // approval taken, and the gate never captures injected input
 				}
 				captured = true // the gated submit starts the implementor's turn
-				return agent.Input{Text: "kickoff", Injected: true}, true
+				return agent.Input{Text: "kickoff", Injected: true}, plan.PromptTaken
 			},
 			parked: func() bool { return !captured },
 		}
@@ -476,7 +533,7 @@ func TestRunPump(t *testing.T) {
 	})
 }
 
-// fakeRecoveryUI records what stalePrompt does to the surface it recovers
+// fakeRecoveryUI records what recoverPrompt does to the surface it recovers
 // onto. headless models serve mode: no editor exists and every notice reports.
 type fakeRecoveryUI struct {
 	headless  bool
@@ -494,27 +551,49 @@ func (f *fakeRecoveryUI) PrependInput(text string)            { f.prepended = ap
 func (f *fakeRecoveryUI) Notify(msg string, _ tui.Level)      { f.reports = append(f.reports, msg) }
 func (f *fakeRecoveryUI) NotifyLocal(msg string, _ tui.Level) { f.locals = append(f.locals, msg) }
 
-func TestStalePrompt(t *testing.T) {
+func TestRecoverPrompt(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name string
+		loss promptLoss
 		line pumpLine
+		text string
 		ui   fakeRecoveryUI
 		want fakeRecoveryUI // every seam the recovery touches, recorded wholesale
 	}{
 		{
 			name: "typed_line_returns_to_editor",
+			loss: lostToRewind,
 			line: pumpLine{kind: command.KindPrompt, rest: "typed question"},
+			text: "typed question",
 			want: fakeRecoveryUI{
 				prepended: []string{"typed question"},
 				locals:    []string{"prompt returned; the session rewound while it waited"},
 			},
 		},
 		{
+			name: "interrupted_line_returns_too",
+			loss: lostToInterrupt,
+			line: pumpLine{kind: command.KindPrompt, rest: "typed question"},
+			text: "typed question",
+			want: fakeRecoveryUI{
+				prepended: []string{"typed question"},
+				locals:    []string{"prompt returned; the interrupt stopped it before it started"},
+			},
+		},
+		{
+			name: "blank_line_recovers_nothing",
+			loss: lostToInterrupt,
+			line: pumpLine{kind: command.KindPrompt, rest: "   "},
+			want: fakeRecoveryUI{},
+		},
+		{
 			name: "remote_origin_row_only",
+			loss: lostToRewind,
 			line: pumpLine{kind: command.KindPrompt, rest: "controller question",
 				queueID: "row-1", origin: submitOriginController},
+			text: "controller question",
 			want: fakeRecoveryUI{
 				drops: []ctl.QueueDroppedData{{Cause: rewindCauseRewind,
 					Rows: []ctl.QueueRow{{ID: "row-1", Text: "controller question"}}}},
@@ -522,61 +601,11 @@ func TestStalePrompt(t *testing.T) {
 			},
 		},
 		{
-			name: "remote_without_pending_id",
-			line: pumpLine{kind: command.KindPrompt, rest: "uncorrelated question", origin: submitOriginController},
-			want: fakeRecoveryUI{
-				locals: []string{"controller prompt dropped; the session rewound while it waited"},
-			},
-		},
-		{
-			name: "serve_drops_with_notice",
-			ui:   fakeRecoveryUI{headless: true},
-			line: pumpLine{kind: command.KindPrompt, rest: "queued question",
-				queueID: "row-2", origin: submitOriginController},
-			want: fakeRecoveryUI{
-				headless: true,
-				drops: []ctl.QueueDroppedData{{Cause: rewindCauseRewind,
-					Rows: []ctl.QueueRow{{ID: "row-2", Text: "queued question"}}}},
-				reports: []string{"queued prompt dropped; the session rewound while it waited"},
-			},
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			ui := tc.ui
-			stalePrompt(&ui, tc.line)
-			assert.Equal(t, tc.want, ui)
-		})
-	}
-}
-
-func TestRecoverStoppedDispatch(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		line pumpLine
-		echo string
-		ui   fakeRecoveryUI
-		want fakeRecoveryUI // every seam the recovery touches, recorded wholesale
-	}{
-		{
-			name: "typed_line_returns_to_editor",
-			line: pumpLine{kind: command.KindPrompt, rest: "typed question"},
-			echo: "typed question",
-			want: fakeRecoveryUI{prepended: []string{"typed question"}},
-		},
-		{
-			name: "blank_line_recovers_nothing",
-			line: pumpLine{kind: command.KindPrompt, rest: "   "},
-			echo: "",
-			want: fakeRecoveryUI{},
-		},
-		{
 			name: "remote_row_resolves",
+			loss: lostToInterrupt,
 			line: pumpLine{kind: command.KindPrompt, rest: "controller question",
 				queueID: "row-1", origin: submitOriginController},
-			echo: "controller question",
+			text: "controller question",
 			want: fakeRecoveryUI{
 				drops: []ctl.QueueDroppedData{{Cause: "interrupt",
 					Rows: []ctl.QueueRow{{ID: "row-1", Text: "controller question"}}}},
@@ -584,11 +613,47 @@ func TestRecoverStoppedDispatch(t *testing.T) {
 			},
 		},
 		{
+			name: "remote_without_pending_id",
+			loss: lostToRewind,
+			line: pumpLine{kind: command.KindPrompt, rest: "uncorrelated question", origin: submitOriginController},
+			want: fakeRecoveryUI{
+				locals: []string{"controller prompt dropped; the session rewound while it waited"},
+			},
+		},
+		{
+			// an assembled input carries its sender's correlation on the input itself
+			name: "assembled_row_resolves",
+			loss: lostToInterrupt,
+			line: pumpLine{kind: command.KindPrompt, rest: "argv question", origin: submitOriginController,
+				input: &agent.Input{Text: "argv question", QueueIDs: []string{"row-3"}}},
+			text: "argv question",
+			want: fakeRecoveryUI{
+				drops: []ctl.QueueDroppedData{{Cause: "interrupt",
+					Rows: []ctl.QueueRow{{ID: "row-3", Text: "argv question"}}}},
+				locals: []string{"controller prompt dropped; the interrupt stopped it before it started"},
+			},
+		},
+		{
 			name: "serve_drops_with_notice",
+			loss: lostToRewind,
 			ui:   fakeRecoveryUI{headless: true},
 			line: pumpLine{kind: command.KindPrompt, rest: "queued question",
 				queueID: "row-2", origin: submitOriginController},
-			echo: "queued question",
+			text: "queued question",
+			want: fakeRecoveryUI{
+				headless: true,
+				drops: []ctl.QueueDroppedData{{Cause: rewindCauseRewind,
+					Rows: []ctl.QueueRow{{ID: "row-2", Text: "queued question"}}}},
+				reports: []string{"prompt dropped; the session rewound while it waited"},
+			},
+		},
+		{
+			name: "serve_reports_interrupt",
+			loss: lostToInterrupt,
+			ui:   fakeRecoveryUI{headless: true},
+			line: pumpLine{kind: command.KindPrompt, rest: "queued question",
+				queueID: "row-2", origin: submitOriginController},
+			text: "queued question",
 			want: fakeRecoveryUI{
 				headless: true,
 				drops: []ctl.QueueDroppedData{{Cause: "interrupt",
@@ -598,9 +663,10 @@ func TestRecoverStoppedDispatch(t *testing.T) {
 		},
 		{
 			name: "serve_without_row_reports",
+			loss: lostToInterrupt,
 			ui:   fakeRecoveryUI{headless: true},
 			line: pumpLine{kind: command.KindPrompt, rest: "argv question"},
-			echo: "argv question",
+			text: "argv question",
 			want: fakeRecoveryUI{
 				headless: true,
 				reports:  []string{"prompt dropped; the interrupt stopped it before it started"},
@@ -610,7 +676,7 @@ func TestRecoverStoppedDispatch(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			ui := tc.ui
-			recoverStoppedDispatch(&ui, tc.line, tc.echo)
+			recoverPrompt(&ui, tc.line, tc.text, tc.loss)
 			assert.Equal(t, tc.want, ui)
 		})
 	}
@@ -619,8 +685,8 @@ func TestRecoverStoppedDispatch(t *testing.T) {
 	// recovered draft can resubmit them; the token's id is table-global
 	t.Run("image_only_refiles_slot", func(t *testing.T) {
 		var ui fakeRecoveryUI
-		recoverStoppedDispatch(&ui, pumpLine{kind: command.KindPrompt, rest: " ",
-			blocks: llm.BlockList{llm.ImageBlock{MediaType: "image/png", Data: []byte("png")}}}, "")
+		recoverPrompt(&ui, pumpLine{kind: command.KindPrompt, rest: " ",
+			blocks: llm.BlockList{llm.ImageBlock{MediaType: "image/png", Data: []byte("png")}}}, "", lostToInterrupt)
 		require.Len(t, ui.prepended, 1)
 		assert.Regexp(t, `^\[image #\d+\]$`, ui.prepended[0])
 		assert.Empty(t, ui.drops)

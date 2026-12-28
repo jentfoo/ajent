@@ -13,6 +13,7 @@ import (
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/ctl"
+	"github.com/jentfoo/ajent/pkg/plan"
 	"github.com/jentfoo/ajent/pkg/refs"
 	"github.com/jentfoo/ajent/pkg/tui"
 	tuisink "github.com/jentfoo/ajent/pkg/tui/sink"
@@ -132,14 +133,14 @@ func runPump(ctx context.Context, pump <-chan pumpLine, ag *agent.Agent, console
 				// an interrupt dropping this input before it lands recovers the
 				// submission like a queue abort; a queued run replaces this at join
 				// with the batch's rows
-				in.Dropped = func() { recoverStoppedDispatch(ui, line, echo) }
+				in.Dropped = func() { recoverPrompt(ui, line, echo, lostToInterrupt) }
 				est := submitEstimate(in, pending)
 				// the dispatch decision commits under the state lane: a rewind can
 				// neither slip between this check and the turn nor land a line the
 				// branch it was written against is gone from under
 				stale, queued := lane.dispatch(line.gen, func() bool { return q.offer(in, echo, est) })
 				if stale {
-					stalePrompt(ui, line)
+					recoverPrompt(ui, line, echo, lostToRewind)
 					continue
 				}
 				if queued {
@@ -151,37 +152,45 @@ func runPump(ctx context.Context, pump <-chan pumpLine, ag *agent.Agent, console
 				parked := hooks.atGate()
 				// the dispatch arms before any staged wait, so an interrupt during it
 				// ends the wait and stops this dispatch instead of starting the prompt
-				dctx, cancel := context.WithCancel(ctx)
-				armed := q.armDispatch(dctx, cancel)
+				armed := q.armDispatch(ctx)
 				if !parked {
 					// direct dispatch: delivery is now, so staged shell output flushes
 					// ahead of the message, waiting out any in-flight command through
 					// the same stager seams the drain's take delivers through
-					q.waitReady(dctx)
-					if dctx.Err() != nil {
+					q.waitReady(armed.ctx) //nolint:contextcheck // armed.ctx derives from ctx in armDispatch
+					if armed.ctx.Err() != nil {
 						// interrupt during the wait: the submission recovers like a
 						// queue abort, the staged output stays for a later flush
 						armed.release()
 						q.stopDrain()
 						gateTaken()
-						recoverStoppedDispatch(ui, line, echo)
+						recoverPrompt(ui, line, echo, lostToInterrupt)
 						continue
 					}
 					in.Before = append(q.takeReady(), in.Before...)
 					est = submitEstimate(in, pending)
 				}
 				// only reached with no drain running, so a workflow may branch here
-				captured := false
+				taken := false
 				if hooks.beforePrompt != nil {
-					if wrapped, ok := hooks.beforePrompt(ctx, in); ok {
-						in = wrapped
+					var verdict plan.PromptVerdict
+					in, verdict = hooks.beforePrompt(ctx, in)
+					switch verdict {
+					case plan.PromptTaken:
 						est = submitEstimate(in, pending)
-						captured = true
+						taken = true
+					case plan.PromptRecovered:
+						// the workflow already put the text back: holding it too would
+						// deliver a second copy behind the next kickoff
+						armed.release() // no drain will own this arming
+						q.stopDrain()   // offer marked draining, nothing will run it
+						gateTaken()
+						continue
 					}
 				}
-				// parked at a user gate: only the captured submission clears it, so
+				// parked at a user gate: only the taken submission clears it, so
 				// anything else joins the queued rows and delivers once the gate passes
-				if !captured && parked {
+				if !taken && parked {
 					armed.release() // held behind the gate, no drain will own this arming
 					q.hold(in, echo, est)
 					gateTaken()
@@ -203,28 +212,44 @@ func runPump(ctx context.Context, pump <-chan pumpLine, ag *agent.Agent, console
 	}
 }
 
-// recoverStoppedDispatch recovers a prompt an interrupt stopped before its
-// turn landed, the same recovery a queue abort gives a queued prompt: the
-// submitter's pending row resolves, a typed line returns to the editor, and a
-// run with no editor drops with a notice. The pump's flush stop and
-// Input.Dropped share it.
-func recoverStoppedDispatch(ui recoverySurface, line pumpLine, echo string) {
-	if line.queueID != "" {
-		// only a submitter that sent a correlation holds a pending row to resolve
-		ui.QueueDropped("interrupt", []ctl.QueueRow{{ID: line.queueID, Text: echo}})
+// promptLoss names why a prompt never reached a turn: the cause on its drop
+// event and the clause every notice about it ends with.
+type promptLoss struct {
+	cause  string
+	reason string
+}
+
+var (
+	lostToInterrupt = promptLoss{cause: "interrupt", reason: "the interrupt stopped it before it started"}
+	lostToRewind    = promptLoss{cause: rewindCauseRewind, reason: "the session rewound while it waited"}
+)
+
+// recoverPrompt recovers a prompt that never reached its turn, one an interrupt
+// stopped before it started or a rewind aged out of the queue: a submitter that
+// sent a correlation holds a pending row to resolve, a run with no editor drops
+// with a notice, remote text hears its drop locally, and a typed line returns
+// to the editor with a notice. text is the line as its row shows it.
+func recoverPrompt(ui recoverySurface, line pumpLine, text string, loss promptLoss) {
+	id := line.queueID
+	if id == "" && line.input != nil && len(line.input.QueueIDs) > 0 {
+		id = line.input.QueueIDs[0] // an assembled input carries its sender's correlation
+	}
+	if id != "" {
+		ui.QueueDropped(loss.cause, []ctl.QueueRow{{ID: id, Text: text}})
 	}
 	if !ui.Interactive() {
-		ui.Notify("prompt dropped; the interrupt stopped it before it started", tui.LevelWarn)
+		ui.Notify("prompt dropped; "+loss.reason, tui.LevelWarn)
 		return
 	}
 	if line.origin != "" {
 		// remote text recovers with its submitter through the row above, never
 		// into the host draft
-		ui.NotifyLocal("controller prompt dropped; the interrupt stopped it before it started", tui.LevelWarn)
+		ui.NotifyLocal("controller prompt dropped; "+loss.reason, tui.LevelWarn)
 		return
 	}
-	if label := refiledLabel(echo, line.blocks); label != "" {
+	if label := refiledLabel(text, line.blocks); label != "" {
 		ui.PrependInput(label)
+		ui.NotifyLocal("prompt returned; "+loss.reason, tui.LevelWarn)
 	}
 }
 
@@ -303,35 +328,6 @@ type recoverySurface interface {
 	PrependInput(text string)
 	Notify(msg string, level tui.Level)
 	NotifyLocal(msg string, level tui.Level)
-}
-
-// stalePrompt recovers one dequeued line a rewind aged out: the submitting
-// surface's pending row resolves like any queue exit, locally typed text
-// returns to the editor when one exists, and remote text or a serve run drops
-// with a notice. Never a silent landing on the branch the prompt was not
-// written against.
-func stalePrompt(ui recoverySurface, line pumpLine) {
-	// only a submitter that sent a correlation holds a pending row to resolve;
-	// a typed line was never announced as a row anywhere
-	id := line.queueID
-	if id == "" && line.input != nil && len(line.input.QueueIDs) > 0 {
-		id = line.input.QueueIDs[0]
-	}
-	if id != "" {
-		ui.QueueDropped(rewindCauseRewind, []ctl.QueueRow{{ID: id, Text: line.rest}})
-	}
-	if !ui.Interactive() {
-		ui.Notify("queued prompt dropped; the session rewound while it waited", tui.LevelWarn)
-		return
-	}
-	if line.origin != "" {
-		// remote text recovers with its submitter through the row above, never
-		// into the host draft
-		ui.NotifyLocal("controller prompt dropped; the session rewound while it waited", tui.LevelWarn)
-		return
-	}
-	ui.PrependInput(refiledLabel(line.rest, line.blocks))
-	ui.NotifyLocal("prompt returned; the session rewound while it waited", tui.LevelWarn)
 }
 
 // drainWaiter tracks the live drain goroutine so shutdown can wait for its

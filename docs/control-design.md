@@ -289,8 +289,11 @@ the attached terminal can do, a script can do too. Decisions worth keeping:
   editor text preserved. Past a give-up window the terminal exits as a failed turn, so a
   script can tell a lost session from a clean end, and only a clean end shows the
   `--resume <name>` hint.
-- **One goroutine owns the view.** Backfill, live events, redraws and reconnect transitions
-  are messages on one queue, so rendering cannot race the reader that feeds it.
+- **One goroutine owns the view.** Backfill, live events and reconnect transitions
+  are messages on one queue, so rendering cannot race the reader that feeds it. A redraw is
+  not one: the branch change that asks for it is handled on the actor, which can never wait
+  on the queue it alone drains, so the loop itself repaints once the queue next drains, behind
+  everything already queued.
 
 ## Serve mode
 

@@ -185,8 +185,8 @@ func TestControllerRestore(t *testing.T) {
 			c := New(f.host())
 
 			require.True(t, c.Restore())
-			in, ok := c.BeforePrompt(t.Context(), agent.Input{Text: "keep going"})
-			require.True(t, ok)
+			in, verdict := c.BeforePrompt(t.Context(), agent.Input{Text: "keep going"})
+			require.Equal(t, PromptTaken, verdict)
 			require.Len(t, in.Before, 1) // the kickoff rides ahead of the prompt
 			assert.Contains(t, in.Before[0].Message.Content[0].(llm.TextBlock).Text,
 				"<plan>\nthe plan\n</plan>")
@@ -206,8 +206,8 @@ func TestControllerRestore(t *testing.T) {
 		c := New(f.host())
 
 		require.True(t, c.Restore())
-		in, ok := c.BeforePrompt(t.Context(), agent.Input{Text: "add a flag"})
-		require.True(t, ok) // the retype becomes the goal and gains the contract
+		in, verdict := c.BeforePrompt(t.Context(), agent.Input{Text: "add a flag"})
+		require.Equal(t, PromptTaken, verdict) // the retype becomes the goal and gains the contract
 		require.Len(t, in.Blocks, 1)
 		assert.Contains(t, in.Blocks[0].(llm.TextBlock).Text, "planning, not implementing")
 		assert.Contains(t, f.notices[len(f.notices)-2], "becomes the goal")
@@ -221,8 +221,8 @@ func TestControllerRestore(t *testing.T) {
 		c := New(f.host())
 
 		require.True(t, c.Restore())
-		_, ok := c.BeforePrompt(t.Context(), agent.Input{Text: "keep going"})
-		assert.False(t, ok) // passes through, the round has its kickoff
+		_, verdict := c.BeforePrompt(t.Context(), agent.Input{Text: "keep going"})
+		assert.Equal(t, PromptPasses, verdict) // passes through, the round has its kickoff
 	})
 
 	// a parked gate is legitimately entry-tailed: the draft refill is all it needs
@@ -237,8 +237,8 @@ func TestControllerRestore(t *testing.T) {
 
 		require.True(t, c.Restore())
 		assert.Equal(t, PhaseAwaitingPlan, c.phase)
-		_, ok := c.BeforePrompt(t.Context(), agent.Input{Text: "the draft"})
-		require.True(t, ok) // the gate itself, not a kickoff repair
+		_, verdict := c.BeforePrompt(t.Context(), agent.Input{Text: "the draft"})
+		require.Equal(t, PromptTaken, verdict) // the gate itself, not a kickoff repair
 	})
 }
 

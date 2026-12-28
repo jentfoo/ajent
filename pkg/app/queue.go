@@ -79,22 +79,19 @@ type steerQueue struct {
 // release from a newer drain's by identity.
 type drainRelease struct{ cancel context.CancelFunc }
 
-// armedDispatch is one dispatch's drain cancellation: the context its
-// staged-command wait and turn run on, armed as the queue's release before the
-// wait starts. Arming first is what lets an interrupt during the wait reach it,
-// and adopting the same arming into the drain leaves no window an interrupt can
-// slip through between the wait and the turn.
+// armedDispatch is one dispatch's cancellation: the context its staged-command
+// wait and turn run on, armed as the queue's drain release until release runs.
 type armedDispatch struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	disarm func()
 }
 
-// armDispatch pairs a dispatch context with the queue, arming its cancel as
-// the live drain's release, the one cancelDrain fires. Callers derive the
-// context so the wait and the turn share one cancellation chain. A dispatch
-// that stops before its drain runs release; startDrain adopts the arming.
-func (s *steerQueue) armDispatch(ctx context.Context, cancel context.CancelFunc) armedDispatch {
+// armDispatch derives a dispatch context from parent, armed as the live
+// drain's release: the one cancelDrain fires. A dispatch that stops before its
+// drain runs release; startDrain adopts the arming.
+func (s *steerQueue) armDispatch(parent context.Context) armedDispatch {
+	ctx, cancel := context.WithCancel(parent)
 	return armedDispatch{ctx: ctx, cancel: cancel, disarm: s.armDrain(cancel)}
 }
 

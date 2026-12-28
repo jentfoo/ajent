@@ -159,6 +159,15 @@ func (l *dialogLog) endsSeen() []endRecord {
 	return slices.Clone(l.ends)
 }
 
+// endFor returns the End record of dialog id. A racer's End fires after its
+// caller already returned, so a later dialog's can land first: never index.
+func endFor(ends []endRecord, id uint64) endRecord {
+	if i := slices.IndexFunc(ends, func(e endRecord) bool { return e.id == id }); i >= 0 {
+		return ends[i]
+	}
+	return endRecord{}
+}
+
 func TestBrokerResolvesLocally(t *testing.T) {
 	t.Parallel()
 
@@ -206,8 +215,10 @@ func TestBrokerResolvesLocally(t *testing.T) {
 	assert.Equal(t, dialogSecret, begins[4].Kind)
 	// the secret's outcome never carries its text
 	ends := log.endsSeen()
-	assert.Empty(t, ends[4].outcome.Text)
-	assert.True(t, ends[4].outcome.Answered)
+	secretEnd := endFor(ends, begins[4].ID)
+	assert.NotZero(t, secretEnd.id)
+	assert.Empty(t, secretEnd.outcome.Text)
+	assert.True(t, secretEnd.outcome.Answered)
 }
 
 func TestBrokerNoLocalHoldsForRemote(t *testing.T) {

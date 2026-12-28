@@ -428,6 +428,7 @@ type inputReader struct {
 	attrs    chan struct{}   // DA1 replies, the fence behind an OSC 11 query
 	stop     chan struct{}   // closed by abort: ends run and the read pump
 	stopOnce sync.Once
+	stall    time.Duration // held bulk run's quiet window, zero takes bulkStall
 }
 
 func newInputReader(src io.Reader) *inputReader {
@@ -498,11 +499,15 @@ func (r *inputReader) run() {
 	go r.pump()
 
 	var buf []byte
-	var pasteScanned int                // bytes of an in-progress paste body already known to hold no terminator
-	var pasteOverflow bool              // a capped bracketed paste: its tail drops up to the terminator
-	var bulkOverflow bool               // a capped bulk run: its tail drops until the run goes quiet
-	timer := time.NewTimer(escTimeout)  // holds a lone escape byte before keyEscape
-	flusher := time.NewTimer(bulkStall) // flushes a held bulk run after its stall window
+	var pasteScanned int   // bytes of an in-progress paste body already known to hold no terminator
+	var pasteOverflow bool // a capped bracketed paste: its tail drops up to the terminator
+	var bulkOverflow bool  // a capped bulk run: its tail drops until the run goes quiet
+	stall := bulkStall
+	if r.stall > 0 {
+		stall = r.stall
+	}
+	timer := time.NewTimer(escTimeout) // holds a lone escape byte before keyEscape
+	flusher := time.NewTimer(stall)    // flushes a held bulk run after its stall window
 
 	// held text keys, enter included so pasted CR cannot submit mid-run
 	// over bulkRun flushes as one keyPaste, under it typing replays as-is
@@ -545,7 +550,8 @@ func (r *inputReader) run() {
 				}
 				pasteOverflow = false
 			} else if bulkOverflow {
-				// no terminator to match: the tail drops whole, only the stall ends it
+				// no terminator to match: the tail drops whole, a raw Ctrl+C included,
+				// until the stall ends it
 				buf = nil
 				break
 			}
@@ -601,7 +607,7 @@ func (r *inputReader) run() {
 		var pendingFlush <-chan time.Time
 		switch {
 		case len(buf) == 0 && (pendingBytes >= bulkRun || bulkOverflow):
-			resetTimer(flusher, bulkStall)
+			resetTimer(flusher, stall)
 			pendingFlush = flusher.C
 		case len(buf) == 0:
 			flushText() // a typing-sized run replays at once, no stall window

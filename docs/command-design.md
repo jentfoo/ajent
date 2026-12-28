@@ -74,13 +74,14 @@ same gate holds approval dialogs while a draft is composed.
 A workflow that needs to act on a submission before it becomes a turn hooks the
 pump through `planHooks.beforePrompt`, consulted only when the steer queue
 declines the input, so mid-turn typing still steers normally and the hook only ever fires
-with the agent idle, where switching branches is legal. It may rewrite the input
-(the estimate is recomputed) or leave it alone. The matching `planHooks.advance`
+with the agent idle, where switching branches is legal. Its verdict runs the
+rewritten input (the estimate is recomputed), leaves the input to the host, or
+drops it as already recovered by the workflow. The matching `planHooks.advance`
 runs after every turn. Both are documented in
 `agent-loop-design.md` and used by `plan-design.md`.
 
 Submissions therefore stay in order, the UI never stalls, and "the turn is held
-until the pending command finishes" falls out of `Flush` blocking the pump.
+until the pending command finishes" falls out of the flush blocking the pump.
 The CLI seed (`ajent "explain @pkg/app"`) goes through the pump
 too, so its references expand like any other prompt. The headless one
 (`ajent -p …`) expands in `runHeadless` instead, once the tool scope has
@@ -297,7 +298,11 @@ in-flight run, drops the staged set and reports zero back to the bar.
 **Delivery timing.** Staged output only leaves the stager when a prompt
 delivers, never when it is submitted. A direct dispatch (no turn running, no
 workflow gate parked) flushes at submit, since submit and delivery are the same
-moment. A queued submit consumes nothing, and a submit held at a workflow gate
+moment. The flush wait is cancellable through the same interrupt path that
+stops a turn, so an Esc during it stops the dispatch before the prompt starts:
+the submission recovers like a queue abort, and staged output stays staged for
+a later prompt. A queued submit consumes nothing, and a submit held at a
+workflow gate
 queues as a row rather than delivering: it consumes nothing too. Finished
 results attach at delivery, so an Esc or Alt+Up that recovers the prompt to the
 editor leaves staged output untouched, still counted on the context bar, waiting

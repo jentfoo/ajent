@@ -28,8 +28,8 @@ func handOff(t *testing.T, c *Controller, plan string) {
 func submitPlan(t *testing.T, c *Controller, text string) agent.Input {
 	t.Helper()
 
-	in, ok := c.BeforePrompt(t.Context(), agent.Input{Text: text})
-	require.True(t, ok)
+	in, verdict := c.BeforePrompt(t.Context(), agent.Input{Text: text})
+	require.Equal(t, PromptTaken, verdict)
 	return in
 }
 
@@ -40,8 +40,8 @@ func TestControllerBeforePrompt(t *testing.T) {
 
 	t.Run("first_goal_gains_contract", func(t *testing.T) {
 		c, _ := started(t)
-		in, ok := c.BeforePrompt(t.Context(), agent.Input{Text: "add a flag"})
-		require.True(t, ok)
+		in, verdict := c.BeforePrompt(t.Context(), agent.Input{Text: "add a flag"})
+		require.Equal(t, PromptTaken, verdict)
 		assert.Equal(t, "add a flag", in.Text) // the echoed line is untouched
 		require.Len(t, in.Blocks, 1)
 		assert.Contains(t, in.Blocks[0].(llm.TextBlock).Text, "planning, not implementing")
@@ -49,16 +49,16 @@ func TestControllerBeforePrompt(t *testing.T) {
 
 	t.Run("later_goals_pass_through", func(t *testing.T) {
 		c, _ := started(t)
-		_, ok := c.BeforePrompt(t.Context(), agent.Input{Text: "add a flag"})
-		require.True(t, ok)
-		_, ok = c.BeforePrompt(t.Context(), agent.Input{Text: "also this"})
-		assert.False(t, ok)
+		_, verdict := c.BeforePrompt(t.Context(), agent.Input{Text: "add a flag"})
+		require.Equal(t, PromptTaken, verdict)
+		_, verdict = c.BeforePrompt(t.Context(), agent.Input{Text: "also this"})
+		assert.Equal(t, PromptPasses, verdict)
 	})
 
 	t.Run("injected_input_passes_through", func(t *testing.T) {
 		c, _ := started(t)
-		_, ok := c.BeforePrompt(t.Context(), agent.Input{Text: "argv prompt", Injected: true})
-		assert.False(t, ok)
+		_, verdict := c.BeforePrompt(t.Context(), agent.Input{Text: "argv prompt", Injected: true})
+		assert.Equal(t, PromptPasses, verdict)
 	})
 
 	t.Run("edited_plan_becomes_kickoff", func(t *testing.T) {
@@ -79,13 +79,13 @@ func TestControllerBeforePrompt(t *testing.T) {
 	t.Run("kickoff_drops_flushed_context", func(t *testing.T) {
 		c, _ := started(t)
 		handOff(t, c, "draft plan")
-		in, ok := c.BeforePrompt(t.Context(), agent.Input{
+		in, verdict := c.BeforePrompt(t.Context(), agent.Input{
 			Text:   "edited plan",
 			Blocks: llm.BlockList{llm.ImageBlock{MediaType: "image/png", Data: []byte("img")}},
 			Before: []agent.MessageInfo{{Message: llm.Text(llm.RoleUser, "User Ran: make test")}},
 			After:  func(context.Context) []llm.Message { return []llm.Message{llm.Text(llm.RoleUser, "read pair")} },
 		})
-		require.True(t, ok)
+		require.Equal(t, PromptTaken, verdict)
 
 		assert.Equal(t, PhaseImplementing, c.phase)
 		assert.Contains(t, in.Text, "<plan>\nedited plan\n</plan>")
@@ -98,9 +98,9 @@ func TestControllerBeforePrompt(t *testing.T) {
 	t.Run("injected_input_never_approves", func(t *testing.T) {
 		c, _ := started(t)
 		handOff(t, c, "draft plan")
-		_, ok := c.BeforePrompt(t.Context(), agent.Input{Text: "staged flush", Injected: true})
+		_, verdict := c.BeforePrompt(t.Context(), agent.Input{Text: "staged flush", Injected: true})
 
-		assert.False(t, ok) // the gate is untouched, nothing becomes approved
+		assert.Equal(t, PromptPasses, verdict) // the gate is untouched, nothing becomes approved
 		assert.Equal(t, PhaseAwaitingPlan, c.phase)
 		assert.Empty(t, c.approvedPlan)
 	})
@@ -115,8 +115,8 @@ func TestControllerBeforePrompt(t *testing.T) {
 		f.forkErr = assert.AnError
 		f.mu.Unlock()
 
-		in, ok := c.BeforePrompt(t.Context(), agent.Input{Text: "edited plan"})
-		require.False(t, ok) // unrewritten, so the pump holds it behind the gate
+		in, verdict := c.BeforePrompt(t.Context(), agent.Input{Text: "edited plan"})
+		assert.Equal(t, PromptRecovered, verdict) // the text is back in the editor, the pump drops it
 		assert.Equal(t, agent.Input{Text: "edited plan"}, in)
 		assert.Equal(t, PhaseAwaitingPlan, c.phase)
 		assert.Empty(t, c.approvedPlan)
@@ -132,8 +132,8 @@ func TestControllerBeforePrompt(t *testing.T) {
 		f.mu.Lock()
 		f.forkErr = assert.AnError
 		f.mu.Unlock()
-		_, ok := c.BeforePrompt(t.Context(), agent.Input{Text: "the plan"})
-		require.False(t, ok)
+		_, verdict := c.BeforePrompt(t.Context(), agent.Input{Text: "the plan"})
+		assert.Equal(t, PromptRecovered, verdict)
 
 		f.mu.Lock()
 		f.forkErr = nil
@@ -160,8 +160,8 @@ func TestControllerBeforePrompt(t *testing.T) {
 		_, ok := c.Advance(t.Context(), failed)
 		require.False(t, ok) // budget spent: paused in place
 
-		_, changed := c.BeforePrompt(t.Context(), agent.Input{Text: "keep going"})
-		require.False(t, changed) // the input passes through untouched
+		_, verdict := c.BeforePrompt(t.Context(), agent.Input{Text: "keep going"})
+		assert.Equal(t, PromptPasses, verdict) // the input passes through untouched
 		for i := 0; i < maxExecRetries; i++ {
 			in, ok := c.Advance(t.Context(), failed)
 			require.True(t, ok) // a fresh budget retries instead of re-pausing
@@ -179,8 +179,8 @@ func TestControllerBeforePrompt(t *testing.T) {
 		_, ok := c.Advance(t.Context(), failed)
 		require.True(t, ok) // one retry spent
 
-		_, changed := c.BeforePrompt(t.Context(), agent.Input{Text: "staged flush", Injected: true})
-		require.False(t, changed)
+		_, verdict := c.BeforePrompt(t.Context(), agent.Input{Text: "staged flush", Injected: true})
+		assert.Equal(t, PromptPasses, verdict)
 
 		_, ok = c.Advance(t.Context(), failed)
 		require.True(t, ok) // the second error still retries rather than pausing
@@ -189,8 +189,8 @@ func TestControllerBeforePrompt(t *testing.T) {
 
 	t.Run("idle_controller_passes_through", func(t *testing.T) {
 		c := New(newFakeHost().host())
-		_, ok := c.BeforePrompt(t.Context(), agent.Input{Text: "hi"})
-		assert.False(t, ok)
+		_, verdict := c.BeforePrompt(t.Context(), agent.Input{Text: "hi"})
+		assert.Equal(t, PromptPasses, verdict)
 	})
 }
 

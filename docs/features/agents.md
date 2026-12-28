@@ -135,6 +135,16 @@ nudge or stop by hand. `/plan-stop` stops the workflow directly, restoring what
 just the ordinary turn interrupt: an aborted turn does not advance the phase,
 and an implementation turn cut that way is retried like any other failure.
 
+A review that ends without a verdict asks what to do next: request revisions,
+accept and finish, or keep reviewing. Esc there pauses the workflow in
+reviewing. `/plan-stop` works despite the open question, and an answer after a
+stop changes nothing.
+
+If a branch switch into a phase fails, the workflow pauses where it is with a
+notice naming the error, and the plan and tool set stay as they were. Continue
+by hand (the next clean turn retries the switch) or `/plan-stop`. A plan
+submitted at the gate returns to the editor.
+
 Workflow state persists across restarts: resume puts the workflow back in its
 phase, and a crash while parked at the gate restores the draft into the editor.
 

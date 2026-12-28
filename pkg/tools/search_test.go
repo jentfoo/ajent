@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1162,24 +1163,31 @@ type errReader struct{ err error }
 func (r errReader) Read([]byte) (int, error) { return 0, r.err }
 
 func TestGrepFallbackStreamsTail(t *testing.T) {
-	t.Parallel()
+	// no t.Parallel: the allocation bound reads process-wide counters
 
-	// 48 MiB of padding before the match: whole-file loading held all of it at once
+	// a match 4 MiB deep, 64 reader buffers past the sniff: the candidate streams
+	// through bounded reads and is never held whole
 	dir, policy := newSearchEnv(t)
-	const padLines = 12 << 20
-	f, err := os.Create(filepath.Join(dir, "big.log"))
-	require.NoError(t, err)
-	_, err = f.WriteString(strings.Repeat("pad\n", padLines) + "before\nneedle\nafter\n")
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
+	mkfile(dir, "big.log", "placeholder\n") // a listed candidate; its content comes from the substitute
+	const padLines = 1 << 20
+	body := io.MultiReader(&byteStream{chunk: []byte("pad\n"), remaining: padLines},
+		strings.NewReader("before\nneedle\nafter\n"))
+	open := func(string) (io.ReadCloser, error) { return io.NopCloser(body), nil }
 
-	res, err := (&grepTool{policy: policy, forceGo: true}).Execute(t.Context(),
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	res, err := (&grepTool{policy: policy, forceGo: true, open: open}).Execute(t.Context(),
 		callWith([]byte(`{"pattern":"needle","context":2}`)), agent.NewOutput(agent.NopSink{}, "c"))
+	runtime.ReadMemStats(&after)
 	require.NoError(t, err)
+
 	matchLine := padLines + 2
 	want := fmt.Sprintf("big.log-%d-pad\nbig.log-%d-before\nbig.log:%d:needle\nbig.log-%d-after",
 		matchLine-2, matchLine-1, matchLine, matchLine+1)
 	assert.Equal(t, want, textOf(res))
+	// a whole-file load holds the padding twice over, as bytes and as a string;
+	// the stream keeps a reader buffer and the before-context lines
+	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(padLines*len("pad\n")), "bytes allocated")
 }
 
 func TestGrepFallbackReadErrorSkipped(t *testing.T) {

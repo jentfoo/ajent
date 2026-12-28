@@ -921,14 +921,23 @@ func TestRunHeadlessControl(t *testing.T) {
 		assert.NotEmpty(t, h.Session.ID)
 		assert.NotEmpty(t, h.TranscriptPath)
 
-		rp := cl.call("s1", ctl.MethodState, map[string]any{})
-		require.Nil(t, rp.Error)
+		// the socket binds before the turn starts, so an observer attaching in
+		// that window reads not-running: wait for the bash hold to pin the turn
+		var last json.RawMessage
+		require.Eventually(t, func() bool {
+			rp := cl.call("s1", ctl.MethodState, map[string]any{})
+			if rp.Error != nil {
+				return false
+			}
+			last = rp.Result
+			var probe ctl.State
+			return json.Unmarshal(last, &probe) == nil && probe.Running
+		}, ctlWait, 5*time.Millisecond)
 		var st ctl.State
-		require.NoError(t, json.Unmarshal(rp.Result, &st))
-		assert.True(t, st.Running) // the turn is pinned in bash while we attach
-		assert.False(t, st.Idle)   // no prompt ever rests in a one-shot
+		require.NoError(t, json.Unmarshal(last, &st))
+		assert.False(t, st.Idle) // no prompt ever rests in a one-shot
 
-		rp = cl.call("s2", ctl.MethodSubmit, map[string]any{"line": "another"})
+		rp := cl.call("s2", ctl.MethodSubmit, map[string]any{"line": "another"})
 		require.Nil(t, rp.Error) // steering into the pinned turn succeeds
 
 		// non-prompt lines have no headless surface to run on

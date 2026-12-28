@@ -323,7 +323,7 @@ func (h *planHarness) prompt(t *testing.T, text string) {
 
 	res := h.expander.Expand(text)
 	in := agent.Input{Text: res.Text, After: res.Run, Prepared: true}
-	if wrapped, ok := h.ctl.BeforePrompt(t.Context(), in); ok {
+	if wrapped, verdict := h.ctl.BeforePrompt(t.Context(), in); verdict == plan.PromptTaken {
 		in = wrapped
 	}
 	for {
@@ -343,8 +343,8 @@ func (h *planHarness) crashAt(t *testing.T, text string) {
 	t.Helper()
 
 	res := h.expander.Expand(text)
-	_, ok := h.ctl.BeforePrompt(t.Context(), agent.Input{Text: res.Text, After: res.Run, Prepared: true})
-	require.True(t, ok) // the transition persisted
+	_, verdict := h.ctl.BeforePrompt(t.Context(), agent.Input{Text: res.Text, After: res.Run, Prepared: true})
+	require.Equal(t, plan.PromptTaken, verdict) // the transition persisted
 }
 
 // resumeFromTranscript simulates a fresh process over the crashed session: state
@@ -646,8 +646,8 @@ func TestPlanResumeLandedGoalStaysCaptured(t *testing.T) {
 	assert.NotContains(t, notices, "never reached the transcript")
 	assert.NotContains(t, notices, "becomes the goal")
 
-	_, changed := h.ctl.BeforePrompt(t.Context(), agent.Input{Text: "also handle windows"})
-	assert.False(t, changed) // an ordinary steer, not the goal retyped
+	_, verdict := h.ctl.BeforePrompt(t.Context(), agent.Input{Text: "also handle windows"})
+	assert.Equal(t, plan.PromptPasses, verdict) // an ordinary steer, not the goal retyped
 
 	h.prompt(t, "also handle windows")
 	require.Equal(t, []string{"the plan"}, h.editor) // the gate is reached normally
