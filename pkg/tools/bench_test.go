@@ -162,12 +162,16 @@ func BenchmarkGrepFallback(b *testing.B) {
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			re := regexp.MustCompile(tc.pattern)
-			hits, n, _ := goGrep(content, re, tc.ctx, 0)
+			hits, n, _, err := goGrep(strings.NewReader(content), re, tc.ctx, 0)
+			require.NoError(b, err)
 			require.Positive(b, n)
 			require.NotEmpty(b, hits)
 
 			for b.Loop() {
-				goGrep(content, re, tc.ctx, 0)
+				_, _, _, err := goGrep(strings.NewReader(content), re, tc.ctx, 0)
+				if err != nil {
+					b.Fatal(err)
+				}
 			}
 		})
 	}

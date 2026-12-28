@@ -1,7 +1,10 @@
 package tools
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -955,6 +958,7 @@ func TestGoGrep(t *testing.T) {
 	tests := []struct {
 		name     string
 		content  string
+		readErr  error // fails the reader once content is consumed
 		pattern  string
 		ctxLines int
 		limit    int
@@ -963,12 +967,12 @@ func TestGoGrep(t *testing.T) {
 		wantEnds []int
 	}{
 		{
-			name:    "empty content has no lines",
+			name:    "empty_content_no_lines",
 			content: "",
 			pattern: ".",
 		},
 		{
-			name:    "no context bare matches",
+			name:    "no_context_bare_matches",
 			content: "hit\npad\nhit\n",
 			pattern: "hit",
 			want: []grepHit{
@@ -979,7 +983,7 @@ func TestGoGrep(t *testing.T) {
 			wantEnds: []int{1, 2},
 		},
 		{
-			name:     "negative context rides as none",
+			name:     "negative_context_rides_as_none",
 			content:  "hit\npad\nhit\n",
 			pattern:  "hit",
 			ctxLines: -1,
@@ -991,7 +995,7 @@ func TestGoGrep(t *testing.T) {
 			wantEnds: []int{1, 2},
 		},
 		{
-			name:     "adjacent matches still flagged",
+			name:     "adjacent_matches_still_flagged",
 			content:  "one\ntwo\nthree\nfour\n",
 			pattern:  "two|three",
 			ctxLines: 1,
@@ -1005,7 +1009,7 @@ func TestGoGrep(t *testing.T) {
 			wantEnds: []int{3, 4},
 		},
 		{
-			name:    "blank lines match anchors",
+			name:    "blank_lines_match_anchors",
 			content: "\n\n",
 			pattern: "^$",
 			want: []grepHit{
@@ -1016,7 +1020,7 @@ func TestGoGrep(t *testing.T) {
 			wantEnds: []int{1, 2},
 		},
 		{
-			name:     "limit keeps last block context",
+			name:     "limit_keeps_last_block_context",
 			content:  "hit\nhit\nhit\n",
 			pattern:  "hit",
 			ctxLines: 1,
@@ -1030,7 +1034,7 @@ func TestGoGrep(t *testing.T) {
 			wantEnds: []int{2, 3},
 		},
 		{
-			name:    "final line without newline",
+			name:    "final_line_without_newline",
 			content: "hit\nlast",
 			pattern: "last",
 			want: []grepHit{
@@ -1039,16 +1043,208 @@ func TestGoGrep(t *testing.T) {
 			wantN:    1,
 			wantEnds: []int{1},
 		},
+		{
+			// the final line runs past the buffer and ends at EOF without a newline
+			name:     "line_past_buffer_reads_whole",
+			content:  "pad\r\nneedle " + strings.Repeat("y", 2*grepReadBuf),
+			pattern:  "needle y+$",
+			ctxLines: 1,
+			want: []grepHit{
+				{line: 1, text: "pad"},
+				{line: 2, text: "needle " + strings.Repeat("y", 2*grepReadBuf), match: true},
+			},
+			wantN:    1,
+			wantEnds: []int{2},
+		},
+		{
+			name:     "read_error_drops_the_scan",
+			content:  "hit\npad\n",
+			readErr:  io.ErrUnexpectedEOF,
+			pattern:  "hit",
+			ctxLines: 1,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			re, err := regexp.Compile(tc.pattern)
 			require.NoError(t, err)
 
-			hits, n, ends := goGrep(tc.content, re, tc.ctxLines, tc.limit)
+			var r io.Reader = strings.NewReader(tc.content)
+			if tc.readErr != nil {
+				r = io.MultiReader(r, errReader{tc.readErr})
+			}
+			hits, n, ends, err := goGrep(r, re, tc.ctxLines, tc.limit)
+			if tc.readErr != nil {
+				require.ErrorIs(t, err, tc.readErr)
+			} else {
+				require.NoError(t, err)
+			}
 			assert.Equal(t, tc.want, hits)
 			assert.Equal(t, tc.wantN, n)
 			assert.Equal(t, tc.wantEnds, ends)
+		})
+	}
+
+	// generated inputs, CRLF, negative context and limits included, agree with the
+	// pre-streaming whole-content split: hits, count and block ends
+	t.Run("matches_split_reference", func(t *testing.T) {
+		re := regexp.MustCompile("hit")
+		rnd := rand.New(rand.NewPCG(1, 2))
+		vocab := []string{"", "pad", "hit", "hit pad", "x hit", "hit hit", "pad\r", "a\rhit"} // a lone CR is text, not a break
+		for range 500 {
+			lines := make([]string, 1+rnd.IntN(30))
+			for j := range lines {
+				lines[j] = vocab[rnd.IntN(len(vocab))]
+			}
+			sep := "\n"
+			if rnd.IntN(2) == 0 {
+				sep = "\r\n"
+			}
+			content := strings.Join(lines, sep)
+			if rnd.IntN(2) == 0 {
+				content += sep
+			}
+			ctxLines := rnd.IntN(4) - 1
+			limit := []int{0, 1, 2, 3, 5}[rnd.IntN(5)]
+
+			hits, n, ends, err := goGrep(strings.NewReader(content), re, ctxLines, limit)
+			require.NoError(t, err)
+			wantHits, wantN, wantEnds := splitGrep(content, re, ctxLines, limit)
+			ctx := "content %q ctx %d limit %d"
+			assert.Equal(t, wantHits, hits, ctx, content, ctxLines, limit)
+			assert.Equal(t, wantN, n, ctx, content, ctxLines, limit)
+			assert.Equal(t, wantEnds, ends, ctx, content, ctxLines, limit)
+		}
+	})
+}
+
+// splitGrep is goGrep before it streamed: the whole content split on newlines,
+// kept as the parity reference for the line-by-line scan.
+func splitGrep(content string, re *regexp.Regexp, ctxLines, limit int) (hits []grepHit, n int, ends []int) {
+	content = normalizeToLF(content)
+	if content == "" {
+		return nil, 0, nil
+	}
+	ctxLines = max(ctxLines, 0)
+	lines := strings.Split(content, "\n")
+	if strings.HasSuffix(content, "\n") {
+		lines = lines[:len(lines)-1]
+	}
+	emitted := map[int]int{} // line index -> hits position it was emitted at
+	for i, line := range lines {
+		if limit > 0 && n >= limit {
+			break
+		}
+		if !re.MatchString(line) {
+			continue
+		}
+		lo := max(0, i-ctxLines)
+		hi := min(len(lines)-1, i+ctxLines)
+		for j := lo; j <= hi; j++ {
+			if at, ok := emitted[j]; ok {
+				if j == i {
+					hits[at].match = true
+				}
+				continue
+			}
+			emitted[j] = len(hits)
+			hits = append(hits, grepHit{line: j + 1, text: lines[j], match: j == i})
+		}
+		n++
+		ends = append(ends, len(hits))
+	}
+	return hits, n, ends
+}
+
+// errReader fails every read: a file whose media errors mid-scan.
+type errReader struct{ err error }
+
+func (r errReader) Read([]byte) (int, error) { return 0, r.err }
+
+func TestGrepFallbackStreamsTail(t *testing.T) {
+	t.Parallel()
+
+	// 48 MiB of padding before the match: whole-file loading held all of it at once
+	dir, policy := newSearchEnv(t)
+	const padLines = 12 << 20
+	f, err := os.Create(filepath.Join(dir, "big.log"))
+	require.NoError(t, err)
+	_, err = f.WriteString(strings.Repeat("pad\n", padLines) + "before\nneedle\nafter\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	res, err := (&grepTool{policy: policy, forceGo: true}).Execute(t.Context(),
+		callWith([]byte(`{"pattern":"needle","context":2}`)), agent.NewOutput(agent.NopSink{}, "c"))
+	require.NoError(t, err)
+	matchLine := padLines + 2
+	want := fmt.Sprintf("big.log-%d-pad\nbig.log-%d-before\nbig.log:%d:needle\nbig.log-%d-after",
+		matchLine-2, matchLine-1, matchLine, matchLine+1)
+	assert.Equal(t, want, textOf(res))
+}
+
+func TestGrepFallbackReadErrorSkipped(t *testing.T) {
+	t.Parallel()
+
+	// a candidate that fails to open, to sniff or to read mid-way is never
+	// reported as searched, and whatever matched before the failure drops with it
+	const note = "1 file(s) not searched (binary/unreadable); results may be incomplete"
+	head := "needle early\n" + strings.Repeat("pad\n", sniffLen/4+8) // past the sniff window
+	// the substitute fails only bad.txt; every other candidate opens for real
+	onlyBad := func(fail func() (io.ReadCloser, error)) func(string) (io.ReadCloser, error) {
+		return func(path string) (io.ReadCloser, error) {
+			if filepath.Base(path) == "bad.txt" {
+				return fail()
+			}
+			return os.Open(path)
+		}
+	}
+	for name, open := range map[string]func(string) (io.ReadCloser, error){
+		"open_fails":  onlyBad(func() (io.ReadCloser, error) { return nil, errors.New("disk gone") }),
+		"sniff_fails": onlyBad(func() (io.ReadCloser, error) { return io.NopCloser(errReader{io.ErrUnexpectedEOF}), nil }),
+		"mid_read_fails": onlyBad(func() (io.ReadCloser, error) {
+			return io.NopCloser(io.MultiReader(strings.NewReader(head), errReader{io.ErrUnexpectedEOF})), nil
+		}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, policy := newSearchEnv(t)
+			mkfile(dir, "a.txt", "needle\n")
+			mkfile(dir, "bad.txt", "placeholder\n") // a listed candidate; its content comes from the substitute
+
+			res, err := (&grepTool{policy: policy, forceGo: true, open: open}).Execute(t.Context(),
+				callWith([]byte(`{"pattern":"needle"}`)), agent.NewOutput(agent.NopSink{}, "c"))
+			require.NoError(t, err)
+			out := textOf(res)
+			assert.Contains(t, out, "a.txt:1:needle")
+			assert.NotContains(t, out, "needle early")
+			assert.Contains(t, out, note)
+		})
+	}
+}
+
+func TestGrepOverlongLineSpills(t *testing.T) {
+	t.Parallel()
+
+	// a line well past the reader buffer survives whole to finalize on either
+	// engine, which cuts it and spills the complete text
+	for name, forceGo := range map[string]bool{"rg-or-go": false, "go-only": true} {
+		t.Run(name, func(t *testing.T) {
+			if !forceGo && !rgOnPath() {
+				t.Skip("ripgrep not on PATH")
+			}
+			dir, policy := newSearchEnv(t)
+			line := "needle " + strings.Repeat("y", 3*grepReadBuf)
+			mkfile(dir, "min.txt", line+"\n")
+
+			res, err := (&grepTool{policy: policy, forceGo: forceGo}).Execute(t.Context(),
+				callWith([]byte(`{"pattern":"needle"}`)), agent.NewOutput(agent.NopSink{}, "c"))
+			require.NoError(t, err)
+			out := textOf(res)
+			assert.Contains(t, out, "truncated:") // finalize cut it: the reader capped nothing
+			m := regexp.MustCompile(`@([^;\s]+)`).FindStringSubmatch(out)
+			require.NotNil(t, m)
+			dat, err := os.ReadFile(m[1])
+			require.NoError(t, err)
+			assert.Equal(t, "min.txt:1:"+line, strings.TrimSpace(string(dat))) // the spill holds it whole
 		})
 	}
 }

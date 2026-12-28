@@ -33,6 +33,10 @@ const (
 	grepCount   = "count"
 )
 
+// grepReadBuf sizes the line readers over rg output and fallback files. Never a
+// line-length cap: a longer line still reads whole, so minified files survive.
+const grepReadBuf = 64 << 10
+
 // contentMode reports whether mode prints matching lines rather than file
 // names or counts.
 func contentMode(mode string) bool { return mode == "" || mode == grepContent }
@@ -54,8 +58,9 @@ type grepParams struct {
 // on bytes.
 type grepTool struct {
 	policy    PathPolicy
-	sessionID string // names the spill directory for long results
-	forceGo   bool   // skip rg even when present, so tests exercise the Go fallback
+	sessionID string                              // names the spill directory for long results
+	forceGo   bool                                // skip rg even when present, so tests exercise the Go fallback
+	open      func(string) (io.ReadCloser, error) // os.Open unless a test substitutes a failing read
 }
 
 var _ agent.Tool = (*grepTool)(nil)
@@ -125,6 +130,34 @@ func (t *grepTool) Execute(ctx context.Context, call agent.ToolCall, _ agent.Out
 	}
 
 	return t.goSearch(ctx, cwd, p, mode, re, max), nil
+}
+
+// grepFile scans one candidate after its binary sniff. searched is false when
+// the file was not searched whole: unopenable, binary, or failed mid-read.
+func (t *grepTool) grepFile(path string, re *regexp.Regexp, ctxLines, limit int) ([]grepHit, int, []int, bool) {
+	f, err := t.openFile(path)
+	if err != nil {
+		return nil, 0, nil, false
+	}
+	defer func() { _ = f.Close() }()
+	head, err := readSniff(f)
+	if err != nil {
+		return nil, 0, nil, false
+	}
+	if binary(head) {
+		return nil, 0, nil, false // classified from the header alone: the rest never loads
+	}
+	// the text scan continues on the same handle past the sniff
+	hits, n, ends, err := goGrep(io.MultiReader(bytes.NewReader(head), f), re, ctxLines, limit)
+	return hits, n, ends, err == nil
+}
+
+// openFile opens a candidate: os.Open unless a test substitutes a failing read.
+func (t *grepTool) openFile(path string) (io.ReadCloser, error) {
+	if t.open != nil {
+		return t.open(path)
+	}
+	return os.Open(path)
 }
 
 // capNote names a spent match budget so a stopped search is never mistaken for
@@ -213,40 +246,12 @@ func (t *grepTool) goSearch(ctx context.Context, cwd string, p grepParams, mode 
 			go func(i int, path string) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				var m fileMatch
-				f, err := os.Open(path)
-				if err != nil {
-					m.skip = true // inspected but unreadable, report it as not searched
-					results[i-lo] = m
+				hits, n, ends, searched := t.grepFile(path, re, p.Context, budget)
+				if !searched {
+					results[i-lo] = fileMatch{skip: true}
 					return
 				}
-				defer func() { _ = f.Close() }()
-				head := make([]byte, sniffLen)
-				n, _ := io.ReadFull(f, head) // n < len(head) when the whole file fit
-				if binary(head[:n]) {
-					m.skip = true // inspected but unsearchable, report it as not searched
-					results[i-lo] = m
-					return
-				}
-				var data []byte
-				switch {
-				case n < len(head): // whole file fit in the sniff window: no remainder to read
-					data = head[:n]
-				default:
-					// a text file continues on the same handle. Binaries never load past the
-					// sniff, so a big binary is rejected without its full bytes ever allocated.
-					var buf bytes.Buffer // accumulates head + remainder into one backing array
-					buf.Write(head)
-					if _, rerr := io.Copy(&buf, f); rerr != nil {
-						m.skip = true // inspected but unreadable, report it as not searched
-						results[i-lo] = m
-						return
-					}
-					data = buf.Bytes()
-				}
-				m.rel = grepRel(cwd, path)
-				m.hits, m.n, m.ends = goGrep(normalizeToLF(string(data)), re, p.Context, budget)
-				results[i-lo] = m
+				results[i-lo] = fileMatch{rel: grepRel(cwd, path), hits: hits, n: n, ends: ends}
 			}(i, paths[i])
 		}
 		wg.Wait()
@@ -413,9 +418,9 @@ func runRg(ctx context.Context, root string, p grepParams, mode string, max int)
 	}
 
 	var b strings.Builder
-	var stopped bool                         // true once rg was cancelled early; waitErr and stderr follow from it
-	var cut bool                             // true only once content arrived past the budget, proving withholding
-	r := bufio.NewReaderSize(stdout, 64<<10) // no line-length cap, minified lines survive
+	var stopped bool // true once rg was cancelled early; waitErr and stderr follow from it
+	var cut bool     // true only once content arrived past the budget, proving withholding
+	r := bufio.NewReaderSize(stdout, grepReadBuf)
 
 	// withheld classifies the read that follows a spent budget: any arriving line is
 	// content past the cap, so rg is cancelled and true reports it; EOF alone ends the
@@ -613,44 +618,79 @@ func splitCountLine(line string) (string, int, bool) {
 	return line[:i], n, true
 }
 
-// goGrep returns matched lines (with their real line numbers, context lines
-// included around each match) and the total match count, capped at limit. A
-// matching line reached first as another match's context is still flagged a
-// match. ends[i] is the exclusive hits index where match i's context block
-// ends, so a caller can trim hits to the first k matches.
-func goGrep(content string, re *regexp.Regexp, ctxLines, limit int) (hits []grepHit, n int, ends []int) {
-	if content == "" {
-		return nil, 0, nil // an empty file has no lines, rg emits nothing for one
-	}
+// goGrep streams r line by line and returns matched lines (with their real
+// line numbers, context lines included around each match) and the total match
+// count, capped at limit. A matching line reached first as another match's
+// context is still flagged a match. ends[i] is the exclusive hits index where
+// match i's context block ends, so a caller can trim hits to the first k
+// matches. A read error returns no hits: the file was not searched to its end.
+func goGrep(r io.Reader, re *regexp.Regexp, ctxLines, limit int) (hits []grepHit, n int, ends []int, err error) {
 	ctxLines = max(ctxLines, 0) // negative rides as none: the rg path only enables context past zero
-	lines := strings.Split(content, "\n")
-	if strings.HasSuffix(content, "\n") {
-		lines = lines[:len(lines)-1] // the split's trailing element is past EOF, not a line
-	}
-	emitted := map[int]int{} // line index -> hits position it was emitted at
-	for i, line := range lines {
-		if limit > 0 && n >= limit {
-			break
+	br := bufio.NewReaderSize(r, grepReadBuf)
+	var pending []grepHit // up to ctxLines unemitted lines: before-context for a match still to come
+	var open []int        // match lines whose context block has not fully emitted, oldest first
+	for line := 1; ; line++ {
+		raw, rerr := br.ReadSlice('\n')
+		if errors.Is(rerr, bufio.ErrBufferFull) {
+			// a line past the buffer reads whole. Clone first: ReadBytes refills the
+			// buffer raw points into.
+			full := slices.Clone(raw)
+			var rest []byte
+			rest, rerr = br.ReadBytes('\n')
+			raw = append(full, rest...)
 		}
-		if !re.MatchString(line) {
-			continue
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return nil, 0, nil, rerr
 		}
-		lo := max(0, i-ctxLines)
-		hi := min(len(lines)-1, i+ctxLines)
-		for j := lo; j <= hi; j++ {
-			if at, ok := emitted[j]; ok {
-				if j == i { // rode along as earlier context first: promote to a match line
-					hits[at].match = true
-				}
-				continue
+		if len(raw) == 0 {
+			break // EOF: an empty file has no lines, rg emits nothing for one
+		}
+		text := raw
+		if raw[len(raw)-1] == '\n' { // CRLF's CR goes with its LF, a lone CR stays
+			text = bytes.TrimSuffix(raw[:len(raw)-1], []byte{'\r'})
+		}
+		// inside the after-window of the newest open match: rides as its context
+		trailing := len(open) > 0 && line <= open[len(open)-1]+ctxLines
+		isMatch := (limit <= 0 || n < limit) && re.Match(text)
+		switch {
+		case trailing:
+			hits = append(hits, grepHit{line: line, text: string(text)})
+			if isMatch {
+				hits[len(hits)-1].match = true // rode along as earlier context first: promote to a match line
 			}
-			emitted[j] = len(hits)
-			hits = append(hits, grepHit{line: j + 1, text: lines[j], match: j == i})
+		case !isMatch:
+			if ctxLines > 0 { // hold it as before-context for a match still to come
+				pending = append(pending, grepHit{line: line, text: string(text)})
+				if len(pending) > ctxLines {
+					pending = slices.Delete(pending, 0, 1)
+				}
+			}
+		default:
+			hits = append(hits, pending...) // before-context rides first
+			pending = pending[:0]
+			hits = append(hits, grepHit{line: line, text: string(text), match: true})
 		}
-		n++
+		if isMatch {
+			n++
+			open = append(open, line)
+		}
+		// a block ends with its last context line: every hit appended after it lies past it
+		for len(open) > 0 && open[0]+ctxLines <= line {
+			open = open[1:]
+			ends = append(ends, len(hits))
+		}
+		if rerr != nil {
+			break // io.EOF after a final line without a newline
+		}
+		if limit > 0 && n >= limit && len(open) == 0 {
+			break // the budget is spent once the last block rode whole
+		}
+	}
+	for len(open) > 0 { // EOF inside a block: its window is clamped to the last line
+		open = open[1:]
 		ends = append(ends, len(hits))
 	}
-	return hits, n, ends
+	return hits, n, ends, nil
 }
 
 type grepHit struct {
