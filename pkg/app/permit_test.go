@@ -117,6 +117,23 @@ func TestClassifierAdapter(t *testing.T) {
 		})
 	})
 
+	// usage bills the ledger under the classifier model's key, whatever the verdict
+	t.Run("bills_usage", func(t *testing.T) {
+		model := llm.Model{ID: "m", Provider: "p"}
+		usage := llm.Usage{Input: 12, Output: 1}
+		events := append([]llm.Event{{Type: llm.EventUsage, Usage: usage}}, textTurn("allow")...)
+		sp := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{{Events: events}}}
+		ledger := tokens.New(model, 0)
+		adapter := classifierAdapter{
+			providerFor: func(llm.Model) (llm.Provider, error) { return sp, nil },
+			model:       func() llm.Model { return model },
+			spend:       ledger.Spend,
+		}
+
+		assert.Equal(t, permit.ClassAllow, adapter.Classify(t.Context(), permit.Subject{Name: "bash", Args: "stat a"}))
+		assert.Equal(t, usage.Output, ledger.Total().Output)
+	})
+
 	t.Run("failures_are_unsure", func(t *testing.T) {
 		cases := []struct {
 			name string

@@ -297,7 +297,11 @@ Params and results with their wire keys:
   row's own shape: booleans, numbers, strings, or a list of tool names for `tools.enabled`
   (which applies through the same widen-only rule as `tools.set`). Model and reasoning
   rows apply their live effects too, so a switch or level change never records an override
-  that does not take effect. Every change records its `setting_change` entry except
+  that does not take effect. The role model rows, `subagent.model` and
+  `permissions.classifierModel`, also take `""` to return the role to the session model
+  and `null` to drop the override so lower layers apply, which cannot `persist`.
+  A role model change reaches the role at its next use: the next sub-agent spawn, the
+  next gated call. Every change records its `setting_change` entry except
   `permissions.mode`, which never does. `persist`, when set, also copies the value to a
   config file layer (`user` or `project`) exactly as the `/settings` save prompt would.
   The reply carries the row after the change.

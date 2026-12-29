@@ -28,7 +28,9 @@ type fakeConsole struct {
 	notices []string
 	prints  []string
 
-	picks      []fakePick      // queued results, consumed in order
+	picks      []fakePick       // queued results, consumed in order
+	pickItems  [][]tui.PickItem // items and options each Pick was offered
+	pickOpts   []tui.PickOptions
 	multiPicks []fakeMultiPick // queued results, consumed in order
 	selects    []int           // queued Select indexes
 	selectOpts [][]tui.Option  // options each Select was offered
@@ -132,10 +134,12 @@ func (f *fakeConsole) Print(markdown string) {
 	f.prints = append(f.prints, markdown)
 }
 
-func (f *fakeConsole) Pick(_ context.Context, prompt string, _ []tui.PickItem, _ tui.PickOptions) (int, error) {
+func (f *fakeConsole) Pick(_ context.Context, prompt string, items []tui.PickItem, opts tui.PickOptions) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
+	f.pickItems = append(f.pickItems, items)
+	f.pickOpts = append(f.pickOpts, opts)
 	if len(f.picks) == 0 {
 		return 0, tui.ErrCancelled
 	}

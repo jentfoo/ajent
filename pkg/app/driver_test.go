@@ -289,29 +289,52 @@ func TestStagerSink(t *testing.T) {
 	})
 }
 
-func TestResolveSubAgentModel(t *testing.T) {
+func TestResolveRoleModel(t *testing.T) {
 	t.Parallel()
 
 	win := 100000
 	reg, _ := registry.NewRegistry(llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{
 		"p": {Models: []llmconfig.ModelConfig{{ID: "child", ContextWindow: &win}}},
 	}}, nil, registry.RegistryOptions{})
-	set, _, err := config.Load(config.Options{Workspace: t.TempDir()})
-	require.NoError(t, err)
 	st := &agent.State{Model: llm.Model{Provider: "p", ID: "session"}, Tokens: tokens.New(llm.Model{Provider: "p", ID: "session"}, 0)}
 
-	// configured child model resolves through the registry
+	// a configured key resolves through the registry
 	t.Run("configured_model_resolves", func(t *testing.T) {
-		require.NoError(t, set.SetSession("subagent.model", "p/child"))
-		got := resolveSubAgentModel(set, reg, st)
-		assert.Equal(t, "child", got.ID)
+		assert.Equal(t, "child", resolveRoleModel("p/child", reg, st).ID)
 	})
 
-	// unset falls back to the session's current model
-	t.Run("unset_inherits_session", func(t *testing.T) {
-		set2, _, _ := config.Load(config.Options{Workspace: t.TempDir()})
-		got := resolveSubAgentModel(set2, reg, st)
-		assert.Equal(t, "session", got.ID)
+	// empty, the default keyword and an unknown key all inherit the session model
+	t.Run("inherits_session", func(t *testing.T) {
+		for _, key := range []string{"", "default", "p/missing"} {
+			assert.Equal(t, "session", resolveRoleModel(key, reg, st).ID, key)
+		}
+	})
+}
+
+func TestRoleModelWarns(t *testing.T) {
+	// t.Setenv forbids t.Parallel, and a temp AJENT_HOME hides the real user config layer
+	t.Setenv(config.EnvHome, t.TempDir())
+
+	reg, _ := registry.NewRegistry(llmconfig.File{Providers: map[string]llmconfig.ProviderConfig{
+		"p": {Models: []llmconfig.ModelConfig{{ID: "child"}}},
+	}}, nil, registry.RegistryOptions{})
+	set, _, err := config.Load(config.Options{Workspace: t.TempDir(), Env: func(string) string { return "" }})
+	require.NoError(t, err)
+
+	// a resolvable key and an inheriting one warn nothing
+	t.Run("resolvable_silent", func(t *testing.T) {
+		require.NoError(t, set.SetSession("subagent.model", "p/child"))
+		require.NoError(t, set.SetSession("permissions.classifierModel", "default"))
+		assert.Empty(t, roleModelWarns(set, reg))
+	})
+
+	// an unresolvable key names itself, since it silently falls back
+	t.Run("unknown_key_warns", func(t *testing.T) {
+		require.NoError(t, set.SetSession("permissions.classifierModel", "p/missing"))
+		warns := roleModelWarns(set, reg)
+		require.Len(t, warns, 1)
+		assert.Contains(t, warns[0], "permissions.classifierModel")
+		assert.Contains(t, warns[0], "p/missing")
 	})
 }
 

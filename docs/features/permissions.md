@@ -97,9 +97,10 @@ The writable roots are the session directory and the system temp dir.
 
 ### The model classifier
 
-The auto modes delegate unverifiable calls to the session model with one-word
-verdicts: allow (no side effects), deny (any mutation), unsure. One prompt per
-call shape:
+The auto modes delegate unverifiable calls to a classifier model, the session
+model is used unless `permissions.classifierModel` sets another.
+
+Prompt per call shape:
 
 - bash under `auto`: judged read-only, network reads and file writes deny
 - bash under `auto+write`: judged against workspace rules naming the two roots.
@@ -111,8 +112,8 @@ call shape:
 
 The classifier never judges `write` or `edit`: outside auto+write's scope those
 prompt regardless of what the model thinks. Verdicts cache for the session keyed
-by exact call (tool, payload, working directory, rule set), so identical calls
-share one request and a verdict is usually in hand before a dialog would open.
+by exact call (tool, payload, working directory, rule set) and the classifier
+model, so identical calls can reuse a cached result.
 An allow auto-approves with a `Tool auto allowed` notice. A deny or an unsure
 (a garbled reply, a provider error) keeps the dialog open for a person. A reply
 that reads as refusal counts as one: "can't allow" never approves anything.

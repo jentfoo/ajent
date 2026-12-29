@@ -48,12 +48,14 @@ const classCacheMax = 500
 type ClassifierFn func(ctx context.Context, s Subject) Class
 
 // cachedClassifier wraps an uncached classifier with a session-scoped LRU keyed
-// by subject identity (tool + exact payload). Concurrent identical subjects share
-// one in-flight request, so batch prefetch and the dialogs it fronts never issue
-// duplicate model calls. unsure verdicts are never stored, being usually
-// transient (an abort, missing auth, an API error).
+// by subject identity (tool + exact payload) under the model fn runs on, so a
+// verdict banked under one classifier model never serves another. Concurrent
+// identical subjects share one in-flight request, so batch prefetch and the
+// dialogs it fronts never issue duplicate model calls. unsure verdicts are never
+// stored, being usually transient (an abort, missing auth, an API error).
 type cachedClassifier struct {
-	fn ClassifierFn
+	fn    ClassifierFn
+	model func() string // key of the model fn runs on, nil keys nothing
 
 	mu       sync.Mutex
 	max      int                       // cache cap, classCacheMax for production use
@@ -70,10 +72,19 @@ type inflightClass struct {
 }
 
 // newCachedClassifier builds a caching classifier over fn holding at most max
-// verdicts, classCacheMax in production.
-func newCachedClassifier(fn ClassifierFn, max int) *cachedClassifier {
-	return &cachedClassifier{fn: fn, max: max,
+// verdicts, classCacheMax in production, each keyed under model's current key.
+func newCachedClassifier(fn ClassifierFn, max int, model func() string) *cachedClassifier {
+	return &cachedClassifier{fn: fn, model: model, max: max,
 		vals: make(map[string]Class), inflight: make(map[string]*inflightClass)}
+}
+
+// cacheKey is s's verdict identity: its subject key under the current model.
+func (c *cachedClassifier) cacheKey(s Subject) string {
+	key := s.key()
+	if c.model != nil {
+		key = c.model() + "\x00" + key
+	}
+	return key
 }
 
 // Classify serves a cached verdict, joins an identical in-flight call, or leads
@@ -81,7 +92,7 @@ func newCachedClassifier(fn ClassifierFn, max int) *cachedClassifier {
 // (cancelled) leader retries while its own context lives, so a cancelled
 // predecessor never decides for a caller still waiting.
 func (c *cachedClassifier) Classify(ctx context.Context, s Subject) Class {
-	key := s.key()
+	key := c.cacheKey(s)
 	for ctx.Err() == nil { // keep joining while predecessors fail on dead contexts
 		c.mu.Lock()
 		if v, ok := c.vals[key]; ok {
@@ -129,7 +140,7 @@ func (c *cachedClassifier) peek(s Subject) (Class, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	v, ok := c.vals[s.key()]
+	v, ok := c.vals[c.cacheKey(s)]
 	return v, ok
 }
 

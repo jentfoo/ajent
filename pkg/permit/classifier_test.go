@@ -73,7 +73,7 @@ func TestCachedClassifier(t *testing.T) {
 
 	t.Run("hits_cache", func(t *testing.T) {
 		fn := &countingFn{verdict: ClassAllow}
-		c := newCachedClassifier(fn.call, classCacheMax)
+		c := newCachedClassifier(fn.call, classCacheMax, nil)
 
 		assert.Equal(t, ClassAllow, c.Classify(t.Context(), Subject{Name: "bash", Args: "stat a"}))
 		assert.Equal(t, 1, fn.count())
@@ -84,7 +84,7 @@ func TestCachedClassifier(t *testing.T) {
 
 	t.Run("peek", func(t *testing.T) {
 		fn := &countingFn{verdict: ClassAllow}
-		c := newCachedClassifier(fn.call, classCacheMax)
+		c := newCachedClassifier(fn.call, classCacheMax, nil)
 		s := Subject{Name: "bash", Args: "stat a"}
 
 		_, ok := c.peek(s)
@@ -101,7 +101,7 @@ func TestCachedClassifier(t *testing.T) {
 
 	t.Run("distinct_commands_miss", func(t *testing.T) {
 		fn := &countingFn{verdict: ClassDeny}
-		c := newCachedClassifier(fn.call, classCacheMax)
+		c := newCachedClassifier(fn.call, classCacheMax, nil)
 
 		_ = c.Classify(t.Context(), Subject{Name: "bash", Args: "a"})
 		_ = c.Classify(t.Context(), Subject{Name: "bash", Args: "b"}) // different subject misses
@@ -110,7 +110,7 @@ func TestCachedClassifier(t *testing.T) {
 
 	t.Run("separates_rule_sets", func(t *testing.T) {
 		fn := &countingFn{verdict: ClassDeny}
-		c := newCachedClassifier(fn.call, classCacheMax)
+		c := newCachedClassifier(fn.call, classCacheMax, nil)
 
 		_ = c.Classify(t.Context(), Subject{Name: "bash", Args: "rm f"})
 		assert.Equal(t, 1, fn.count())
@@ -119,6 +119,20 @@ func TestCachedClassifier(t *testing.T) {
 		assert.Equal(t, 2, fn.count())
 		_ = c.Classify(t.Context(), Subject{Name: "bash", Args: "rm f", AllowWrite: true})
 		assert.Equal(t, 2, fn.count()) // cached within its own rule set
+	})
+
+	t.Run("separates_models", func(t *testing.T) {
+		fn := &countingFn{verdict: ClassDeny}
+		model := "a"
+		c := newCachedClassifier(fn.call, classCacheMax, func() string { return model })
+		s := Subject{Name: "bash", Args: "rm f"}
+
+		_ = c.Classify(t.Context(), s)
+		model = "b" // a classifier switch: the same subject is judged again
+		_ = c.Classify(t.Context(), s)
+		assert.Equal(t, 2, fn.count())
+		_ = c.Classify(t.Context(), s)
+		assert.Equal(t, 2, fn.count()) // cached within its own model
 	})
 
 	t.Run("separates_elided_payloads", func(t *testing.T) {
@@ -134,7 +148,7 @@ func TestCachedClassifier(t *testing.T) {
 		assert.NotEqual(t, a.key(), b.key())
 
 		fn := &countingFn{verdict: ClassAllow}
-		c := newCachedClassifier(fn.call, classCacheMax)
+		c := newCachedClassifier(fn.call, classCacheMax, nil)
 		assert.Equal(t, ClassAllow, c.Classify(t.Context(), a))
 		assert.Equal(t, ClassAllow, c.Classify(t.Context(), b)) // judged fresh
 		assert.Equal(t, 2, fn.count())
@@ -144,7 +158,7 @@ func TestCachedClassifier(t *testing.T) {
 
 	t.Run("never_stores_unsure", func(t *testing.T) {
 		fn := &countingFn{verdict: ClassUnsure}
-		c := newCachedClassifier(fn.call, classCacheMax)
+		c := newCachedClassifier(fn.call, classCacheMax, nil)
 
 		_ = c.Classify(t.Context(), Subject{Name: "bash", Args: "stat a"})
 		assert.Equal(t, 1, fn.count())
@@ -160,7 +174,7 @@ func TestCachedClassifier(t *testing.T) {
 
 	t.Run("joins_concurrent_callers", func(t *testing.T) {
 		fn := &gatedFn{release: make(chan struct{}), verdict: ClassAllow}
-		c := newCachedClassifier(fn.call, classCacheMax)
+		c := newCachedClassifier(fn.call, classCacheMax, nil)
 
 		const callers = 4
 		res := make(chan Class, callers)
@@ -180,7 +194,7 @@ func TestCachedClassifier(t *testing.T) {
 
 	t.Run("cancelled_joiner_takes_unsure", func(t *testing.T) {
 		fn := &gatedFn{release: make(chan struct{}), verdict: ClassAllow}
-		c := newCachedClassifier(fn.call, classCacheMax)
+		c := newCachedClassifier(fn.call, classCacheMax, nil)
 		subj := Subject{Name: "bash", Args: "rm f"}
 
 		go func() { c.Classify(t.Context(), subj) }() // the leader
@@ -202,7 +216,7 @@ func TestCachedClassifier(t *testing.T) {
 	t.Run("retries_after_failed_leader", func(t *testing.T) {
 		// the first call answers unsure (a cancelled leader), so the retry gets allow
 		fn := &gatedFn{release: make(chan struct{}), verdict: ClassAllow, fails: 1}
-		c := newCachedClassifier(fn.call, classCacheMax)
+		c := newCachedClassifier(fn.call, classCacheMax, nil)
 		subj := Subject{Name: "bash", Args: "rm f"}
 
 		res := make(chan Class, 2)
@@ -221,7 +235,7 @@ func TestCachedClassifier(t *testing.T) {
 
 	t.Run("evicts_least_recently_used", func(t *testing.T) {
 		fn := &countingFn{verdict: ClassDeny}
-		c := newCachedClassifier(fn.call, 2)
+		c := newCachedClassifier(fn.call, 2, nil)
 
 		// fill the cache to its cap
 		_ = c.Classify(t.Context(), Subject{Name: "bash", Args: "a"})

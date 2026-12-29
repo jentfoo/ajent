@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/tui"
 )
 
@@ -220,21 +221,35 @@ func floatRow(name, key string, min, max float64) settingsRow {
 		edit:   edit}
 }
 
-// modelRow builds a row editing a model reference key through the model picker.
-func modelRow(name, key string) settingsRow {
-	render := func(c Console) (string, string) { return name, detailOrDefault(c, key) }
+// roleModelRow builds a row editing a role model key (sub-agent, classifier)
+// through the picker, whose leading row returns the role to the session model.
+func roleModelRow(name, key string) settingsRow {
 	edit := func(ctx context.Context, c Console) ([]settingChange, error) {
 		raw, _, _ := c.Settings().Explain(key)
 		var cur string
 		_ = json.Unmarshal(raw, &cur)
-		m, err := PickModel(ctx, c, labelModel, cur, tui.PickOptions{})
+		pick, err := pickRoleModel(ctx, c, name, cur)
 		if err != nil {
 			return nil, err
 		}
-		_ = c.SetSessionSetting(key, m.Key())
-		return []settingChange{{key: key, value: m.Key()}}, nil
+		_ = c.SetSessionSetting(key, pick)
+		return []settingChange{{key: key, value: pick}}, nil
 	}
-	return settingsRow{name: name, render: render, edit: edit}
+	return settingsRow{name: name,
+		render: func(c Console) (string, string) { return name, roleModelDetail(c, key) },
+		edit:   edit}
+}
+
+// roleModelDetail renders a role model row: the configured key, or the session
+// model an empty or "default" key resolves to.
+func roleModelDetail(c Console, key string) string {
+	raw, src, ok := c.Settings().Explain(key)
+	var cur string
+	_ = json.Unmarshal(raw, &cur)
+	if ok && !config.ModelInherits(cur) {
+		return fmt.Sprintf("%s  (%s)", cur, orDefault(src))
+	}
+	return "session: " + c.Models().Active().Key() + "  (" + orDefault(src) + ")"
 }
 
 // allRows returns the settings menu in display order.
@@ -250,7 +265,8 @@ func allRows() []settingsRow {
 		intRow("Compaction verbatim steps", "compaction.minSteps", 1, 8),
 		floatRow("Compaction verbatim size", "compaction.verbatimFraction", 0.01, 0.5),
 		enumRow("Permissions mode", "permissions.mode", permissionModes),
-		modelRow("Sub-agent model", "subagent.model"),
+		roleModelRow("Permission classifier model", "permissions.classifierModel"),
+		roleModelRow("Sub-agent model", "subagent.model"),
 		intRow("Sub-agent concurrency", "subagent.maxConcurrent", 1, 64),
 		intRow("Sub-agent step limit", "subagent.maxSteps", 0, 10000),
 		{name: "Block images", render: detailRow("Block images", "images.block"), edit: editImagesBlock},

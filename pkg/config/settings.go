@@ -83,7 +83,9 @@ type Compaction struct {
 
 // Subagent configures research sub-agents.
 type Subagent struct {
-	Model string `json:"model,omitempty"` // llm model key, empty inherits the session model
+	// Model is the model key children run on. Empty or "default" inherits the
+	// session model (ModelInherits), so a /model switch moves children too.
+	Model string `json:"model,omitempty"`
 	// MaxConcurrent and MaxSteps are startup-only: an override reaches a later
 	// run (/reload reports it), never the live manager.
 	MaxConcurrent int `json:"maxConcurrent,omitempty"`
@@ -137,9 +139,21 @@ type Permissions struct {
 	// HeadlessMode is the one-shot (-p, piped) barrier mode, defaulting to
 	// auto+write. Interactive and headless sessions gate so differently that one
 	// key serving both reads wrong, so mode stays interactive-only.
-	HeadlessMode   string   `json:"headlessMode,omitempty"`
-	SafeCommands   []string `json:"safeCommands,omitzero"`   // exact tool names / bash lines auto-allowed as read-only
-	DeniedCommands []string `json:"deniedCommands,omitzero"` // exact tool names / bash lines always denied, never prompted
+	HeadlessMode string `json:"headlessMode,omitempty"`
+	// ClassifierModel keys the model judging auto and auto+write calls. Empty or
+	// "default" inherits the session model (ModelInherits).
+	ClassifierModel string   `json:"classifierModel,omitempty"`
+	SafeCommands    []string `json:"safeCommands,omitzero"`   // exact tool names / bash lines auto-allowed as read-only
+	DeniedCommands  []string `json:"deniedCommands,omitzero"` // exact tool names / bash lines always denied, never prompted
+}
+
+// modelInheritKey is the keyword a role model key takes in place of empty.
+const modelInheritKey = "default"
+
+// ModelInherits reports whether a role model key (subagent.model,
+// permissions.classifierModel) means the session model: empty or "default".
+func ModelInherits(key string) bool {
+	return key == "" || key == modelInheritKey
 }
 
 // defaultsJSON is layer one, the compiled-in configuration. Keeping it a JSON

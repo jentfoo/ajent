@@ -210,6 +210,10 @@ func Driver(term *tui.UI, set *config.Set, reg *registry.Registry, thresholds co
 		ui.Notify("tools disabled: "+terr.Error(), tui.LevelWarn)
 	}
 	hub.setToolsRegistry(toolsReg)
+	// a role model the registry cannot resolve names itself, since it silently falls back
+	for _, w := range roleModelWarns(set, reg) {
+		ui.Notify(w, tui.LevelWarn)
+	}
 	// a configured enabled set replaces the built-in default (read/write/edit/bash),
 	// so find/grep/ls come on when config.json lists them.
 	if toolsReg != nil && len(set.Settings().Tools.Enabled) > 0 {
@@ -335,7 +339,7 @@ func Driver(term *tui.UI, set *config.Set, reg *registry.Registry, thresholds co
 		var tally subagent.Tally
 		sag = subagent.New(subagent.Options{
 			Provider: func(m llm.Model) (llm.Provider, error) { return providers.ProviderFor(m) },
-			Model:    func() llm.Model { return resolveSubAgentModel(set, reg, st) },
+			Model:    func() llm.Model { return resolveRoleModel(set.Settings().Subagent.Model, reg, st) },
 			Reasoning: func() llm.ReasoningConfig {
 				return st.Reasoning
 			},
@@ -466,7 +470,8 @@ func Driver(term *tui.UI, set *config.Set, reg *registry.Registry, thresholds co
 		bd := barrierOptions{
 			reg:         toolsReg,
 			providerFor: providers.ProviderFor,
-			model:       func() llm.Model { return st.Model },
+			model:       func() llm.Model { return resolveRoleModel(set.Settings().Permissions.ClassifierModel, reg, st) },
+			spend:       func(key string, u llm.Usage) { st.Tokens.Spend(key, u) },
 			session:     sessionHint(rec),
 			notify:      func(msg string, level agent.Level) { ui.Notify(msg, tui.Level(level)) },
 			safe:        set.Settings().Permissions.SafeCommands,
@@ -1003,16 +1008,35 @@ func (s subagentSink) TurnEnd(r agent.TurnResult) {
 	}
 }
 
-// resolveSubAgentModel is the model a child agent runs on: the configured
-// subagent model when it resolves, else the session's. Its compaction point
-// resolves where the child ledger rebases, through the CompactAt option.
-func resolveSubAgentModel(set *config.Set, reg *registry.Registry, st *agent.State) llm.Model {
-	if m := set.Settings().Subagent.Model; m != "" {
-		if r, err := reg.Resolve(m); err == nil {
+// resolveRoleModel is the model a role runs on, a sub-agent child or the
+// permission classifier: its configured key when that resolves, else the
+// session's. An empty or "default" key always inherits.
+func resolveRoleModel(key string, reg *registry.Registry, st *agent.State) llm.Model {
+	if !config.ModelInherits(key) {
+		if r, err := reg.Resolve(key); err == nil {
 			return r
 		}
 	}
 	return st.Model
+}
+
+// roleModelWarns names every configured role model the registry cannot resolve.
+// Each falls back to the session model, so a typo must not pass silently.
+func roleModelWarns(set *config.Set, reg *registry.Registry) []string {
+	s := set.Settings()
+	var out []string
+	for _, role := range []struct{ key, name string }{
+		{"subagent.model", s.Subagent.Model},
+		{"permissions.classifierModel", s.Permissions.ClassifierModel},
+	} {
+		if config.ModelInherits(role.name) {
+			continue
+		}
+		if _, err := reg.Resolve(role.name); err != nil {
+			out = append(out, fmt.Sprintf("%s: model %q unavailable, using the session model: %v", role.key, role.name, err))
+		}
+	}
+	return out
 }
 
 // subagentPollWait resolves subagent.maxPollWait for the manager's poll

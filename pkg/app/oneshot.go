@@ -172,7 +172,7 @@ func RunHeadless(o HeadlessOptions) int {
 	var ag *agent.Agent
 	sag := subagent.New(subagent.Options{
 		Provider:            providerFor,
-		Model:               func() llm.Model { return resolveSubAgentModel(o.Set, o.Reg, st) },
+		Model:               func() llm.Model { return resolveRoleModel(o.Set.Settings().Subagent.Model, o.Reg, st) },
 		Reasoning:           func() llm.ReasoningConfig { return st.Reasoning },
 		Parent:              func() *tokens.Accounting { return st.Tokens },
 		Tools:               childToolSource{reg: toolsReg},
@@ -212,6 +212,9 @@ func RunHeadless(o HeadlessOptions) int {
 	}
 	for _, w := range mwarns {
 		notify("mcp: "+w, agent.LevelWarn)
+	}
+	for _, w := range roleModelWarns(o.Set, o.Reg) {
+		notify(w, agent.LevelWarn)
 	}
 	if merr == nil && o.Scope != ToolScopeNone {
 		// the none scope offers no tools, so no server is worth spawning
@@ -262,7 +265,8 @@ func RunHeadless(o HeadlessOptions) int {
 	bd := barrierOptions{
 		reg:         toolsReg,
 		providerFor: providerFor,
-		model:       func() llm.Model { return st.Model },
+		model:       func() llm.Model { return resolveRoleModel(o.Set.Settings().Permissions.ClassifierModel, o.Reg, st) },
+		spend:       func(key string, u llm.Usage) { st.Tokens.Spend(key, u) },
 		session:     sessionHint(rec),
 		notify:      notify,
 		safe:        o.Set.Settings().Permissions.SafeCommands,

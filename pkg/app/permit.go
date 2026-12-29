@@ -59,11 +59,14 @@ func toolSchema(reg *tools.Registry) func(name string) (llm.ToolSchema, bool) {
 type barrierOptions struct {
 	reg         *tools.Registry
 	providerFor func(llm.Model) (llm.Provider, error)
-	model       func() llm.Model
-	session     string
-	notify      func(msg string, level agent.Level)
-	safe        []string
-	denied      []string
+	// model resolves the classifier's model per call, so a /settings change
+	// or a /model switch under an inheriting key reaches the next gated call.
+	model   func() llm.Model
+	spend   func(string, llm.Usage) // bills classifier usage by model key, nil skips it
+	session string
+	notify  func(msg string, level agent.Level)
+	safe    []string
+	denied  []string
 }
 
 // options returns the decision inputs both front ends share: classifier,
@@ -73,11 +76,13 @@ func (d barrierOptions) options(o permit.Options) permit.Options {
 	o.Classifier = classifierAdapter{
 		providerFor: d.providerFor,
 		model:       d.model,
+		spend:       d.spend,
 		schema:      toolSchema(d.reg),
 		cwd:         config.Cwd(),
 		tmp:         os.TempDir(),
 		session:     d.session,
 	}.Classify
+	o.ClassifierModel = func() string { return d.model().Key() }
 	o.WriteRoots = []string{config.Cwd(), os.TempDir()}
 	o.SafeCommands = d.safe
 	o.DeniedCommands = d.denied
@@ -106,6 +111,7 @@ func wireBatchHooks(opts *agent.Options, sag *subagent.Manager, b *permit.Barrie
 type classifierAdapter struct {
 	providerFor func(llm.Model) (llm.Provider, error)
 	model       func() llm.Model
+	spend       func(string, llm.Usage)
 	schema      func(name string) (llm.ToolSchema, bool) // MCP tool metadata lookup
 	cwd         string
 	tmp         string
@@ -150,7 +156,10 @@ func (a classifierAdapter) Classify(ctx context.Context, s permit.Subject) permi
 		SessionID: a.session,
 	}
 	req.Reasoning = llm.ReasoningConfig{Level: llm.ClampLevel(m, llm.LevelOff)}
-	out, _, serr := llm.CompleteText(ctx, p, req)
+	out, usage, serr := llm.CompleteText(ctx, p, req)
+	if a.spend != nil {
+		a.spend(m.Key(), usage) // bill-only, as compaction does, whatever the verdict
+	}
 	if serr != nil {
 		return permit.ClassUnsure
 	}

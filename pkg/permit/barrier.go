@@ -82,11 +82,14 @@ type Dialogs struct {
 // Grants pre-populate the session-allow memory and survive the mode changes
 // that clear earned grants.
 type Options struct {
-	Mode            Mode // starting gate, ignored unless ModeSet
-	ModeSet         bool // whether Mode overrides the default
-	Grants          []string
-	Dialogs         *Dialogs                   // approval UI, nil meaning unattended
-	Classifier      ClassifierFn               // required: auto-mode verdicts for every gated call
+	Mode       Mode // starting gate, ignored unless ModeSet
+	ModeSet    bool // whether Mode overrides the default
+	Grants     []string
+	Dialogs    *Dialogs     // approval UI, nil meaning unattended
+	Classifier ClassifierFn // required: auto-mode verdicts for every gated call
+	// ClassifierModel keys the model Classifier runs on, so a verdict banked
+	// under one model never serves another after a switch. Nil ignores it.
+	ClassifierModel func() string
 	Notice          func(string)               // required: transient status notices
 	DryRun          func(agent.ToolCall) error // required: registry-backed edit dry run
 	SafeCommands    []string                   // exact tool names or bash lines skipping the prompt
@@ -110,7 +113,7 @@ func NewBarrier(ro func(string) bool, o Options) *Barrier {
 		ro:              ro,
 		grants:          o.Grants,
 		dialogs:         o.Dialogs,
-		classifier:      newCachedClassifier(o.Classifier, classCacheMax),
+		classifier:      newCachedClassifier(o.Classifier, classCacheMax, o.ClassifierModel),
 		notice:          o.Notice,
 		onModeChange:    o.OnModeChange,
 		dryRun:          o.DryRun,

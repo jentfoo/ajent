@@ -46,9 +46,10 @@ Every scalar key binds mechanically from its dotted path, preserving case:
 - slice keys (`tools.enabled`, `safeCommands`, the keymap lists) have no binding
 - an unparseable number or boolean warns and keeps the lower layer's value, it
   never fails startup
-- one key also binds a documented alias: `agent.systemPrompt` answers to both
-  `AJENT_AGENT_SYSTEMPROMPT` (mechanical) and `AJENT_AGENT_SYSTEM_PROMPT`. When
-  both are set the mechanical spelling wins
+- two keys also bind a documented alias: `agent.systemPrompt` answers to both
+  `AJENT_AGENT_SYSTEMPROMPT` (mechanical) and `AJENT_AGENT_SYSTEM_PROMPT`, and
+  `permissions.classifierModel` to both `AJENT_PERMISSIONS_CLASSIFIERMODEL` and
+  `AJENT_PERMISSIONS_CLASSIFIER_MODEL`. When both are set the mechanical spelling wins
 
 An env var outranks every config file, and a flag outranks an env var. To try a
 value for one run, env is usually what you want (`AJENT_TOOLS_DIFFECHO=never ajent`).
@@ -64,6 +65,13 @@ registry resolves. A `/model` change writes your most recent choice to the user
 layer, so it survives restarts. A value pinned in project config (or an
 `-m` flag) still outranks that write, and a failed save only warns rather than
 undoing your choice.
+
+Two functions run on models of their own: `subagent.model` for sub-agent children
+and `permissions.classifierModel` for the permission classifier. Each takes any
+known model key, and an empty value or `default` means the session model, so
+a `/model` switch carries a helper along until you pin it. A key the registry
+cannot resolve warns at start and at `/reload` and falls back to the session
+model.
 
 | Key | Default | Env binding |
 |---|---|---|
@@ -143,6 +151,7 @@ tool's default below:
 |---|---|---|
 | `permissions.mode` | `allow-read` | `AJENT_PERMISSIONS_MODE` |
 | `permissions.headlessMode` | `auto+write` when unset | `AJENT_PERMISSIONS_HEADLESSMODE` |
+| `permissions.classifierModel` | empty, the session model | `AJENT_PERMISSIONS_CLASSIFIERMODEL`, also `AJENT_PERMISSIONS_CLASSIFIER_MODEL` |
 | `permissions.safeCommands` | empty | none (slice) |
 | `permissions.deniedCommands` | empty | none (slice) |
 
@@ -152,6 +161,8 @@ tool's default below:
 `headlessMode` is the one-shot (`-p`, piped) barrier mode, kept separate from
 `mode` because unattended sessions gate so differently. Interactive runs never
 read it, and a scope flag beats both it and the default.
+
+`classifierModel` names the model judging calls under `auto` and `auto+write`.
 
 `safeCommands` lists extra auto-run entries. `deniedCommands` refuses its
 entries without prompting in every mode, allow-all included, and may name core
@@ -179,13 +190,13 @@ attempt could not reduce the session.
 
 | Key | Default | Env binding |
 |---|---|---|
-| `subagent.model` | empty, inherits the session model | `AJENT_SUBAGENT_MODEL` |
+| `subagent.model` | empty, the session model | `AJENT_SUBAGENT_MODEL` |
 | `subagent.maxConcurrent` | 8 | `AJENT_SUBAGENT_MAXCONCURRENT` |
 | `subagent.maxPollWait` | `"10m"` | `AJENT_SUBAGENT_MAXPOLLWAIT` |
 | `subagent.maxSteps` | 200 | `AJENT_SUBAGENT_MAXSTEPS` |
 
-`model` runs children on a different model key, resolved through the registry
-like any other. `maxConcurrent` caps parallel jobs with the rest queued in
+`model` pins children to a model of their own, else they follow the session
+model. `maxConcurrent` caps parallel jobs with the rest queued in
 order, `maxPollWait` is how long one `agent_poll` blocks before reporting the
 job still running (like `"20m"` or `"90s"`, a bad value warns and keeps the
 default), and `maxSteps`
@@ -278,8 +289,8 @@ concurrency, step and poll caps, UI render/color/keymap setup,
 any of these that changed instead of applying them. `disableUpdateCheck` also
 reads once at startup, but it gates only the update probe, so an edit has
 nothing to restart into and a reload has nothing to report. A reload adopts
-everything else live: model, reasoning rows, compaction bounds, permission
-mode, theme and image blocking.
+everything else live: model, the sub-agent and classifier models, reasoning
+rows, compaction bounds, permission mode, theme and image blocking.
 The one further exception is `tools.enabled`, which a reload deliberately skips:
 it never enables a tool or disables a live one, toggles stay with `/tools`.
 

@@ -453,7 +453,8 @@ checkpoint must keep.
 All three prompts live in **`pkg/permit`** (`ClassifierSystem`,
 `MCPClassifierSystem`, `WorkspaceClassifierSystem`), the package that owns
 classification and its verdict cache. A call
-is classified with one fresh-context request to the session's current model
+is classified with one fresh-context request to the classifier model,
+`permissions.classifierModel` when it names one, else the session's current model
 (never the session history), and the verdict never enters the session. All three
 ask the same question (may this run unattended?) for the same one-word answer:
 `allow`, `deny` or `unsure`. One vocabulary means one normaliser and no
@@ -473,7 +474,8 @@ never fails open either.
 Caching and single-flighting live below the prompt in `pkg/permit`, and unsure
 verdicts are never cached. One rule reaches up here: elided arguments carry a
 digest of the full text in the cache key, so two calls sharing one rendering
-never share a verdict.
+never share a verdict, and every verdict is keyed under the classifier model,
+so a model switch judges afresh.
 
 The modes differ in what they classify and by which rule set. **`auto`** judges
 unverifiable bash commands plus MCP/extension tool calls, sending the model the

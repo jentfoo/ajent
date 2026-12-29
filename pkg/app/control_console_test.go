@@ -421,6 +421,27 @@ func TestControlSettings(t *testing.T) {
 		assert.NotContains(t, settingEntries(t, rig), keyPermissionMode)
 	})
 
+	// a role model row takes "" to inherit and a null to reset, each recorded
+	t.Run("set_role_model_inherit_and_reset", func(t *testing.T) {
+		const key = "permissions.classifierModel"
+		rp := c.call("r1", ctl.MethodSettingsSet, map[string]any{"key": key, "value": "beta"})
+		require.Nil(t, rp.Error)
+		assert.JSONEq(t, `"beta"`, string(settingEntries(t, rig)[key]))
+
+		rp = c.call("r2", ctl.MethodSettingsSet, map[string]any{"key": key, "value": ""})
+		require.Nil(t, rp.Error)
+		var res ctl.SettingsSetResult
+		require.NoError(t, rp.DecodeResult(&res))
+		assert.JSONEq(t, `""`, string(res.Row.Value))
+		assert.JSONEq(t, `""`, string(settingEntries(t, rig)[key]))
+
+		rp = c.call("r3", ctl.MethodSettingsSet, map[string]any{"key": key, "value": nil})
+		require.Nil(t, rp.Error)
+		assert.JSONEq(t, "null", string(settingEntries(t, rig)[key]))
+		_, _, ok := console.set.Explain(key)
+		assert.False(t, ok) // the override is gone, the lower layers apply
+	})
+
 	// the row read copies live fields under the state lane, race-clean against
 	// a concurrent model.set
 	t.Run("get_races_model_set", func(t *testing.T) {

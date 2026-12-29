@@ -419,33 +419,50 @@ func TestEnumRow(t *testing.T) {
 	})
 }
 
-func TestModelRow(t *testing.T) {
+func TestRoleModelRow(t *testing.T) {
 	t.Parallel()
 
-	// a pick records the sub-agent model under its own key
-	t.Run("picks_and_records_subagent_key", func(t *testing.T) {
+	// the picker leads with the session row, pre-selected on the current key
+	t.Run("session_row_first", func(t *testing.T) {
 		c := newFakeConsole(t)
-		r := modelRow("Sub-agent model", "subagent.model")
-
-		// picker returns beta (index 1), and the row records it under its own key
-		c.picks = []fakePick{{result: 1}}
-		changes, err := r.edit(t.Context(), c)
+		require.NoError(t, c.settings.SetSession("subagent.model", "test/beta"))
+		c.picks = []fakePick{{result: 2}}
+		changes, err := roleModelRow("Sub-agent model", "subagent.model").edit(t.Context(), c)
 		require.NoError(t, err)
-		assert.Equal(t, "subagent.model", changes[0].key)
-		assert.Equal(t, "test/beta", changes[0].value)
+		assert.Equal(t, settingChange{key: "subagent.model", value: "test/beta"}, changes[0])
+		require.Len(t, c.pickItems, 1)
+		assert.Equal(t, inheritModelLabel, c.pickItems[0][0].Label)
+		assert.Equal(t, 2, c.pickOpts[0].Initial)
+	})
 
-		raw, srcName, ok := c.settings.Explain("subagent.model")
+	// an inheriting key pre-selects the session row, whose pick stores ""
+	t.Run("session_row_inherits", func(t *testing.T) {
+		c := newFakeConsole(t)
+		require.NoError(t, c.settings.SetSession("subagent.model", "default"))
+		c.picks = []fakePick{{result: 0}}
+		changes, err := roleModelRow("Sub-agent model", "subagent.model").edit(t.Context(), c)
+		require.NoError(t, err)
+		assert.Equal(t, settingChange{key: "subagent.model", value: ""}, changes[0])
+		assert.Equal(t, 0, c.pickOpts[0].Initial)
+		raw, src, ok := c.settings.Explain("subagent.model")
 		require.True(t, ok)
-		assert.Equal(t, `"test/beta"`, string(raw))
-		assert.Equal(t, "session", srcName)
+		assert.Equal(t, `""`, string(raw))
+		assert.Equal(t, "session", src)
+	})
+
+	// the detail names the configured key, or the session model it inherits
+	t.Run("render", func(t *testing.T) {
+		c := newFakeConsole(t)
+		_, detail := roleModelRow("Sub-agent model", "subagent.model").render(c)
+		assert.Equal(t, "session: test/alpha  (default)", detail)
+		require.NoError(t, c.settings.SetSession("subagent.model", "test/beta"))
+		_, detail = roleModelRow("Sub-agent model", "subagent.model").render(c)
+		assert.Equal(t, "test/beta  (session)", detail)
 	})
 
 	t.Run("cancelled_returns_err", func(t *testing.T) {
 		c := newFakeConsole(t)
-		r := modelRow("Sub-agent model", "subagent.model")
-
-		// no queued pick: ErrCancelled, nothing recorded
-		changes, err := r.edit(t.Context(), c)
+		changes, err := roleModelRow("Sub-agent model", "subagent.model").edit(t.Context(), c)
 		require.ErrorIs(t, err, tui.ErrCancelled)
 		assert.Empty(t, changes)
 	})

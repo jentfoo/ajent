@@ -113,3 +113,14 @@ func TestUIColorLayers(t *testing.T) {
 		assert.Equal(t, "user", src)
 	})
 }
+
+func TestModelInherits(t *testing.T) {
+	t.Parallel()
+
+	for _, key := range []string{"", "default"} {
+		assert.True(t, ModelInherits(key), key)
+	}
+	for _, key := range []string{"p/m", "Default", "defaults"} {
+		assert.False(t, ModelInherits(key), key)
+	}
+}

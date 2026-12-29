@@ -45,7 +45,8 @@ func EnvLayer(env func(string) string) (Layer, []string) {
 // envAliases pins documented spellings that differ from the mechanical
 // derivation; the mechanical name keeps binding and takes precedence.
 var envAliases = map[string]string{
-	"agent.systemPrompt": "AJENT_AGENT_SYSTEM_PROMPT",
+	"agent.systemPrompt":          "AJENT_AGENT_SYSTEM_PROMPT",
+	"permissions.classifierModel": "AJENT_PERMISSIONS_CLASSIFIER_MODEL",
 }
 
 // leafPath is one scalar schema key and its Go kind.

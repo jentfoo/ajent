@@ -118,7 +118,7 @@ until shutdown).
 Each job builds a fresh agent:
 
 - **State:** `agent.State{Model, Reasoning, HideThinking, Tokens}`. Model is
-  `subagent.model` resolved through the registry when set (at spawn, so
+  `subagent.model` resolved through the registry when it names a model (at spawn, so
   `/settings` applies to the next job), else inherited from the session.
   Reasoning and the thinking-visibility gate are likewise inherited verbatim,
   because a user who dialled them down meant it. The child ledger's compaction

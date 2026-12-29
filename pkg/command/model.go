@@ -27,13 +27,16 @@ func modelCommand(ctx context.Context, arg string, c Console) error {
 	return nil
 }
 
+// errNoModels reports an empty registry to a picker caller.
+var errNoModels = errors.New("no models configured; add some to ~/.ajent/" + config.ModelsFileName)
+
 // applyModel resolves arg by name, or opens the picker when empty, and applies
 // it via Console.SetModel. It returns the picked model and whether it differs
 // from the previously active one, so callers persist what the user chose even
 // when the switch is queued behind a running turn.
 func applyModel(ctx context.Context, arg string, c Console) (llm.Model, bool, error) {
 	if len(c.Models().Models()) == 0 {
-		c.Notify("no models configured; add some to ~/.ajent/"+config.ModelsFileName, levelWarn)
+		c.Notify(errNoModels.Error(), levelWarn)
 		return llm.Model{}, false, nil
 	}
 	var m llm.Model
@@ -65,6 +68,19 @@ func applyModel(ctx context.Context, arg string, c Console) (llm.Model, bool, er
 	return m, m.Key() != prev, nil
 }
 
+// modelItems renders registry models as picker rows.
+func modelItems(models []llm.Model) []tui.PickItem {
+	items := make([]tui.PickItem, len(models))
+	for i, mod := range models {
+		items[i] = tui.PickItem{
+			Label:  mod.Key(),
+			Detail: modelDetail(mod),
+			Terms:  append([]string{mod.Name}, mod.Aliases...),
+		}
+	}
+	return items
+}
+
 // PickModel opens the model picker under title and returns the chosen model
 // without touching the session. Callers apply it. current pre-selects a row by
 // key (empty for none). opts tune the pick, e.g. Silent when the caller will
@@ -73,30 +89,48 @@ func PickModel(ctx context.Context, c Console, title, current string, opts tui.P
 	models := c.Models().Models()
 	var m llm.Model
 	if len(models) == 0 {
-		return m, errors.New("no models configured; add some to ~/.ajent/" + config.ModelsFileName)
+		return m, errNoModels
 	}
-	items := make([]tui.PickItem, len(models))
-	activeKey := current
 	var initial int
-	for i, mod := range models {
-		if activeKey != "" && mod.Key() == activeKey {
-			initial = i
-		}
-		items[i] = tui.PickItem{
-			Label:  mod.Key(),
-			Detail: modelDetail(mod),
-			Terms:  append([]string{mod.Name}, mod.Aliases...),
-		}
+	if current != "" { // pre-select the current model so the picker shows where it sits
+		initial = max(slices.IndexFunc(models, func(mod llm.Model) bool { return mod.Key() == current }), 0)
 	}
 	opts.Placeholder = filterPlaceholder // keep the default filter hint unless overridden
 	if opts.Initial == 0 {
 		opts.Initial = initial
 	}
-	picked, err := c.Pick(ctx, title, items, opts)
+	picked, err := c.Pick(ctx, title, modelItems(models), opts)
 	if err != nil {
 		return m, err
 	}
 	return models[picked], nil
+}
+
+// inheritModelLabel is the picker row returning a role to the session model.
+const inheritModelLabel = "Session model (default)"
+
+// pickRoleModel opens the picker over the session model and every registry
+// model, returning the chosen key, "" for the session model. current
+// pre-selects a row by key, empty or "default" the session row.
+func pickRoleModel(ctx context.Context, c Console, title, current string) (string, error) {
+	models := c.Models().Models()
+	if len(models) == 0 {
+		return "", errNoModels
+	}
+	inherit := tui.PickItem{Label: inheritModelLabel, Terms: []string{"default", "inherit"}}
+	items := append([]tui.PickItem{inherit}, modelItems(models)...)
+	var initial int
+	if !config.ModelInherits(current) { // a key the registry no longer lists lands on the session row
+		initial = slices.IndexFunc(models, func(mod llm.Model) bool { return mod.Key() == current }) + 1
+	}
+	picked, err := c.Pick(ctx, title, items, tui.PickOptions{Initial: initial, Placeholder: filterPlaceholder})
+	if err != nil {
+		return "", err
+	}
+	if picked == 0 {
+		return "", nil
+	}
+	return models[picked-1].Key(), nil
 }
 
 // modelCompletion returns model keys and aliases for /model argument completion.

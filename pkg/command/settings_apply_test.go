@@ -48,7 +48,7 @@ func TestSettingRows(t *testing.T) {
 			"model", "reasoning.level", "reasoning.retain", "reasoning.hide",
 			"tools.enabled", "compaction.auto", "compaction.threshold",
 			"compaction.minSteps", "compaction.verbatimFraction", "permissions.mode",
-			"subagent.model", "subagent.maxConcurrent", "subagent.maxSteps",
+			"permissions.classifierModel", "subagent.model", "subagent.maxConcurrent", "subagent.maxSteps",
 			"images.block", "tools.limits.bash.lines", "tools.limits.bash.bytes",
 			"tools.limits.read.lines", "tools.limits.read.bytes",
 		}, keys)
@@ -101,6 +101,16 @@ func TestSettingRows(t *testing.T) {
 		level := rowByKey(t, rows, "reasoning.level")
 		assert.False(t, level.Editable)
 		assert.Equal(t, "only one level for this model", level.Reason)
+	})
+
+	// a role model row set to "" reports the inherit value with its session source
+	t.Run("role_row_reports_inherit", func(t *testing.T) {
+		c := newFakeConsole(t)
+		assert.Nil(t, rowByKey(t, SettingRows(c), "permissions.classifierModel").Value)
+		require.NoError(t, c.settings.SetSession("permissions.classifierModel", ""))
+		row := rowByKey(t, SettingRows(c), "permissions.classifierModel")
+		assert.JSONEq(t, `""`, string(row.Value))
+		assert.Equal(t, "session", row.Source)
 	})
 }
 
@@ -190,7 +200,7 @@ func TestSetSetting(t *testing.T) {
 		assert.ElementsMatch(t, []string{"test/alpha", "test/beta"}, amb.Candidates)
 	})
 
-	t.Run("subagent_model_must_resolve", func(t *testing.T) {
+	t.Run("role_model_must_resolve", func(t *testing.T) {
 		c := newFakeConsole(t)
 		_, err := SetSetting(c, "subagent.model", json.RawMessage(`"beta"`), "")
 		require.NoError(t, err)
@@ -198,6 +208,43 @@ func TestSetSetting(t *testing.T) {
 		_, err = SetSetting(c, "subagent.model", json.RawMessage(`"missing"`), "")
 		require.ErrorIs(t, err, llm.ErrUnknownModel)
 		assert.NotContains(t, c.settings.SessionOverrides(), "subagent.model.missing")
+	})
+
+	// "" and "default" both return a role to the session model, "" being the stored form
+	t.Run("role_model_inherits", func(t *testing.T) {
+		c := newFakeConsole(t)
+		for _, raw := range []string{`""`, `"default"`} {
+			_, err := SetSetting(c, "permissions.classifierModel", json.RawMessage(raw), "")
+			require.NoError(t, err, raw)
+			value, src, ok := c.settings.Explain("permissions.classifierModel")
+			require.True(t, ok)
+			assert.JSONEq(t, `""`, string(value))
+			assert.Equal(t, "session", src)
+		}
+	})
+
+	// a null drops the override so the lower layers apply, and never persists
+	t.Run("role_model_null_resets", func(t *testing.T) {
+		c := newFakeConsole(t)
+		_, err := SetSetting(c, "subagent.model", json.RawMessage(`"beta"`), "")
+		require.NoError(t, err)
+
+		_, err = SetSetting(c, "subagent.model", json.RawMessage(`null`), "")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"subagent.model"}, c.resets)
+		assert.NotContains(t, c.settings.SessionOverrides(), "subagent.model")
+
+		_, err = SetSetting(c, "subagent.model", json.RawMessage(`null`), "user")
+		require.ErrorContains(t, err, "persist needs a value")
+	})
+
+	// the primary model row still refuses every inherit form
+	t.Run("model_inherit_rejected", func(t *testing.T) {
+		c := newFakeConsole(t)
+		for _, raw := range []string{`""`, `"default"`, `null`} {
+			_, err := SetSetting(c, "model", json.RawMessage(raw), "")
+			require.Error(t, err, raw)
+		}
 	})
 
 	t.Run("reasoning_fields_apply_live", func(t *testing.T) {

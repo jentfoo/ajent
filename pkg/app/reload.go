@@ -197,6 +197,9 @@ func (c *uiConsole) reloadModels(s config.Settings) {
 	for _, w := range c.reg.SetFile(file.LLM()) {
 		c.ui.Notify(w.String(), tui.LevelWarn)
 	}
+	for _, w := range roleModelWarns(c.set, c.reg) {
+		c.ui.Notify(w, tui.LevelWarn)
+	}
 
 	// unconditional: the same key can now carry a different window or threshold.
 	// No config-pinned model rebases onto the registry's own default.

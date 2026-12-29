@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/pkg/config"
 )
 
 // Errors SetSetting reports, mapped by the control server onto wire codes.
@@ -50,6 +51,9 @@ type settingSpec struct {
 	max   *float64
 	// positive rejects zero and negatives (a threshold fraction or token count)
 	positive bool
+	// inherit marks a role model row: "", "default" and a JSON null all return
+	// the role to the session model, null by dropping the override.
+	inherit bool
 
 	apply   func(c Console, key string, v any) error
 	current func(c Console) (json.RawMessage, string) // overrides Explain for live-sourced rows
@@ -171,9 +175,12 @@ func settingSpecs() []settingSpec {
 			apply: settingApply,
 		},
 		{
-			key: "subagent.model", label: "Sub-agent model", kind: settingKindModel,
-			apply: func(c Console, _ string, v any) error { return applySubagentModel(c, v.(string)) },
-			off:   noModels,
+			key: "permissions.classifierModel", label: "Permission classifier model", kind: settingKindModel, inherit: true,
+			apply: applyRoleModel, off: noModels,
+		},
+		{
+			key: "subagent.model", label: "Sub-agent model", kind: settingKindModel, inherit: true,
+			apply: applyRoleModel, off: noModels,
 		},
 		{
 			key: "subagent.maxConcurrent", label: "Sub-agent concurrency", kind: settingKindInt,
@@ -223,14 +230,21 @@ func applyModelSetting(c Console, name string) error {
 	return nil
 }
 
-// applySubagentModel records the sub-agent model key, applied at the next
-// spawn. The key must resolve so a typo cannot silently fall back to the
-// session model.
-func applySubagentModel(c Console, name string) error {
-	if _, err := c.Models().Resolve(name); err != nil {
-		return err
+// applyRoleModel records a role model key, which reaches the role's next use
+// (sub-agent spawn, classifier call). A null resets the override, "" and
+// "default" store "" so the role follows the session model, and any other
+// key must resolve so a typo cannot silently fall back.
+func applyRoleModel(c Console, key string, v any) error {
+	if v == nil {
+		return c.ResetSessionSetting(key)
 	}
-	return c.SetSessionSetting("subagent.model", name)
+	name := v.(string)
+	if !config.ModelInherits(name) {
+		if _, err := c.Models().Resolve(name); err != nil {
+			return err
+		}
+	}
+	return c.SetSessionSetting(key, name)
 }
 
 // applyReasoningLevel sets the live reasoning level and records the override.
@@ -295,6 +309,9 @@ func SetSetting(c Console, key string, raw json.RawMessage, persist string) (Set
 	v, err := spec.parse(raw)
 	if err != nil {
 		return SettingRow{}, err
+	}
+	if persist != "" && v == nil {
+		return SettingRow{}, errors.New("persist needs a value: a null only resets the session override")
 	}
 	if reason := specOff(c, spec); reason != "" {
 		return SettingRow{}, fmt.Errorf("%w: %s", ErrSettingUnavailable, reason)
@@ -407,6 +424,14 @@ func (s settingSpec) parse(raw json.RawMessage) (any, error) {
 		var v string
 		if err := json.Unmarshal(raw, &v); err != nil {
 			return nil, bad("a string")
+		}
+		if s.inherit {
+			switch {
+			case strings.TrimSpace(string(raw)) == "null":
+				return nil, nil // reset: the lower layers apply
+			case config.ModelInherits(v):
+				return "", nil // "default" normalizes to the documented empty form
+			}
 		}
 		if strings.TrimSpace(v) == "" {
 			return nil, bad("a non-empty string")

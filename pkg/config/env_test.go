@@ -30,6 +30,7 @@ func TestEnvLayer(t *testing.T) {
 			{"images_block", "AJENT_IMAGES_BLOCK", "true", true, func(s Settings) any { return s.Images.Block }},
 			{"control_enabled", "AJENT_CONTROL_ENABLED", "true", true, func(s Settings) any { return s.Control.Enabled }},
 			{"control_oneshot", "AJENT_CONTROL_ONESHOT", "true", true, func(s Settings) any { return s.Control.Oneshot }},
+			{"classifier_model_alias", "AJENT_PERMISSIONS_CLASSIFIER_MODEL", "p/m", "p/m", func(s Settings) any { return s.Permissions.ClassifierModel }},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
