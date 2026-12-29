@@ -81,11 +81,8 @@ model.
 | `reasoning.hide` | `false`, thinking streams into the view | `AJENT_REASONING_HIDE` |
 
 `level` names one of the seven reasoning strengths and `retain` how much
-thinking stays in the history sent back (`default`, `none`, `lastTurn`,
-`wholeTurn`, `all`). Only what gets sent changes, the transcript keeps
-everything. `default` behaves like leaving `retain` out, following the model's
-own policy.
-A leftover `reasoning.show` key warns as unknown and does nothing.
+thinking stays in the history sent back. A leftover `reasoning.show` key warns
+as unknown and does nothing.
 
 ## Agent turn loop
 
@@ -255,9 +252,8 @@ programs or terminals can join it, and allows `--serve`, which implies it
 whatever config says.
 
 `oneshot` gives one-shot runs (`-p`, positional or piped prompts) that socket
-while their turn runs, serving observers plus the two turn verbs: submit steers
-mid-turn and interrupt aborts it, which ends the run. Only a one-shot reads it,
-at startup, so each run picks up an edit on its own.
+while their turn runs. Only a one-shot reads it, at startup, so each run picks
+up an edit on its own.
 
 ## Update check
 

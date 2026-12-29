@@ -65,6 +65,8 @@ Copying content out is why the layout stays bare:
 - Committed output is never rewritten in inline mode (the corruption risk that
   destroys tmux and VS Code history is why), so what you scroll up to is what
   was printed.
+- Theme changes are forward-only: history already on screen keeps the colors
+  it was written with.
 - Mouse reporting is deliberately off, which keeps the terminal's own text
   selection working for the whole session.
 - `/copy` puts the last agent reply on your clipboard. Both work through OS
@@ -273,10 +275,10 @@ character as `•` on screen and in the committed summary, so a pasted key never
 lands in scrollback.
 
 **Approval dialog**: numbered options 1-9 answer directly,
-↑/↓ move with Enter confirming, Esc or Ctrl+C returns "cancelled", which for
-approval means deny. The subject above the options is the real command or
-diff summary: lines wrap rather than clip (the first line always survives),
-elided past sixteen lines with a `…+N lines` marker, never markdown-rendered.
+↑/↓ move with Enter confirming, Esc or Ctrl+C cancels, which for approval
+means deny. The subject above the options is the real command or diff
+summary: lines wrap rather than clip (the first line always survives), never
+markdown-rendered.
 
 **Agent question**: prompt text rides above numbered options
 like a choice list, plus a `Chat about this` row. Taking it swaps to free-text
@@ -322,14 +324,3 @@ you answer approval and question dialogs directly, racing any other surface
 (first resolution wins). A demoted viewer sees each open dialog as an info
 notice instead. Opening the rewind picker shows the remote tree, and a rewind
 made from the other terminal closes your stale copy of it.
-
-## Tuning
-
-- `ui.render` / `--render`: paint mode.
-- `ui.color`: force the detected color depth when a terminal classifies badly.
-  A value of `256` turns syntax highlighting on where detection stayed
-  conservative.
-- `ui.theme`: palette, chosen by the first-run picker and
-  switchable later from `/settings → Theme`. Restyling is forward-only:
-  history already on screen keeps the colors it was written with.
-- `ui.keymap`: which keys submit and which insert a newline.

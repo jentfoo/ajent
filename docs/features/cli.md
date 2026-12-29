@@ -110,7 +110,7 @@ prompt.
 |---|---|---|
 | `-m`, `--model <key>` | config `model`, else the first known model | initial model for the session. A name that resolves to nothing warns and falls back |
 | `--render <mode>` | `auto` | paint mode: `auto`, `inline` (terminal scrollback, unsupported under tmux/screen), `alt` (own scrollback), `plain` |
-| `--system <text>` | unset | replaces ajent's default prose guidance (the opening sentence and guidelines) in the system prompt. Environment facts and project instructions still follow. Overrides `agent.systemPrompt` for this run |
+| `--system <text>` | unset | per-run override of `agent.systemPrompt` |
 | `--force` | off | with `--delete`: remove a session another instance holds live. With `--attach`: take the control seat from its holder. Refused beside anything else |
 
 ### Session selection

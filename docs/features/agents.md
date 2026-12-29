@@ -45,9 +45,8 @@ Elapsed is queue wait for a job that never took a concurrency slot, and active
 runtime otherwise, frozen when it ends. Ids, activity rows and `/agents` all
 read in submission order, however the parallel starts raced.
 
-Concurrency caps parallel jobs with the rest queued behind them in order, and
-a child's turn is bounded by a step limit. A child that hits the cap gets one
-wrap-up turn to summarise what it found.
+A child's turn is bounded by a step limit, and a child that hits the cap gets
+one wrap-up turn to summarise what it found.
 
 When a job finishes while nobody is polling, a keyed notice lands and the
 summary reaches the model as context at the next turn boundary, never starting
@@ -57,10 +56,9 @@ presented as a completed investigation.
 ### Configuration and cost
 
 The child model, concurrency cap, poll wait and step limit are configurable.
-A `/settings`
-edit of the child model reaches the next job at spawn. `/usage` reports what
-delegation cost separately from session spend: child tokens roll into the
-session totals but never move the context bar.
+A `/settings` edit of the child model reaches the next job at spawn.
+`/usage` reports what delegation cost separately from session spend: child
+tokens roll into the session totals but never move the context bar.
 
 ### /agents and Esc
 
