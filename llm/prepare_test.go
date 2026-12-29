@@ -402,6 +402,33 @@ func TestNormalizeCallID(t *testing.T) {
 		out := normalizeCallID("call.1|fc_9", caps(DialectOpenAIResponses), "p", callForeignModel)
 		assert.Equal(t, "call_1", out)
 	})
+
+	t.Run("mistral_nine_alphanumerics", func(t *testing.T) {
+		// Mistral validates every tool call id against nine alphanumerics, so a
+		// long foreign id hashes while a fitting one passes as its own letters
+		out := normalizeCallID("call_abc|fc_1", caps(DialectMistralConversations), "p", callForeignEndpoint)
+		assert.Equal(t, MistralCallID("call_abc|fc_1"), out)
+		assert.Len(t, out, mistralCallIDLen)
+		assert.Equal(t, "4wp65FJdM", normalizeCallID("4wp65FJdM", caps(DialectMistralConversations), "p", callForeignEndpoint))
+	})
+}
+
+func TestMistralCallID(t *testing.T) {
+	t.Parallel()
+
+	t.Run("fitting_alphanumerics_pass_through", func(t *testing.T) {
+		assert.Equal(t, "4wp65FJdM", MistralCallID("4wp65FJdM"))
+		assert.Equal(t, "callabcde", MistralCallID("call-abcde")) // separators never count
+	})
+
+	t.Run("others_hash_to_nine", func(t *testing.T) {
+		for _, id := range []string{"call_1", "", "toolu_01ABCDEF", "synth_1bhhnr0k2mk", "\xff"} {
+			out := MistralCallID(id)
+			assert.Regexp(t, `^[a-zA-Z0-9]{9}$`, out, "%q", id)
+			assert.Equal(t, out, MistralCallID(id), "%q must be stable", id)
+		}
+		assert.NotEqual(t, MistralCallID("call_1"), MistralCallID("call_2"))
+	})
 }
 
 func TestPrepareToolCallIDRewrite(t *testing.T) {

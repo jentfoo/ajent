@@ -1,6 +1,9 @@
 package llm
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // ResolveRetain adjusts the requested retention policy to what caps accept. An
 // unset policy follows Capabilities.RetainDefault, which itself means the module
@@ -69,6 +72,9 @@ func replayable(t ThinkingBlock, caps Capabilities) bool {
 		// store stays pinned false, so an id alone can never resolve server-side:
 		// replay rides the verbatim item or the encrypted payload inside it
 		return len(t.Item) > 0 || (t.ItemID != "" && t.Encrypted != "")
+	case DialectMistralConversations:
+		// thinking replays as a content chunk, so the text itself is the token
+		return strings.TrimSpace(t.Text) != ""
 	}
 	// a compat block with an originating field replays back to that field.
 	if t.Field != "" {

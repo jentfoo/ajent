@@ -540,7 +540,9 @@ func (b *blockCounter) alloc() int {
 	return i
 }
 
-// compatState is the mutable decode state one stream carries.
+// compatState is the mutable decode state one stream carries, shared by the
+// chat-completions dialects: thinking and text regions alternate on it and tool
+// calls claim block indexes from the same counter.
 type compatState struct {
 	caps        llm.Capabilities
 	split       *thinkSplitter
@@ -557,6 +559,18 @@ type compatState struct {
 	stopRaw     string // verbatim finish_reason
 	sawFinish   bool   // a finish_reason frame arrived, whatever it mapped to
 	sawMeta     bool
+}
+
+// newCompatState returns the decode state for a stream over caps, with no
+// region open.
+func newCompatState(caps llm.Capabilities) *compatState {
+	return &compatState{
+		caps:     caps,
+		split:    newThinkSplitter(caps.ThinkOpen, caps.ThinkClose),
+		blocks:   &blockCounter{},
+		thinkIdx: -1,
+		textIdx:  -1,
+	}
 }
 
 // compatStream decodes a chat-completions event stream.
@@ -576,13 +590,7 @@ func newCompatStream(ctx context.Context, resp *http.Response, caps llm.Capabili
 		resp:    resp,
 		sse:     NewSSEReader(resp.Body, 0),
 		profile: profile,
-		st: &compatState{
-			caps:     caps,
-			split:    newThinkSplitter(caps.ThinkOpen, caps.ThinkClose),
-			blocks:   &blockCounter{},
-			thinkIdx: -1,
-			textIdx:  -1,
-		},
+		st:      newCompatState(caps),
 	}
 	s.streamPump = newStreamPump(ctx, resp.Body, s.readFrame, log)
 	return s
@@ -645,7 +653,7 @@ func (s *compatStream) decodeDelta(c compatChoi) []llm.Event {
 	if len(c.Delta.ReasoningDetails) > 0 {
 		st.details = c.Delta.ReasoningDetails
 	}
-	events := s.emitContent(reasoning, content)
+	events := st.emitContent(reasoning, content)
 
 	for _, tc := range c.Delta.ToolCalls {
 		if st.tools == nil {
@@ -662,7 +670,7 @@ func (s *compatStream) decodeDelta(c compatChoi) []llm.Event {
 			// a proxy restarting index numbering later in the same response must not
 			// merge into them. Open regions close with the calls, keeping block order
 			// aligned with the stream. n is always 1, so the whole stream closes here.
-			events = append(events, s.closeBlocks()...)
+			events = append(events, st.closeBlocks()...)
 		}
 	}
 	return events
@@ -670,13 +678,12 @@ func (s *compatStream) decodeDelta(c compatChoi) []llm.Event {
 
 // emitContent emits the block events for one reasoning/content pair, closing
 // and opening blocks as the sides alternate. Either side may be empty.
-func (s *compatStream) emitContent(reasoning, content string) []llm.Event {
-	st := s.st
+func (st *compatState) emitContent(reasoning, content string) []llm.Event {
 	var events []llm.Event
 	if reasoning != "" {
 		// entering thinking closes an open text segment, keeping block order
 		if st.textIdx >= 0 {
-			events = append(events, s.endText())
+			events = append(events, st.endText())
 		}
 		if st.thinkIdx < 0 {
 			st.thinkIdx = st.blocks.alloc()
@@ -688,7 +695,7 @@ func (s *compatStream) emitContent(reasoning, content string) []llm.Event {
 	if content != "" {
 		// entering text closes an open thinking segment
 		if st.thinkIdx >= 0 {
-			events = append(events, s.endThinking())
+			events = append(events, st.endThinking())
 		}
 		if st.textIdx < 0 {
 			st.textIdx = st.blocks.alloc()
@@ -704,8 +711,7 @@ func (s *compatStream) emitContent(reasoning, content string) []llm.Event {
 // originating field: the delta field, else the configured one when tag-split
 // reasoning arrived on the content channel. Idempotent, since both the text
 // transition and the terminal drain call it.
-func (s *compatStream) endThinking() llm.Event {
-	st := s.st
+func (st *compatState) endThinking() llm.Event {
 	idx := st.thinkIdx
 	st.thinkIdx = -2 // closed, so a later drain does not repeat it
 	field := st.reasonField
@@ -723,8 +729,7 @@ func (s *compatStream) endThinking() llm.Event {
 
 // endText closes the text block, carrying its accumulated content. It is
 // idempotent so both the thinking transition and the terminal drain may call it.
-func (s *compatStream) endText() llm.Event {
-	st := s.st
+func (st *compatState) endText() llm.Event {
 	idx := st.textIdx
 	st.textIdx = -2 // closed, so a later drain does not repeat it
 	event := llm.Event{Type: llm.EventTextEnd, Index: idx,
@@ -751,14 +756,13 @@ func deltaReasonText(d compatDelta) (text, field string) {
 // closeBlocks drains the open thinking and text regions, then the tool calls,
 // in stream order. Idempotent per block, so the finish reason boundary and the
 // terminal drain may both call it.
-func (s *compatStream) closeBlocks() []llm.Event {
-	st := s.st
+func (st *compatState) closeBlocks() []llm.Event {
 	var events []llm.Event
 	if st.thinkIdx >= 0 {
-		events = append(events, s.endThinking())
+		events = append(events, st.endThinking())
 	}
 	if st.textIdx >= 0 {
-		events = append(events, s.endText())
+		events = append(events, st.endText())
 	}
 	if st.tools != nil {
 		events = append(events, st.tools.Close()...)
@@ -766,34 +770,41 @@ func (s *compatStream) closeBlocks() []llm.Event {
 	return events
 }
 
+// drain closes every open block, releasing a withheld inline-tag tail through
+// the same emit path as a delta first, so it reaches the end blocks.
+func (st *compatState) drain() []llm.Event {
+	var events []llm.Event
+	if st.caps.ThinkOpen != "" {
+		text, thinking := st.split.Flush()
+		events = append(events, st.emitContent(thinking, text)...)
+	}
+	return append(events, st.closeBlocks()...)
+}
+
+// inferStop returns the received finish reason, else one inferred from the
+// accumulated blocks.
+func (st *compatState) inferStop() llm.StopReason {
+	if st.stop != llm.StopUnknown {
+		return st.stop
+	}
+	if st.tools != nil {
+		return llm.StopToolUse
+	}
+	return llm.StopEndTurn
+}
+
+// terminate drains the open blocks and emits the terminal events through pump.
+// A stream that reports finish reasons but saw none is truncated.
+func (st *compatState) terminate(pump *streamPump, cause error) []llm.Event {
+	events := st.drain()
+	return append(events, pump.terminal(cause,
+		st.sawFinish || !st.caps.SupportsFinishReason, st.inferStop, st.stopRaw, st.usage)...)
+}
+
 // finish drains the accumulators and emits the terminal events.
 func (s *compatStream) finish(cause error) []llm.Event {
 	if s.done {
 		return nil
 	}
-
-	st := s.st
-	var events []llm.Event
-	if st.caps.ThinkOpen != "" {
-		// the withheld tail rides the same emit path as a delta so it reaches the
-		// end blocks, opening a fresh block when the tag never produced content
-		text, thinking := st.split.Flush()
-		events = append(events, s.emitContent(thinking, text)...)
-	}
-	events = append(events, s.closeBlocks()...)
-
-	return append(events, s.terminal(cause,
-		st.sawFinish || !st.caps.SupportsFinishReason, s.inferStop, st.stopRaw, st.usage)...)
-}
-
-// inferStop returns the received finish reason, else one inferred from the
-// accumulated blocks.
-func (s *compatStream) inferStop() llm.StopReason {
-	if s.st.stop != llm.StopUnknown {
-		return s.st.stop
-	}
-	if s.st.tools != nil {
-		return llm.StopToolUse
-	}
-	return llm.StopEndTurn
+	return s.st.terminate(s.streamPump, cause)
 }

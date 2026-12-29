@@ -1193,6 +1193,8 @@ func normalizeCallID(id string, caps Capabilities, provider string, kind callKin
 		return cutID(sanitizeID(id), 64)
 	case DialectOpenAIResponses:
 		return responsesCallID(id, kind)
+	case DialectMistralConversations:
+		return MistralCallID(id)
 	default: // chat-completions
 		if callID, itemID, ok := strings.Cut(id, "|"); ok {
 			nid := sanitizeID(callID + "_" + itemID)
@@ -1233,6 +1235,41 @@ func responsesCallID(id string, kind callKind) string {
 // trailing underscore.
 func normalizeIDPart(id string) string {
 	return strings.TrimRight(cutID(sanitizeID(id), 64), "_")
+}
+
+// MistralCallID returns id in the nine-character alphanumeric form Mistral
+// validates tool call ids against: the id's own alphanumerics when they already
+// fit, else a digest of the whole id. Deterministic, so every replay of a turn
+// rewrites its ids the same way.
+func MistralCallID(id string) string {
+	alnum := mistralIDRunes(id)
+	if len(alnum) == mistralCallIDLen {
+		return alnum
+	}
+	seed := alnum
+	if seed == "" {
+		seed = id
+	}
+	digest := shortHash(seed)
+	if len(digest) < mistralCallIDLen {
+		digest = strings.Repeat("0", mistralCallIDLen-len(digest)) + digest
+	}
+	return digest[:mistralCallIDLen]
+}
+
+// mistralCallIDLen is the exact length Mistral requires of a tool call id.
+const mistralCallIDLen = 9
+
+// mistralIDRunes keeps only the ASCII letters and digits of id.
+func mistralIDRunes(id string) string {
+	var b strings.Builder
+	b.Grow(len(id))
+	for i := 0; i < len(id); i++ {
+		if c := id[i]; c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // sanitizeID maps non [a-zA-Z0-9_-] runes to an underscore.

@@ -324,7 +324,7 @@ func keepActive(snap *snapshot, prev *snapshot, warnings *[]Warning) {
 // name one to set.
 func dialectChoices() string {
 	return strings.Join([]string{llm.DialectAnthropic.String(), llm.DialectOpenAIResponses.String(),
-		llm.DialectOpenAICompletions.String()}, ", ")
+		llm.DialectOpenAICompletions.String(), llm.DialectMistralConversations.String()}, ", ")
 }
 
 // providerFingerprint hashes a provider declaration, so an unchanged re-read keeps

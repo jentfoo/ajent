@@ -1,0 +1,16 @@
+data: {"id":"cmpl-1","model":"m1","choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}
+
+data: {"id":"cmpl-1","model":"m1","choices":[{"index":0,"delta":{"content":"Checking"}}]}
+
+data: {"id":"cmpl-1","model":"m1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"4wp65FJdM","type":"function","function":{"name":"read","arguments":""}}]}}]}
+
+data: {"id":"cmpl-1","model":"m1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"pa"}}]}}]}
+
+data: {"id":"cmpl-1","model":"m1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"th\":\"main.go\"}"}}]}}]}
+
+data: {"id":"cmpl-1","model":"m1","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: {"id":"cmpl-1","model":"m1","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":37,"total_tokens":137}}
+
+data: [DONE]
+

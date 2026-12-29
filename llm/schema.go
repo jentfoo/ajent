@@ -8,17 +8,21 @@ const (
 	DialectAnthropic
 	DialectOpenAIResponses
 	DialectOpenAICompletions
+	// DialectMistralConversations is Mistral's native chat dialect: chat-completions
+	// scalar keys over Mistral's own message chunks, thinking items and id rules.
+	DialectMistralConversations
 	// DialectUnknown is a configured api this build cannot speak. It disables its
 	// provider rather than falling back, since a wrong dialect is a wrong protocol.
 	DialectUnknown
 )
 
 var dialectNames = enumNames[Dialect]{
-	DialectUnset:             "",
-	DialectAnthropic:         "anthropic-messages",
-	DialectOpenAIResponses:   "openai-responses",
-	DialectOpenAICompletions: "openai-completions",
-	DialectUnknown:           nameUnknown,
+	DialectUnset:                "",
+	DialectAnthropic:            "anthropic-messages",
+	DialectOpenAIResponses:      "openai-responses",
+	DialectOpenAICompletions:    "openai-completions",
+	DialectMistralConversations: "mistral-conversations",
+	DialectUnknown:              nameUnknown,
 }
 
 // dialectAliases maps legacy spellings once used by a model catalogue onto their

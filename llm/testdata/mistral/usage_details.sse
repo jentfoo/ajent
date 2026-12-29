@@ -1,0 +1,4 @@
+data: {"id":"cmpl-1","model":"mistral-large-latest","choices":[],"usage":{"prompt_tokens":50,"completion_tokens":0,"total_tokens":50,"promptTokensDetails":{"cachedTokens":40}}}
+
+data: [DONE]
+

@@ -21,6 +21,9 @@ const (
 	// ThinkingThinkTags sends no request parameter, since reasoning is parsed back
 	// out of content with inline tags. An ajent extension for local models.
 	ThinkingThinkTags
+	// ThinkingMistral asks for reasoning with Mistral's prompt_mode key, for its
+	// models that take no effort. An ajent extension.
+	ThinkingMistral
 )
 
 var thinkingNames = enumNames[ThinkingFormat]{
@@ -38,6 +41,7 @@ var thinkingNames = enumNames[ThinkingFormat]{
 	ThinkingAntLing:          "ant-ling",
 	ThinkingAnthropic:        providerAnthropic,
 	ThinkingThinkTags:        "think-tags",
+	ThinkingMistral:          "mistral",
 }
 
 // thinkingAliases maps legacy spellings once used by a model catalogue onto their

@@ -38,6 +38,74 @@ func TestLlamaCppStreamUsageResolution(t *testing.T) {
 	})
 }
 
+func TestMistralDialectResolution(t *testing.T) {
+	t.Parallel()
+
+	f := config.File{Providers: map[string]config.ProviderConfig{
+		"mistral": {APIKey: "k", Models: []config.ModelConfig{{ID: "mistral-large-latest"}}},
+		// a proxy in front of Mistral keeps the plain OpenAI-compatible path
+		"mistral-proxy": {Flavor: llm.FlavorMistral, APIKey: "k", API: llm.DialectOpenAICompletions,
+			BaseURL: "https://proxy.example/v1", Models: []config.ModelConfig{{ID: "mistral-large-latest"}}},
+	}}
+	reg, warnings := NewRegistry(f, nil, RegistryOptions{})
+	require.Empty(t, warnings)
+
+	native, err := reg.ResolveExact("mistral/mistral-large-latest")
+	require.NoError(t, err)
+	assert.Equal(t, llm.DialectMistralConversations, native.Caps.Dialect)
+	assert.Equal(t, "https://api.mistral.ai/v1", native.BaseURL)
+	assert.False(t, native.Caps.SupportsStrict)
+	assert.False(t, native.Caps.StreamUsage)
+
+	proxied, err := reg.ResolveExact("mistral-proxy/mistral-large-latest")
+	require.NoError(t, err)
+	assert.Equal(t, llm.DialectOpenAICompletions, proxied.Caps.Dialect)
+
+	// each adapter follows its model's dialect onto the wire: only the native
+	// one spells Mistral's assistant prefix flag
+	providers := NewProviders(reg)
+	for _, tc := range []struct {
+		name     string
+		model    llm.Model
+		fixture  string
+		noPrefix bool
+	}{
+		{name: "native", model: native, fixture: "mistral/text.sse"},
+		{name: "proxied_compat", model: proxied, fixture: "compat/text.sse", noPrefix: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, sent := recordServer(t, tc.fixture, "text/event-stream")
+			m := tc.model
+			m.BaseURL = srv.URL
+			p, err := providers.ProviderFor(m)
+			require.NoError(t, err)
+
+			s, err := p.Stream(t.Context(), llm.Request{Model: m, Messages: []llm.Message{
+				llm.Text(llm.RoleUser, "hi"),
+				{Role: llm.RoleAssistant, Content: llm.BlockList{llm.TextBlock{Text: "hello"}}},
+			}})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = s.Close() })
+			for {
+				if _, ok := s.Next(); !ok {
+					break
+				}
+			}
+			require.NoError(t, s.Err())
+
+			requests := sent()
+			require.Len(t, requests, 1)
+			body := string(requests[0].Body)
+			if tc.noPrefix {
+				assert.NotContains(t, body, "prefix")
+			} else {
+				assert.Contains(t, body, `"prefix":false`)
+			}
+			assert.Equal(t, "Bearer k", requests[0].Header.Get("Authorization"))
+		})
+	}
+}
+
 func TestResolveExact(t *testing.T) {
 	t.Parallel()
 

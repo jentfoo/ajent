@@ -1,0 +1,6 @@
+data: {"id":"cmpl-1","model":"m1","choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}
+
+data: {"id":"cmpl-1","model":"m1","choices":[{"index":0,"delta":{"content":"partial"}}]}
+
+data: {"object":"error","message":"upstream exploded","type":"server_error","code":"1000","param":null}
+

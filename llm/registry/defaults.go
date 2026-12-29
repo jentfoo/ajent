@@ -99,6 +99,20 @@ func anthropicCaps() llm.Capabilities {
 	}
 }
 
+// mistralCaps is the mistral-conversations baseline: Mistral's own chat dialect,
+// reasoning by effort and automatic prompt caching. Usage rides the final
+// chunk unasked, and strict tools are opt-in since Mistral Large 4 can go silent
+// for minutes before a strict tool call.
+func mistralCaps() llm.Capabilities {
+	caps := chatCaps()
+	caps.Dialect = llm.DialectMistralConversations
+	caps.StreamUsage = false
+	caps.SupportsStrict = false
+	caps.PromptCache = true
+	caps.SupportsExplicitPromptCache = true
+	return caps
+}
+
 // flavorDefaults is the entire compiled in catalogue. Adding a model here would
 // be a staleness bug waiting to happen, so it holds endpoints and quirks only.
 var flavorDefaults = map[llm.Flavor]flavorDefault{
@@ -238,11 +252,11 @@ var flavorDefaults = map[llm.Flavor]flavorDefault{
 		caps:      chatCaps(),
 	},
 	llm.FlavorMistral: {
-		dialect:   llm.DialectOpenAICompletions,
+		dialect:   llm.DialectMistralConversations,
 		baseURL:   "https://api.mistral.ai/v1",
 		apiKeyEnv: "MISTRAL_API_KEY",
 		discover:  true,
-		caps:      chatCaps(),
+		caps:      mistralCaps(),
 	},
 	llm.FlavorMoonshotAI: {
 		dialect:   llm.DialectOpenAICompletions,
@@ -571,6 +585,7 @@ func applyCompat(c llm.Capabilities, o *config.Compat) llm.Capabilities {
 	c.RequiresThinkingAsText = orBool(c.RequiresThinkingAsText, o.RequiresThinkingAsText)
 	c.RequiresToolResultName = orBool(c.RequiresToolResultName, o.RequiresToolResultName)
 	c.RequiresAssistantAfterToolResult = orBool(c.RequiresAssistantAfterToolResult, o.RequiresAssistantAfterToolResult)
+	c.SupportsMidConvoSystemMessages = orBool(c.SupportsMidConvoSystemMessages, o.SupportsMidConvoSystemMessages)
 	c.RequiresUserOpener = orBool(c.RequiresUserOpener, o.RequiresUserOpener)
 	c.RequiresUserTail = orBool(c.RequiresUserTail, o.RequiresUserTail)
 	c.EagerToolInputStreaming = orBool(c.EagerToolInputStreaming, o.EagerToolInputStreaming)

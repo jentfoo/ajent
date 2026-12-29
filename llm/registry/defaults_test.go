@@ -497,6 +497,21 @@ func TestFlavorDefaults(t *testing.T) {
 		assert.True(t, caps.ZaiToolStream)
 	})
 
+	t.Run("mistral_native_dialect", func(t *testing.T) {
+		// the native conversations API carries structured thinking and nine-char
+		// tool call ids the compat ride cannot; strict tools stay opt-in and usage
+		// rides the final chunk unasked
+		def := flavorDefaults[llm.FlavorMistral]
+		assert.Equal(t, llm.DialectMistralConversations, def.dialect)
+		assert.Equal(t, llm.DialectMistralConversations, def.caps.Dialect)
+		assert.Equal(t, llm.ThinkingNone, def.caps.Thinking) // effort levels, prompt_mode is opt-in
+		assert.False(t, def.caps.SupportsStrict)
+		assert.False(t, def.caps.StreamUsage)
+		assert.True(t, def.caps.SupportsExplicitPromptCache)
+		assert.True(t, def.caps.SupportsReasoningEffort) // Mistral's efforts are the level names
+		assert.True(t, def.caps.SupportsFinishReason)
+	})
+
 	t.Run("zai_coding_cn_discovers", func(t *testing.T) {
 		assert.True(t, flavorDefaults[llm.FlavorZaiCodingCN].discover)
 		assert.Equal(t, "zai-coding-cn", llm.FlavorZaiCodingCN.String())

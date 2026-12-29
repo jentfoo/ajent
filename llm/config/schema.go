@@ -171,7 +171,7 @@ type Compat struct {
 	// RequiresUserTail appends a synthetic user turn under a tool-results-only tail,
 	// the mirror of requiresUserOpener for template-rendering servers
 	RequiresUserTail            *bool `json:"requiresUserTail,omitempty" dialect:"openai-completions"`
-	SupportsStrictMode          *bool `json:"supportsStrictMode,omitempty" dialect:"openai-completions,openai-responses"`
+	SupportsStrictMode          *bool `json:"supportsStrictMode,omitempty" dialect:"openai-completions,openai-responses,mistral-conversations"`
 	RequiresThinkingAsText      *bool `json:"requiresThinkingAsText,omitempty" dialect:"openai-completions"`
 	SupportsOpenAIGrammarTools  *bool `json:"supportsOpenAIGrammarTools,omitempty" dialect:"openai-completions,openai-responses"`
 	SupportsThinkingTokenBudget *bool `json:"supportsThinkingTokenBudget,omitempty" dialect:"openai-completions"`
@@ -179,6 +179,9 @@ type Compat struct {
 	// is the boolean alias for "thinking_token_budget".
 	ThinkingTokenBudgetField *string `json:"thinkingTokenBudgetField,omitempty" dialect:"openai-completions"`
 	ZaiToolStream            *bool   `json:"zaiToolStream,omitempty" dialect:"openai-completions"`
+	// SupportsMidConvoSystemMessages keeps later system messages in place; unset,
+	// a dialect that folds them merges each into the leading system message.
+	SupportsMidConvoSystemMessages *bool `json:"supportsMidConvoSystemMessages,omitempty" dialect:"mistral-conversations"`
 
 	ForceAdaptiveThinking       *bool `json:"forceAdaptiveThinking,omitempty" dialect:"anthropic-messages"`
 	AllowEmptySignature         *bool `json:"allowEmptySignature,omitempty" dialect:"anthropic-messages"`

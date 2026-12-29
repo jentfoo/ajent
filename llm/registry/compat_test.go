@@ -142,6 +142,20 @@ func TestCompatWarnings(t *testing.T) {
 		assert.Contains(t, w[0], `"chatTemplateKwargs" is ignored by dialect anthropic-messages`)
 	})
 
+	t.Run("mistral_knobs_scope_to_their_dialect", func(t *testing.T) {
+		// supportsMidConvoSystemMessages folds only on mistral today; the strict
+		// knob reaches it beside the two openai dialects
+		c := &config.Compat{SupportsMidConvoSystemMessages: ptr(true), SupportsStrictMode: ptr(true)}
+		assert.Empty(t, compatWarnings(c, llm.DialectMistralConversations, llm.ThinkingNone))
+		w := compatWarnings(c, llm.DialectOpenAICompletions, llm.ThinkingNone)
+		require.Len(t, w, 1)
+		assert.Contains(t, w[0], `"supportsMidConvoSystemMessages" is ignored by dialect openai-completions`)
+		w = compatWarnings(c, llm.DialectAnthropic, llm.ThinkingNone)
+		require.Len(t, w, 2) // struct order: the strict knob first
+		assert.Contains(t, w[0], `"supportsStrictMode" is ignored by dialect anthropic-messages`)
+		assert.Contains(t, w[1], `"supportsMidConvoSystemMessages" is ignored by dialect anthropic-messages`)
+	})
+
 	t.Run("args_outside_baseten_warn", func(t *testing.T) {
 		// baseten is the only thinking format that reads chat_template_args
 		w := compatWarnings(&config.Compat{

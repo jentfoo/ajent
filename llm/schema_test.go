@@ -18,6 +18,7 @@ func TestDialectUnmarshalText(t *testing.T) {
 		{"anthropic_messages", "anthropic-messages", DialectAnthropic},
 		{"openai_responses", "openai-responses", DialectOpenAIResponses},
 		{"openai_completions", "openai-completions", DialectOpenAICompletions},
+		{"mistral_conversations", "mistral-conversations", DialectMistralConversations},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -108,6 +109,7 @@ func TestParseDialect(t *testing.T) {
 		{"canonical_name", "openai-completions", DialectOpenAICompletions},
 		{"case_insensitive", "Anthropic-Messages", DialectAnthropic},
 		{"legacy_alias", "anthropic", DialectAnthropic},
+		{"mistral_conversations", "mistral-conversations", DialectMistralConversations},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

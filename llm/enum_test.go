@@ -141,7 +141,7 @@ func TestEnumTextRoundTrip(t *testing.T) {
 			ThinkingNone, ThinkingOpenAI, ThinkingOpenRouter, ThinkingDeepSeek,
 			ThinkingTogether, ThinkingBaseten, ThinkingZAI, ThinkingQwen,
 			ThinkingChatTemplate, ThinkingQwenChatTemplate, ThinkingStringThinking,
-			ThinkingAntLing, ThinkingAnthropic, ThinkingThinkTags,
+			ThinkingAntLing, ThinkingAnthropic, ThinkingThinkTags, ThinkingMistral,
 		})
 	})
 

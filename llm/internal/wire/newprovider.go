@@ -57,6 +57,8 @@ func NewAdapter(opts AdapterOptions) (llm.Provider, error) {
 		return newResponsesProvider(opts.Name, client), nil
 	case llm.DialectOpenAICompletions:
 		return &compatProvider{client: client, profile: profileFor(opts.Name, opts.Flavor, opts.BaseURL, opts.Routing)}, nil
+	case llm.DialectMistralConversations:
+		return newMistralProvider(opts.Name, client), nil
 	default:
 		return nil, llm.ErrNoDialect
 	}

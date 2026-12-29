@@ -46,7 +46,7 @@ type Capabilities struct {
 	// Compat-derived gates: unset and explicitly false land identically here.
 	SupportsReasoningEffort          bool
 	SupportsFinishReason             bool
-	SupportsStrict                   bool // openai-completions strict mode on tools
+	SupportsStrict                   bool // strict key on tools: completions pins it false, mistral sends the value
 	SupportsStrictTools              bool // anthropic strict tool schemas
 	SupportsGrammarTools             bool // openai custom Lark/regex grammar tools
 	ForceAdaptiveThinking            bool // anthropic adaptive thinking regardless of id
@@ -56,6 +56,7 @@ type Capabilities struct {
 	RequiresAssistantAfterToolResult bool
 	RequiresUserOpener               bool // first request message must be a user turn
 	RequiresUserTail                 bool // last request message must not carry only tool results
+	SupportsMidConvoSystemMessages   bool // system messages may follow the opening turn
 	EagerToolInputStreaming          bool
 	CacheControlOnTools              bool
 	ToolReferences                   bool

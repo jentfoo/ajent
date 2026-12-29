@@ -31,6 +31,9 @@ func contractDialects() []contractDialect {
 		}, {
 			name: "chat_completions", dir: "compat", model: compatModel(nil),
 			newProvider: func(t *testing.T, url string) llm.Provider { t.Helper(); return newCompatTestProvider(t, url) },
+		}, {
+			name: "mistral", dir: "mistral", model: mistralModel(nil),
+			newProvider: func(t *testing.T, url string) llm.Provider { t.Helper(); return newMistralTestProvider(t, url) },
 		},
 	}
 }
@@ -232,6 +235,8 @@ func contractBody(t *testing.T, d contractDialect, req llm.Request) []byte {
 		body, err = buildAnthropicBody(req)
 	case "openai":
 		body, err = buildResponsesBody(req)
+	case "mistral":
+		body, err = buildMistralBody(req)
 	default:
 		body, err = buildCompatBody(req, compatProfile{name: "lmstudio"})
 	}

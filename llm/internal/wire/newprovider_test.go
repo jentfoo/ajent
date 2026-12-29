@@ -1,9 +1,11 @@
 package wire
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/jentfoo/ajent/llm"
 )
@@ -46,6 +48,50 @@ func TestProfileFor(t *testing.T) {
 			p := profileFor("myserver", flavor, "http://localhost:8080", nil)
 			assert.Empty(t, p.path, flavor.String())
 		}
+	})
+}
+
+func TestNewAdapter(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		dialect llm.Dialect
+		flavor  llm.Flavor
+		want    string
+	}{
+		{name: "anthropic", dialect: llm.DialectAnthropic, want: "*wire.anthropicProvider"},
+		{name: "responses", dialect: llm.DialectOpenAIResponses, want: "*wire.responsesProvider"},
+		{name: "completions", dialect: llm.DialectOpenAICompletions, want: "*wire.compatProvider"},
+		{name: "mistral_conversations", dialect: llm.DialectMistralConversations, want: "*wire.mistralProvider"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := NewAdapter(AdapterOptions{Name: "p", Flavor: tc.flavor, Dialect: tc.dialect,
+				BaseURL: "https://host.example/v1"})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, fmt.Sprintf("%T", p))
+			assert.Equal(t, "p", p.Name())
+		})
+	}
+
+	t.Run("mistral_base_keeps_its_prefix", func(t *testing.T) {
+		// only the local chat flavors pin /v1 themselves; mistral appends its
+		// path to the configured base verbatim
+		srv, got := sseServer(t, "mistral/text.sse")
+		p, err := NewAdapter(AdapterOptions{Name: "mistral", Flavor: llm.FlavorMistral,
+			Dialect: llm.DialectMistralConversations, BaseURL: srv.URL + "/v1"})
+		require.NoError(t, err)
+
+		s, err := p.Stream(t.Context(), llm.Request{Model: mistralModel(nil)})
+		require.NoError(t, err)
+		collect(t, s)
+		assert.Equal(t, "/v1/chat/completions", got.Path)
+	})
+
+	t.Run("unknown_dialect_refuses", func(t *testing.T) {
+		_, err := NewAdapter(AdapterOptions{Name: "p", Dialect: llm.DialectUnknown, BaseURL: "https://host.example"})
+		assert.ErrorIs(t, err, llm.ErrNoDialect)
 	})
 }
 

@@ -1,0 +1,8 @@
+data: {"id":"cmpl-1","model":"m1","choices":[{"index":0,"delta":{"content":"<think>pon"}}]}
+
+data: {"id":"cmpl-1","model":"m1","choices":[{"index":0,"delta":{"content":"dering</think>the answer"}}]}
+
+data: {"id":"cmpl-1","model":"m1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+

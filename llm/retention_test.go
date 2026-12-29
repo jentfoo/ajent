@@ -13,6 +13,7 @@ func TestReplayable(t *testing.T) {
 	anthropic := Capabilities{Dialect: DialectAnthropic}
 	responses := Capabilities{Dialect: DialectOpenAIResponses}
 	openrouter := Capabilities{Dialect: DialectOpenAICompletions, Thinking: ThinkingOpenRouter}
+	mistral := Capabilities{Dialect: DialectMistralConversations}
 
 	tests := []struct {
 		name     string
@@ -36,6 +37,10 @@ func TestReplayable(t *testing.T) {
 		{"openrouter_details", ThinkingBlock{ReasoningDetails: []byte(`[{}]`)}, openrouter, true},
 		{"openrouter_plain_text_dropped", ThinkingBlock{Text: "t"}, openrouter, false},
 		{"compat_source_field", ThinkingBlock{Field: FieldReasoning}, openrouter, true},
+
+		// thinking replays as a content chunk on mistral, so its text is the token
+		{"mistral_text", ThinkingBlock{Text: "t"}, mistral, true},
+		{"mistral_blank_dropped", ThinkingBlock{Text: "  ", Signature: "sig"}, mistral, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1,0 +1,4 @@
+data: {"id":"cmpl-1","model":"mistral-large-latest","choices":[{"index":0,"delta":{"content":"partial"}}]}
+
+data: {"object":"error","message":"upstream exploded","type":"server_error","code":"1000","param":null}
+
