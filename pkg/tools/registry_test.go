@@ -976,16 +976,24 @@ func TestRegistryReplaceSource(t *testing.T) {
 		var short atomic.Bool // a reader caught the source below its full list
 		var done atomic.Bool
 		var wg sync.WaitGroup
+		var ready sync.WaitGroup
+		observe := func() {
+			reads.Add(1)
+			if len(r.AllNames(src)) != 3 || len(r.Rows()) != 3 {
+				short.Store(true)
+			}
+		}
 		for range 4 {
+			ready.Add(1)
 			wg.Go(func() {
+				observe() // one read before swaps start, so the count can't flake to zero
+				ready.Done()
 				for !done.Load() {
-					reads.Add(1)
-					if len(r.AllNames(src)) != 3 || len(r.Rows()) != 3 {
-						short.Store(true)
-					}
+					observe()
 				}
 			})
 		}
+		ready.Wait()
 		for range 200 {
 			r.ReplaceSource(src, list, nil)
 		}
