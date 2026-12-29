@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +30,14 @@ type ProbeOptions struct {
 // modelParser turns a provider's discovery response into model entries.
 type modelParser func(body []byte) ([]config.ModelConfig, error)
 
+// imageModality reports whether a modality list accepts images. Servers spell
+// it as "image" or as specific media types ("image/png").
+func imageModality(modalities []string) bool {
+	return slices.ContainsFunc(modalities, func(m string) bool {
+		return m == string(llm.ModalityImage) || strings.HasPrefix(m, string(llm.ModalityImage)+"/")
+	})
+}
+
 // openAIModelsPath is the standard chat-completions list endpoint every server in
 // that family speaks. It backs up flavors whose own endpoint cannot describe what
 // is loaded.
@@ -38,6 +47,13 @@ const openAIModelsPath = "/v1/models"
 func hasV1Suffix(p string) bool {
 	p = strings.TrimRight(p, "/")
 	return p == "v1" || strings.HasSuffix(p, "/v1")
+}
+
+// openAIList builds a spec over the standard chat-completions list endpoint
+// with parse reading the response, for a flavor whose list is OpenAI-shaped
+// but carries more than the common denominator.
+func openAIList(parse modelParser) discoverySpec {
+	return discoverySpec{candidates: []discoveryCandidate{{path: openAIModelsPath, parse: parse}}}
 }
 
 // rootedClient returns a client view whose base drops a trailing /v1, so a
@@ -70,9 +86,11 @@ type discoverySpec struct {
 }
 
 var (
-	// openAIListSpec: the standard list relative to a base already ending in the
-	// API prefix, so /v1/models collapses onto /models
-	openAIListSpec = discoverySpec{candidates: []discoveryCandidate{{path: openAIModelsPath, parse: parseOpenAIModels}}}
+	// the standard list relative to a base already ending in the API prefix, so
+	// /v1/models collapses onto /models; each parser reads what its gateway lists
+	openAIListSpec        = openAIList(parseOpenAIModels)
+	vercelGatewayListSpec = openAIList(parseVercelGatewayModels)
+	openCodeListSpec      = openAIList(parseOpenCodeModels)
 	// openAIModelsSpec: /models on bases that serve the list at the root
 	openAIModelsSpec = discoverySpec{candidates: []discoveryCandidate{{path: "/models", parse: parseOpenAIModels}}}
 	// probeAllSpec: every known list endpoint, native local lists first for their
@@ -114,6 +132,13 @@ var discoverySpecs = map[llm.Flavor]discoverySpec{
 	llm.FlavorXiaomiCN:    openAIListSpec,
 	llm.FlavorXiaomiSGP:   openAIListSpec,
 	llm.FlavorXiaomiAMS:   openAIListSpec,
+	// the Vercel AI Gateway lists over the standard endpoint with its own shape:
+	// provider/model slug ids kept to tool-capable chat models
+	llm.FlavorVercelGateway: vercelGatewayListSpec,
+	// OpenCode serves each model on its own protocol endpoint, and its list
+	// names them, so an opted-in probe fills a per-model api and baseUrl
+	llm.FlavorOpenCode:   openCodeListSpec,
+	llm.FlavorOpenCodeGo: openCodeListSpec,
 	// LM Studio 0.4 moved its native list to /api/v1, older builds serve /api/v0
 	llm.FlavorLMStudio: {candidates: []discoveryCandidate{
 		{path: "/api/v1/models", parse: parseLMStudioV1Models, root: true},

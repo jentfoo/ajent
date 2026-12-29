@@ -44,7 +44,7 @@ func TestDetectCompat(t *testing.T) {
 		{"grok", "xai", "", want{}},
 		{"chutes_base_url", "custom", "https://api.chutes.ai/v1",
 			want{maxTokensField: llm.FieldMaxTokens}},
-		{"opencode", "opencode", "", want{}},
+		{"opencode", "opencode", "", want{maxTokensField: llm.FieldMaxTokens}},
 	}
 	t.Run("opencode_sets_reasoning_content_field", func(t *testing.T) {
 		got := detectCompat("opencode", "https://api.opencode.ai/v1", "")
@@ -55,6 +55,23 @@ func TestDetectCompat(t *testing.T) {
 		byBase := detectCompat("custom", "https://opencode.ai", "")
 		require.NotNil(t, byBase.ReasoningContentField)
 		assert.Equal(t, llm.FieldReasoningContent, *byBase.ReasoningContentField)
+	})
+
+	t.Run("opencode_requires_its_session_header", func(t *testing.T) {
+		// the gateway refuses a request without x-opencode-session, so detection
+		// turns the header on under the spelling the wire reads on every dialect
+		for _, provider := range []string{"opencode", "opencode-go"} {
+			got := detectCompat(provider, "", "")
+			require.NotNil(t, got.SendSessionAffinityHeaders, provider)
+			assert.True(t, *got.SendSessionAffinityHeaders, provider)
+			require.NotNil(t, got.SessionAffinityFormat, provider)
+			assert.Equal(t, llm.AffinityOpenCode, *got.SessionAffinityFormat, provider)
+		}
+		byBase := detectCompat("custom", "https://opencode.ai/inference/go/openai/v1", "")
+		assert.Equal(t, llm.AffinityOpenCode, *byBase.SessionAffinityFormat)
+
+		// every other family leaves the header to the flavor
+		assert.Nil(t, detectCompat("deepseek", "", "").SendSessionAffinityHeaders)
 	})
 
 	t.Run("cache_format_keys_on_literal_provider_not_base_url", func(t *testing.T) {

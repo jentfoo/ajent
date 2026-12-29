@@ -27,6 +27,8 @@ func TestFlavorFor(t *testing.T) {
 		{"unknown_key_is_generic", "myproxy", config.ProviderConfig{}, llm.FlavorGeneric},
 		{"explicit_flavor_wins", "myproxy", config.ProviderConfig{Flavor: llm.FlavorOpenRouter}, llm.FlavorOpenRouter},
 		{"explicit_beats_a_matching_key", "lmstudio", config.ProviderConfig{Flavor: llm.FlavorGeneric}, llm.FlavorGeneric},
+		{"vercel_gateway_key", "vercel-ai-gateway", config.ProviderConfig{}, llm.FlavorVercelGateway},
+		{"opencode_go_key", "opencode-go", config.ProviderConfig{}, llm.FlavorOpenCodeGo},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -454,8 +456,9 @@ func TestFlavorDefaults(t *testing.T) {
 
 	t.Run("hosted_flavors_carry_a_key_variable", func(t *testing.T) {
 		for _, f := range []llm.Flavor{
-			llm.FlavorAnthropic, llm.FlavorOpenAI, llm.FlavorOpenRouter, llm.FlavorZAI, llm.FlavorZaiCodingCN,
+			llm.FlavorAnthropic, llm.FlavorOpenAI, llm.FlavorOpenRouter, llm.FlavorVercelGateway, llm.FlavorZAI, llm.FlavorZaiCodingCN,
 			llm.FlavorDeepSeek, llm.FlavorGroq, llm.FlavorTogether, llm.FlavorXAI, llm.FlavorKimi, llm.FlavorMiniMax,
+			llm.FlavorOpenCode, llm.FlavorOpenCodeGo,
 		} {
 			assert.NotEmpty(t, flavorDefaults[f].apiKeyEnv, f.String())
 		}
@@ -516,6 +519,88 @@ func TestFlavorDefaults(t *testing.T) {
 		assert.True(t, flavorDefaults[llm.FlavorZaiCodingCN].discover)
 		assert.Equal(t, "zai-coding-cn", llm.FlavorZaiCodingCN.String())
 	})
+
+	t.Run("vercel_gateway_defaults", func(t *testing.T) {
+		// the gateway routes every vendor over OpenAI-compatible chat, and store
+		// stays off since its traffic is non-standard: the key is never sent
+		def := flavorDefaults[llm.FlavorVercelGateway]
+		assert.Equal(t, "https://ai-gateway.vercel.sh/v1", def.baseURL)
+		assert.Equal(t, "AI_GATEWAY_API_KEY", def.apiKeyEnv)
+		assert.Equal(t, llm.DialectOpenAICompletions, def.dialect)
+		assert.True(t, def.discover)
+		assert.False(t, def.caps.Store)
+		assert.Equal(t, def.caps, def.capsFor(llm.DialectOpenAICompletions))
+	})
+
+	t.Run("opencode_affinity_defaults", func(t *testing.T) {
+		// the gateway rejects a request without its conversation header, so every
+		// dialect carries the session id, and the store key is never sent
+		for _, f := range []llm.Flavor{llm.FlavorOpenCode, llm.FlavorOpenCodeGo} {
+			def := flavorDefaults[f]
+			assert.Equal(t, "OPENCODE_API_KEY", def.apiKeyEnv, f.String())
+			assert.Equal(t, llm.DialectOpenAICompletions, def.dialect, f.String())
+			assert.False(t, def.discover, f.String()) // the model list is opt-in
+			assert.True(t, def.modelEndpoints, f.String())
+			for _, dialect := range []llm.Dialect{llm.DialectOpenAICompletions, llm.DialectAnthropic, llm.DialectOpenAIResponses} {
+				caps := def.capsFor(dialect)
+				assert.Equal(t, dialect, caps.Dialect, f.String())
+				assert.True(t, caps.SessionAffinity, f.String())
+				assert.Equal(t, llm.AffinityOpenCode, caps.SessionAffinityFormat, f.String())
+				assert.False(t, caps.Store, f.String())
+			}
+		}
+		assert.Equal(t, "https://opencode.ai/inference/openai/v1", flavorDefaults[llm.FlavorOpenCode].baseURL)
+		assert.Equal(t, "https://opencode.ai/inference/go/openai/v1", flavorDefaults[llm.FlavorOpenCodeGo].baseURL)
+	})
+
+	t.Run("opencode_native_dialect_baselines", func(t *testing.T) {
+		// Claude models ride anthropic-messages with thinking replay and the cache
+		// breakpoints Claude Code relies on; OpenAI models ride responses with its
+		// output field and no developer role, which is OpenAI's own
+		def := flavorDefaults[llm.FlavorOpenCode]
+		claude := def.capsFor(llm.DialectAnthropic)
+		assert.True(t, claude.ReasoningReplay)
+		assert.True(t, claude.PromptCache)
+		assert.Equal(t, llm.FieldMaxTokens, claude.MaxTokensField)
+
+		gpt := def.capsFor(llm.DialectOpenAIResponses)
+		assert.True(t, gpt.ReasoningReplay)
+		assert.Equal(t, llm.FieldMaxOutputTokens, gpt.MaxTokensField)
+		assert.False(t, gpt.DeveloperRole)
+		assert.False(t, gpt.SupportsStrict)
+
+		qwen := def.capsFor(llm.DialectOpenAICompletions)
+		assert.Equal(t, llm.FieldMaxTokens, qwen.MaxTokensField)
+		assert.True(t, qwen.SupportsStrict)
+	})
+
+	t.Run("dialect_caps_name_their_dialect", func(t *testing.T) {
+		// a baseline keyed under one dialect but declaring another would resolve a
+		// model onto quirks meant for a different wire
+		for f, def := range flavorDefaults {
+			for dialect, caps := range def.dialectCaps {
+				assert.Equal(t, dialect, caps.Dialect, "%s %s", f.String(), dialect)
+			}
+		}
+	})
+}
+
+func TestCapsFor(t *testing.T) {
+	t.Parallel()
+
+	t.Run("single_dialect_keeps_caps", func(t *testing.T) {
+		def := flavorDefaults[llm.FlavorAnthropic]
+		assert.Equal(t, def.caps, def.capsFor(llm.DialectAnthropic))
+		assert.Equal(t, def.caps, def.capsFor(llm.DialectOpenAICompletions)) // no entry: the default stands
+	})
+
+	t.Run("multi_dialect_picks_baseline", func(t *testing.T) {
+		def := flavorDefaults[llm.FlavorOpenCode]
+		assert.Equal(t, def.caps, def.capsFor(llm.DialectOpenAICompletions))
+		assert.Equal(t, def.dialectCaps[llm.DialectAnthropic], def.capsFor(llm.DialectAnthropic))
+		assert.Equal(t, def.dialectCaps[llm.DialectOpenAIResponses], def.capsFor(llm.DialectOpenAIResponses))
+		assert.Equal(t, def.caps, def.capsFor(llm.DialectMistralConversations)) // unserved: the default again
+	})
 }
 
 func TestLookupFlavor(t *testing.T) {
@@ -527,6 +612,7 @@ func TestLookupFlavor(t *testing.T) {
 		assert.Equal(t, "https://api.anthropic.com", prof.BaseURL)
 		assert.Equal(t, "ANTHROPIC_API_KEY", prof.APIKeyEnv)
 		assert.True(t, prof.Discover)
+		assert.True(t, prof.Discoverable)
 	})
 
 	t.Run("local_flavor_has_no_key_variable", func(t *testing.T) {
@@ -541,6 +627,25 @@ func TestLookupFlavor(t *testing.T) {
 		prof, ok := LookupFlavor("kimi")
 		require.True(t, ok)
 		assert.False(t, prof.Discover)
+		assert.False(t, prof.Discoverable)
+	})
+
+	t.Run("vercel_gateway_discovers", func(t *testing.T) {
+		prof, ok := LookupFlavor("vercel-ai-gateway")
+		require.True(t, ok)
+		assert.Equal(t, "https://ai-gateway.vercel.sh/v1", prof.BaseURL)
+		assert.Equal(t, "AI_GATEWAY_API_KEY", prof.APIKeyEnv)
+		assert.True(t, prof.Discover)
+		assert.True(t, prof.Discoverable)
+	})
+
+	t.Run("opencode_list_is_opt_in", func(t *testing.T) {
+		prof, ok := LookupFlavor("opencode-go")
+		require.True(t, ok)
+		assert.Equal(t, "https://opencode.ai/inference/go/openai/v1", prof.BaseURL)
+		assert.Equal(t, "OPENCODE_API_KEY", prof.APIKeyEnv)
+		assert.False(t, prof.Discover)
+		assert.True(t, prof.Discoverable) // the probe exists for an explicit opt-in
 	})
 
 	t.Run("unknown_and_unset_names", func(t *testing.T) {

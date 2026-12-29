@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -156,4 +158,58 @@ func TestDiscoverProvider(t *testing.T) {
 			func([]byte) ([]config.ModelConfig, error) { return nil, want }, config.CacheEntry{})
 		assert.ErrorIs(t, err, want)
 	})
+}
+
+func TestDiscoverable(t *testing.T) {
+	t.Parallel()
+
+	for _, f := range []llm.Flavor{llm.FlavorOpenCode, llm.FlavorOpenCodeGo, llm.FlavorVercelGateway} {
+		assert.True(t, Discoverable(f), f.String())
+	}
+	assert.False(t, Discoverable(llm.FlavorKimi))
+}
+
+func TestProbeFlavor(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		flavor  llm.Flavor
+		fixture string
+		wantIDs []string
+	}{
+		{"vercel_gateway_slugs", llm.FlavorVercelGateway, "vercel/models.json",
+			[]string{"openai/gpt-5", "anthropic/claude-sonnet-4.5", "amazon/nova-micro"}},
+		{"opencode_per_model_endpoints", llm.FlavorOpenCode, "opencode/models.json",
+			[]string{"gpt-5.5", "claude-haiku-4-5", "big-pickle"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("..", "..", "testdata", tc.fixture))
+			require.NoError(t, err)
+			var paths []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				if r.URL.Path != "/v1/models" {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				_, _ = w.Write(data)
+			}))
+			t.Cleanup(srv.Close)
+
+			// a base carrying /v1 must be asked for /v1/models once, not /v1/v1/models
+			entry, err := ProbeFlavor(t.Context(), tc.flavor, ProbeOptions{
+				Name: tc.name, BaseURL: srv.URL + "/v1", Retry: llm.RetryPolicy{Attempts: 1},
+			}, config.CacheEntry{})
+			require.NoError(t, err)
+			assert.Equal(t, []string{"/v1/models"}, paths)
+
+			var ids []string
+			for _, m := range entry.Models {
+				ids = append(ids, m.ID)
+			}
+			assert.Equal(t, tc.wantIDs, ids)
+		})
+	}
 }

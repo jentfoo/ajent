@@ -81,6 +81,13 @@ const openRouterAffinityFormat = "openrouter"
 // AffinityOpenRouter is the SessionAffinityFormat value routing providers use.
 const AffinityOpenRouter = openRouterAffinityFormat
 
+// openCodeAffinityFormat is the opencode session-affinity header format value.
+const openCodeAffinityFormat = "opencode"
+
+// AffinityOpenCode is the SessionAffinityFormat value OpenCode endpoints read:
+// the session id rides x-opencode-session on every protocol they serve.
+const AffinityOpenCode = openCodeAffinityFormat
+
 // ValueNone is the effort spelling that disables adaptive thinking.
 const ValueNone = valueNone
 

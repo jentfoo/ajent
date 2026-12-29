@@ -34,7 +34,8 @@ func detectCompat(provider, baseURL, modelID string) config.Compat {
 	isNvidia := provider == "nvidia" || strings.Contains(baseURL, "integrate.api.nvidia.com")
 	isAntLing := provider == "ant-ling" || strings.Contains(baseURL, "api.ant-ling.com")
 	isDeepSeek := provider == "deepseek" || strings.Contains(baseURL, "deepseek.com")
-	isOpenCode := provider == "opencode" || strings.Contains(baseURL, "opencode.ai")
+	isOpenCode := provider == "opencode" || provider == "opencode-go" ||
+		strings.Contains(baseURL, "opencode.ai")
 	isOpenAI := provider == "openai" || strings.Contains(baseURL, "api.openai.com")
 	isCerebras := provider == "cerebras" || strings.Contains(baseURL, "cerebras.ai")
 	isGrok := provider == "xai" || strings.Contains(baseURL, "api.x.ai")
@@ -52,7 +53,7 @@ func detectCompat(provider, baseURL, modelID string) config.Compat {
 		isCFGateway || isAntLing
 
 	useMaxTokens := isChutes || isDeepSeek || isMoonshot ||
-		isCFGateway || isTogether || isNvidia || isAntLing || isZai
+		isCFGateway || isTogether || isNvidia || isAntLing || isZai || isOpenCode
 
 	openRouterDevRoleModel := isOpenRouter &&
 		(strings.HasPrefix(modelID, "anthropic/") || strings.HasPrefix(modelID, "openai/"))
@@ -83,6 +84,9 @@ func detectCompat(provider, baseURL, modelID string) config.Compat {
 		// opencode-go reasoning maps onto the reasoning_content field
 		reasoningField := llm.FieldReasoningContent
 		c.ReasoningContentField = &reasoningField
+		// the gateway refuses a request carrying no conversation header
+		sendAffinity := true
+		c.SendSessionAffinityHeaders = &sendAffinity
 	}
 
 	switch {
@@ -104,8 +108,11 @@ func detectCompat(provider, baseURL, modelID string) config.Compat {
 		c.CacheControlFormat = &cacheControlFormat
 	}
 	sessionAffinity := providerOpenAI
-	if isOpenRouter {
+	switch {
+	case isOpenRouter:
 		sessionAffinity = llm.AffinityOpenRouter
+	case isOpenCode:
+		sessionAffinity = llm.AffinityOpenCode
 	}
 	c.SessionAffinityFormat = &sessionAffinity
 

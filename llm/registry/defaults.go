@@ -10,6 +10,7 @@ import (
 
 	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/llm/config"
+	"github.com/jentfoo/ajent/llm/internal/wire"
 )
 
 // Provider name spellings shared by detection and compat values.
@@ -49,6 +50,20 @@ type flavorDefault struct {
 	timeouts  llm.Timeouts
 	discover  bool
 	caps      llm.Capabilities
+	// dialectCaps holds the baselines for the other dialects the endpoint serves
+	// natively, keyed by dialect; a model resolving to one takes its entry over caps
+	dialectCaps map[llm.Dialect]llm.Capabilities
+	// modelEndpoints: every model sits on its own protocol endpoint, so an entry
+	// naming neither api nor baseUrl takes the provider's in their place
+	modelEndpoints bool
+}
+
+// capsFor returns the baseline for a model resolving to dialect.
+func (d flavorDefault) capsFor(dialect llm.Dialect) llm.Capabilities {
+	if c, ok := d.dialectCaps[dialect]; ok {
+		return c
+	}
+	return d.caps
 }
 
 // chatCaps is the generic chat-completions baseline shared by the hosted
@@ -111,6 +126,42 @@ func mistralCaps() llm.Capabilities {
 	caps.PromptCache = true
 	caps.SupportsExplicitPromptCache = true
 	return caps
+}
+
+// responsesCaps is the OpenAI Responses baseline for a hosted responses
+// endpoint in front of another vendor: the wire shape with local estimates,
+// no developer role (OpenAI's own) and no strict key on tools, matching the
+// openai flavor.
+func responsesCaps() llm.Capabilities {
+	caps := chatCaps()
+	caps.Dialect = llm.DialectOpenAIResponses
+	caps.Thinking = llm.ThinkingOpenAI
+	caps.ReasoningReplay = true
+	caps.PromptCache = true
+	caps.MaxTokensField = llm.FieldMaxOutputTokens
+	caps.SupportsStrict = false
+	return caps
+}
+
+// openCodeCaps layers OpenCode's rules onto a dialect baseline: the session id
+// rides x-opencode-session on every protocol it serves. Store stays off, as on
+// every non-standard endpoint: the key is never sent.
+func openCodeCaps(base llm.Capabilities) llm.Capabilities {
+	base.SessionAffinity = true
+	base.SessionAffinityFormat = llm.AffinityOpenCode
+	return base
+}
+
+// openCodeDialectCaps is the baselines for the dialects OpenCode serves beside
+// chat-completions: Claude models on anthropic-messages, where the endpoint
+// honors the dialect's cache breakpoints, and OpenAI models on responses.
+func openCodeDialectCaps() map[llm.Dialect]llm.Capabilities {
+	anthropic := anthropicCaps()
+	anthropic.PromptCache = true
+	return map[llm.Dialect]llm.Capabilities{
+		llm.DialectAnthropic:       openCodeCaps(anthropic),
+		llm.DialectOpenAIResponses: openCodeCaps(responsesCaps()),
+	}
 }
 
 // flavorDefaults is the entire compiled in catalogue. Adding a model here would
@@ -357,6 +408,36 @@ var flavorDefaults = map[llm.Flavor]flavorDefault{
 		discover:  true,
 		caps:      chatCaps(),
 	},
+	// The Vercel AI Gateway routes every vendor over OpenAI-compatible chat.
+	// Store stays off: the gateway classifies its traffic as non-standard, so
+	// the key is never sent.
+	llm.FlavorVercelGateway: {
+		dialect:   llm.DialectOpenAICompletions,
+		baseURL:   "https://ai-gateway.vercel.sh/v1",
+		apiKeyEnv: "AI_GATEWAY_API_KEY",
+		discover:  true,
+		caps:      chatCaps(),
+	},
+	// OpenCode serves each model on its own protocol endpoint, so a model entry
+	// names its api and baseUrl, which an opted-in discovery fills from the
+	// server's list. The provider default is the generic chat-completions gateway.
+	// Store stays off like every non-standard endpoint.
+	llm.FlavorOpenCode: {
+		dialect:        llm.DialectOpenAICompletions,
+		baseURL:        "https://opencode.ai/inference/openai/v1",
+		apiKeyEnv:      "OPENCODE_API_KEY",
+		caps:           openCodeCaps(chatCaps()),
+		dialectCaps:    openCodeDialectCaps(),
+		modelEndpoints: true,
+	},
+	llm.FlavorOpenCodeGo: {
+		dialect:        llm.DialectOpenAICompletions,
+		baseURL:        "https://opencode.ai/inference/go/openai/v1",
+		apiKeyEnv:      "OPENCODE_API_KEY",
+		caps:           openCodeCaps(chatCaps()),
+		dialectCaps:    openCodeDialectCaps(),
+		modelEndpoints: true,
+	},
 	// Anthropic-protocol endpoints served by other vendors. None offer a model
 	// list, so the wizard asks for one id and config declares the rest.
 	llm.FlavorKimi: {
@@ -478,7 +559,10 @@ func flavorFor(name string, cfg config.ProviderConfig) llm.Flavor {
 type FlavorProfile struct {
 	BaseURL   string
 	APIKeyEnv string
-	Discover  bool
+	// Discover is whether discovery runs without opting in, Discoverable
+	// whether a list endpoint exists at all to opt into.
+	Discover     bool
+	Discoverable bool
 }
 
 // LookupFlavor returns the profile for a flavor name.
@@ -488,7 +572,8 @@ func LookupFlavor(name string) (FlavorProfile, bool) {
 		return FlavorProfile{}, false
 	}
 	def := flavorDefaults[f]
-	return FlavorProfile{BaseURL: def.baseURL, APIKeyEnv: def.apiKeyEnv, Discover: def.discover}, true
+	return FlavorProfile{BaseURL: def.baseURL, APIKeyEnv: def.apiKeyEnv,
+		Discover: def.discover, Discoverable: wire.Discoverable(f)}, true
 }
 
 // dialectFor returns the wire dialect a provider speaks: its configured api,

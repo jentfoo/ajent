@@ -95,6 +95,9 @@ const (
 	FlavorXiaomiCN
 	FlavorXiaomiSGP
 	FlavorXiaomiAMS
+	FlavorOpenCode
+	FlavorOpenCodeGo
+	FlavorVercelGateway
 	FlavorLMStudio
 	FlavorLlamaCpp
 	FlavorGeneric
@@ -104,39 +107,42 @@ const (
 )
 
 var flavorNames = enumNames[Flavor]{
-	FlavorUnset:       "",
-	FlavorAnthropic:   providerAnthropic,
-	FlavorOpenAI:      providerOpenAI,
-	FlavorZAI:         "zai",
-	FlavorZaiCodingCN: "zai-coding-cn",
-	FlavorOpenRouter:  openRouterAffinityFormat,
-	FlavorDeepSeek:    "deepseek",
-	FlavorTogether:    "together",
-	FlavorXAI:         "xai",
-	FlavorGroq:        "groq",
-	FlavorMistral:     "mistral",
-	FlavorMoonshotAI:  "moonshotai",
-	FlavorMoonshotCN:  "moonshotai-cn",
-	FlavorKimi:        "kimi",
-	FlavorGoogle:      "google",
-	FlavorCerebras:    "cerebras",
-	FlavorNVIDIA:      "nvidia",
-	FlavorHuggingFace: "huggingface",
-	FlavorMiniMax:     "minimax",
-	FlavorMiniMaxCN:   "minimax-cn",
-	FlavorBaseten:     "baseten",
-	FlavorAntLing:     "ant-ling",
-	FlavorFireworks:   "fireworks",
-	FlavorQwenPlan:    "qwen-token-plan",
-	FlavorQwenPlanCN:  "qwen-token-plan-cn",
-	FlavorXiaomi:      "xiaomi",
-	FlavorXiaomiCN:    "xiaomi-token-plan-cn",
-	FlavorXiaomiSGP:   "xiaomi-token-plan-sgp",
-	FlavorXiaomiAMS:   "xiaomi-token-plan-ams",
-	FlavorLMStudio:    "lmstudio",
-	FlavorLlamaCpp:    "llamacpp",
-	FlavorGeneric:     "generic",
-	FlavorUnknown:     nameUnknown,
+	FlavorUnset:         "",
+	FlavorAnthropic:     providerAnthropic,
+	FlavorOpenAI:        providerOpenAI,
+	FlavorZAI:           "zai",
+	FlavorZaiCodingCN:   "zai-coding-cn",
+	FlavorOpenRouter:    openRouterAffinityFormat,
+	FlavorDeepSeek:      "deepseek",
+	FlavorTogether:      "together",
+	FlavorXAI:           "xai",
+	FlavorGroq:          "groq",
+	FlavorMistral:       "mistral",
+	FlavorMoonshotAI:    "moonshotai",
+	FlavorMoonshotCN:    "moonshotai-cn",
+	FlavorKimi:          "kimi",
+	FlavorGoogle:        "google",
+	FlavorCerebras:      "cerebras",
+	FlavorNVIDIA:        "nvidia",
+	FlavorHuggingFace:   "huggingface",
+	FlavorMiniMax:       "minimax",
+	FlavorMiniMaxCN:     "minimax-cn",
+	FlavorBaseten:       "baseten",
+	FlavorAntLing:       "ant-ling",
+	FlavorFireworks:     "fireworks",
+	FlavorQwenPlan:      "qwen-token-plan",
+	FlavorQwenPlanCN:    "qwen-token-plan-cn",
+	FlavorXiaomi:        "xiaomi",
+	FlavorXiaomiCN:      "xiaomi-token-plan-cn",
+	FlavorXiaomiSGP:     "xiaomi-token-plan-sgp",
+	FlavorXiaomiAMS:     "xiaomi-token-plan-ams",
+	FlavorOpenCode:      "opencode",
+	FlavorOpenCodeGo:    "opencode-go",
+	FlavorVercelGateway: "vercel-ai-gateway",
+	FlavorLMStudio:      "lmstudio",
+	FlavorLlamaCpp:      "llamacpp",
+	FlavorGeneric:       "generic",
+	FlavorUnknown:       nameUnknown,
 }
 
 // String returns the configuration name of the flavor.

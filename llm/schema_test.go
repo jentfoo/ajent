@@ -72,6 +72,9 @@ func TestParseFlavor(t *testing.T) {
 		{"canonical_name", "anthropic", FlavorAnthropic},
 		{"case_insensitive", "Lmstudio", FlavorLMStudio},
 		{"local_server_flavor", "llamacpp", FlavorLlamaCpp},
+		{"vercel_gateway", "vercel-ai-gateway", FlavorVercelGateway},
+		{"opencode", "opencode", FlavorOpenCode},
+		{"opencode_go", "opencode-go", FlavorOpenCodeGo},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

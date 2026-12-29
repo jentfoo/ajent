@@ -243,14 +243,20 @@ func (r *Registry) rebuild(f config.File, cache map[string]config.CacheEntry, pr
 				continue
 			}
 			modelDialect, _ := modelEndpoint(ctx, mc)
+			if guessesEndpoint(def, cfg, mc) {
+				warnings = append(warnings, Warning{Kind: WarningEndpointFallback, Provider: name, Model: mc.ID,
+					Message: fmt.Sprintf("provider %s model %s: declares neither api nor baseUrl, using the provider's %s endpoint; "+
+						"declare both to use the model's own", name, mc.ID, modelDialect)})
+			}
 			// detection refines the format further at adapter build, but no vendor
 			// detects to baseten, so config decides whether chatTemplateArgs is read
-			think := resolveCaps(def.caps, cfg.Compat, mc.Compat).Thinking
+			base := def.capsFor(modelDialect)
+			think := resolveCaps(base, cfg.Compat, mc.Compat).Thinking
 			for _, w := range compatWarnings(mc.Compat, modelDialect, think) {
 				warnings = append(warnings, Warning{Kind: WarningCompat, Provider: name, Model: mc.ID,
 					Message: fmt.Sprintf("provider %s model %s: %s", name, mc.ID, w)})
 			}
-			models = append(models, resolveModel(ctx, def.caps, cfg.Compat, mc))
+			models = append(models, resolveModel(ctx, base, cfg.Compat, mc))
 		}
 	}
 
@@ -325,6 +331,14 @@ func keepActive(snap *snapshot, prev *snapshot, warnings *[]Warning) {
 func dialectChoices() string {
 	return strings.Join([]string{llm.DialectAnthropic.String(), llm.DialectOpenAIResponses.String(),
 		llm.DialectOpenAICompletions.String(), llm.DialectMistralConversations.String()}, ", ")
+}
+
+// guessesEndpoint reports whether a model under a flavor that serves each model
+// on its own endpoint names neither api nor baseUrl while nothing at provider
+// scope pins either, so the provider default stands in for its own.
+func guessesEndpoint(def flavorDefault, cfg config.ProviderConfig, mc config.ModelConfig) bool {
+	return def.modelEndpoints && mc.API == llm.DialectUnset && mc.BaseURL == "" &&
+		cfg.API == llm.DialectUnset && cfg.BaseURL == ""
 }
 
 // providerFingerprint hashes a provider declaration, so an unchanged re-read keeps
@@ -498,6 +512,12 @@ func mergeAny(base, src map[string]any) map[string]any {
 func enrichModel(declared, discovered config.ModelConfig) config.ModelConfig {
 	if declared.Name == "" {
 		declared.Name = discovered.Name
+	}
+	if declared.API == llm.DialectUnset {
+		declared.API = discovered.API
+	}
+	if declared.BaseURL == "" {
+		declared.BaseURL = discovered.BaseURL
 	}
 	if declared.ContextWindow == nil {
 		declared.ContextWindow = discovered.ContextWindow

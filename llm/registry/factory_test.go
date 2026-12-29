@@ -201,6 +201,21 @@ func TestNewProviderModel(t *testing.T) {
 		assert.Equal(t, llm.DialectAnthropic, m.Caps.Dialect)
 	})
 
+	t.Run("per_model_dialect_takes_its_baseline", func(t *testing.T) {
+		// a multi-dialect flavor owes a model on another of its dialects that
+		// dialect's defaults, not the provider default's quirks
+		_, m, err := NewProvider("opencode", config.ProviderConfig{
+			APIKey: "k",
+			Models: []config.ModelConfig{{ID: "claude-opus-4-7", API: llm.DialectAnthropic,
+				BaseURL: "https://opencode.ai/inference/anthropic"}},
+		}, llm.FlavorOpenCode, ProviderOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, llm.DialectAnthropic, m.Caps.Dialect)
+		assert.True(t, m.Caps.ReasoningReplay)
+		assert.True(t, m.Caps.PromptCache)
+		assert.Equal(t, llm.AffinityOpenCode, m.Caps.SessionAffinityFormat)
+	})
+
 	t.Run("per_model_base_url_flows_through", func(t *testing.T) {
 		// a declared per-model baseUrl overrides the provider's, as the registry resolves it
 		_, m, err := NewProvider("local", config.ProviderConfig{

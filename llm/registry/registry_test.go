@@ -381,6 +381,16 @@ func TestMergeModels(t *testing.T) {
 		assert.Equal(t, 7777, got[0].ThinkingBudgets[llm.LevelHigh])
 	})
 
+	t.Run("discovery_fills_the_endpoint", func(t *testing.T) {
+		// a gateway listing per-model endpoints supplies the ones a bare
+		// declaration left unset, like any other field
+		d := []config.ModelConfig{{ID: "a"}}
+		disc := []config.ModelConfig{{ID: "a", API: llm.DialectAnthropic, BaseURL: "https://h/anthropic"}}
+		got, _ := mergeModels(d, disc, nil, config.DiscoverAddNone)
+		assert.Equal(t, llm.DialectAnthropic, got[0].API)
+		assert.Equal(t, "https://h/anthropic", got[0].BaseURL)
+	})
+
 	t.Run("discovery_supplies_everything_when_nothing_declared", func(t *testing.T) {
 		got, _ := mergeModels(nil, discovered, nil, config.DiscoverAddNone)
 		assert.Len(t, got, 3)
@@ -508,6 +518,40 @@ func TestMergeModels(t *testing.T) {
 		assert.Nil(t, got.SupportsStreamUsage)
 		assert.False(t, *got.SupportsUsageInStreaming)
 		assert.True(t, *f.Providers["p"].Models[0].Compat.SupportsStreamUsage) // the file is untouched
+	})
+}
+
+func TestEnrichModel(t *testing.T) {
+	t.Parallel()
+
+	// the merge rule at the field level: discovery fills what a declaration left
+	// unset and never touches what it set
+	discovered := config.ModelConfig{
+		ID: "m", Name: "Discovered", API: llm.DialectOpenAIResponses, BaseURL: "https://h/openai/v1",
+		ContextWindow: ptr(200000),
+	}
+
+	t.Run("fills_the_unset_endpoint", func(t *testing.T) {
+		got := enrichModel(config.ModelConfig{ID: "m"}, discovered)
+		assert.Equal(t, llm.DialectOpenAIResponses, got.API)
+		assert.Equal(t, "https://h/openai/v1", got.BaseURL)
+		assert.Equal(t, "Discovered", got.Name)
+		assert.Equal(t, 200000, *got.ContextWindow)
+	})
+
+	t.Run("declared_endpoint_survives", func(t *testing.T) {
+		declared := config.ModelConfig{ID: "m", Name: "Mine", API: llm.DialectAnthropic, BaseURL: "https://mine/anthropic"}
+		got := enrichModel(declared, discovered)
+		assert.Equal(t, llm.DialectAnthropic, got.API)
+		assert.Equal(t, "https://mine/anthropic", got.BaseURL)
+		assert.Equal(t, "Mine", got.Name)
+		assert.Equal(t, 200000, *got.ContextWindow) // the window still fills in
+	})
+
+	t.Run("blank_discovery_leaves_the_declaration", func(t *testing.T) {
+		declared := config.ModelConfig{ID: "m", API: llm.DialectAnthropic, BaseURL: "https://mine/anthropic"}
+		got := enrichModel(declared, config.ModelConfig{ID: "m"})
+		assert.Equal(t, declared, got)
 	})
 }
 

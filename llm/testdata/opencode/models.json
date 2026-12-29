@@ -1,0 +1,641 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "gpt-5.5",
+      "object": "model",
+      "created": 1798501785,
+      "owned_by": "opencode",
+      "name": "GPT-5.5",
+      "canonical_id": "openai/gpt-5.5",
+      "type": "chat",
+      "description": "Default frontier GPT for coding, computer use, research, and knowledge work",
+      "family": "gpt",
+      "open_weights": false,
+      "knowledge": "2025-12-01",
+      "release_date": "2026-04-23",
+      "last_updated": "2026-04-23",
+      "modalities": {
+        "input": [
+          "text",
+          "image/jpeg",
+          "image/png",
+          "image/gif",
+          "image/webp",
+          "application/pdf"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "capabilities": {
+        "tools": {
+          "supported": true
+        },
+        "reasoning": {
+          "supported": true,
+          "effort": [
+            "none",
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "structured_output": true,
+        "temperature": true,
+        "top_p": true,
+        "top_k": false,
+        "system_updates": true,
+        "effort_updates": false,
+        "service_tier": [
+          "priority",
+          "flex"
+        ],
+        "batch": true
+      },
+      "limit": {
+        "context": 1050000,
+        "input": 922000,
+        "output": 128000
+      },
+      "cost": {
+        "text": {
+          "input": {
+            "price": 5,
+            "cache": {
+              "read": 0.5
+            },
+            "overrides": [
+              {
+                "when": {
+                  "context": {
+                    "gt": 272000
+                  }
+                },
+                "price": 10,
+                "cache": {
+                  "read": 1
+                }
+              }
+            ]
+          },
+          "output": {
+            "price": 30,
+            "overrides": [
+              {
+                "when": {
+                  "context": {
+                    "gt": 272000
+                  }
+                },
+                "price": 45
+              }
+            ]
+          }
+        },
+        "multipliers": [
+          {
+            "when": {
+              "service_tier": {
+                "equals": "priority"
+              }
+            },
+            "factor": {
+              "text": 2.5
+            }
+          },
+          {
+            "when": {
+              "service_tier": {
+                "equals": "flex"
+              }
+            },
+            "factor": {
+              "text": 0.5
+            }
+          },
+          {
+            "when": {
+              "batch": {
+                "equals": true
+              }
+            },
+            "factor": {
+              "text": 0.5
+            }
+          }
+        ]
+      },
+      "api": {
+        "responses": {
+          "base_url": "https://opencode.ai/inference/openai/v1",
+          "sdk": {
+            "aisdk": "@ai-sdk/openai",
+            "opencodeai": "@opencode/ai/providers/openai/responses"
+          },
+          "capabilities": {
+            "system_updates": true,
+            "tools": {
+              "strict": true,
+              "choice": [
+                "auto",
+                "none",
+                "required",
+                "tool"
+              ],
+              "search": true,
+              "freeform": [
+                "text",
+                "lark",
+                "regex"
+              ],
+              "updates": [],
+              "async": false
+            }
+          }
+        }
+      },
+      "recommended_api": "responses"
+    },
+    {
+      "id": "claude-haiku-4-5",
+      "object": "model",
+      "created": 1798501785,
+      "owned_by": "opencode",
+      "name": "Claude Haiku 4.5",
+      "canonical_id": "anthropic/claude-haiku-4-5",
+      "type": "chat",
+      "description": "Fast Claude model for responsive assistance, classification, and lightweight agents",
+      "family": "claude-haiku",
+      "open_weights": false,
+      "knowledge": "2025-02-28",
+      "release_date": "2025-10-15",
+      "last_updated": "2025-10-15",
+      "modalities": {
+        "input": [
+          "text",
+          "image/jpeg",
+          "image/png",
+          "image/gif",
+          "image/webp",
+          "application/pdf"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "capabilities": {
+        "tools": {
+          "supported": true
+        },
+        "reasoning": {
+          "supported": true,
+          "budget": {
+            "min": 1024
+          }
+        },
+        "cache": {
+          "explicit": {
+            "ttl": [
+              "5m",
+              "1h"
+            ],
+            "max_breakpoints": 4,
+            "targets": [
+              "tools",
+              "system",
+              "messages"
+            ],
+            "min_tokens": 4096
+          }
+        },
+        "temperature": true,
+        "top_p": true,
+        "top_k": true,
+        "system_updates": false,
+        "effort_updates": false,
+        "batch": true
+      },
+      "limit": {
+        "context": 200000,
+        "output": 64000
+      },
+      "cost": {
+        "text": {
+          "input": {
+            "price": 1,
+            "cache": {
+              "read": 0.1,
+              "write": 1.25
+            }
+          },
+          "output": {
+            "price": 5
+          }
+        },
+        "multipliers": [
+          {
+            "when": {
+              "batch": {
+                "equals": true
+              }
+            },
+            "factor": {
+              "text": 0.5
+            }
+          }
+        ]
+      },
+      "api": {
+        "messages": {
+          "base_url": "https://opencode.ai/inference/anthropic/v1",
+          "sdk": {
+            "aisdk": "@ai-sdk/anthropic",
+            "opencodeai": "@opencode/ai/providers/anthropic"
+          },
+          "capabilities": {
+            "tools": {
+              "strict": true,
+              "choice": [
+                "auto",
+                "none",
+                "required",
+                "tool"
+              ],
+              "search": true,
+              "updates": [],
+              "async": false
+            }
+          }
+        }
+      },
+      "recommended_api": "messages"
+    },
+    {
+      "id": "big-pickle",
+      "object": "model",
+      "created": 1798501785,
+      "owned_by": "opencode",
+      "name": "Big Pickle",
+      "type": "chat",
+      "description": "Reasoning model for deliberate analysis, multi-step problem solving, and tool use",
+      "family": "big-pickle",
+      "open_weights": false,
+      "knowledge": "2025-01",
+      "release_date": "2025-10-17",
+      "last_updated": "2025-10-17",
+      "modalities": {
+        "input": [
+          "text"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "capabilities": {
+        "tools": {
+          "supported": true
+        },
+        "reasoning": {
+          "supported": true
+        },
+        "structured_output": true,
+        "temperature": true,
+        "system_updates": false,
+        "effort_updates": false
+      },
+      "limit": {
+        "context": 200000,
+        "input": 160000,
+        "output": 32000
+      },
+      "cost": {
+        "text": {
+          "input": {
+            "price": 0,
+            "cache": {
+              "read": 0,
+              "write": 0
+            }
+          },
+          "output": {
+            "price": 0
+          }
+        }
+      },
+      "api": {
+        "chat-completions": {
+          "base_url": "https://opencode.ai/inference/openai/v1",
+          "sdk": {
+            "aisdk": "@ai-sdk/openai-compatible",
+            "opencodeai": "@opencode/ai/providers/openai-compatible"
+          },
+          "compatibility": {
+            "reasoning_field": "reasoning_content"
+          },
+          "capabilities": {
+            "tools": {
+              "updates": [],
+              "async": false
+            }
+          }
+        }
+      },
+      "recommended_api": "chat-completions"
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "object": "model",
+      "created": 1798501785,
+      "owned_by": "opencode",
+      "name": "Gemini 3.8 Flash",
+      "canonical_id": "google/gemini-3.8-flash",
+      "type": "chat",
+      "description": "Google's most intelligent Flash model, engineered for long-horizon software engineering, autonomous agents, and complex enterprise workflows",
+      "family": "gemini-flash",
+      "open_weights": false,
+      "knowledge": "2026-03",
+      "release_date": "2026-09-02",
+      "last_updated": "2026-09-02",
+      "modalities": {
+        "input": [
+          "text",
+          "image/png",
+          "image/jpeg",
+          "image/webp",
+          "image/heic",
+          "image/heif",
+          "video/mp4",
+          "video/mpeg",
+          "video/mov",
+          "video/avi",
+          "video/x-flv",
+          "video/mpg",
+          "video/webm",
+          "video/wmv",
+          "video/3gpp",
+          "audio/wav",
+          "audio/mp3",
+          "audio/aiff",
+          "audio/aac",
+          "audio/ogg",
+          "audio/flac",
+          "audio/mpeg",
+          "audio/m4a",
+          "audio/l16",
+          "audio/opus",
+          "audio/alaw",
+          "audio/mulaw",
+          "audio/webm",
+          "application/pdf"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "capabilities": {
+        "tools": {
+          "supported": true
+        },
+        "reasoning": {
+          "supported": true,
+          "effort": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "cache": {
+          "implicit": true
+        },
+        "structured_output": true,
+        "temperature": true,
+        "top_p": true,
+        "top_k": true,
+        "system_updates": false,
+        "effort_updates": false,
+        "batch": true
+      },
+      "limit": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "cost": {
+        "text": {
+          "input": {
+            "price": 0.75,
+            "cache": {
+              "read": 0.075
+            }
+          },
+          "output": {
+            "price": 3.75
+          }
+        },
+        "audio": {
+          "input": {
+            "price": 0.75
+          }
+        },
+        "multipliers": [
+          {
+            "when": {
+              "date": {
+                "gte": "2027-01-01"
+              }
+            },
+            "factor": 2
+          },
+          {
+            "when": {
+              "batch": {
+                "equals": true
+              }
+            },
+            "factor": {
+              "text": {
+                "input": {
+                  "price": 0.5,
+                  "cache": {
+                    "read": 0.5
+                  }
+                },
+                "output": 0.5
+              },
+              "audio": {
+                "input": {
+                  "price": 0.5,
+                  "cache": {
+                    "read": 0.5
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "api": {
+        "generate-content": {
+          "base_url": "https://opencode.ai/inference/google/v1beta",
+          "sdk": {
+            "aisdk": "@ai-sdk/google",
+            "opencodeai": "@opencode/ai/providers/google"
+          },
+          "capabilities": {
+            "tools": {
+              "choice": [
+                "auto",
+                "none",
+                "required",
+                "tool"
+              ],
+              "updates": [],
+              "async": false
+            }
+          }
+        },
+        "interactions": {
+          "base_url": "https://opencode.ai/inference/google/v1beta",
+          "sdk": {
+            "aisdk": "@ai-sdk/google",
+            "opencodeai": "@opencode/ai/providers/google/interactions"
+          },
+          "capabilities": {
+            "tools": {
+              "choice": [
+                "auto",
+                "none",
+                "required",
+                "tool"
+              ],
+              "updates": [],
+              "async": false
+            }
+          }
+        }
+      },
+      "recommended_api": "interactions"
+    },
+    {
+      "id": "bge-m3",
+      "object": "model",
+      "created": 1798501785,
+      "owned_by": "opencode",
+      "name": "BGE M3",
+      "type": "embedding",
+      "canonical_id": "baai/bge-m3",
+      "description": "Multilingual embedding model combining dense, sparse, and multi-vector retrieval",
+      "family": "bge",
+      "open_weights": true,
+      "release_date": "2024-01-30",
+      "last_updated": "2024-01-30",
+      "modalities": {
+        "input": [
+          "text"
+        ],
+        "output": [
+          "embedding"
+        ]
+      },
+      "capabilities": {
+        "tools": {
+          "supported": false
+        },
+        "reasoning": {
+          "supported": false
+        },
+        "temperature": false,
+        "top_p": false,
+        "top_k": false,
+        "system_updates": false,
+        "effort_updates": false
+      },
+      "limit": {
+        "context": 8192,
+        "output": 0
+      },
+      "cost": {
+        "text": {
+          "input": {
+            "price": 0.01
+          },
+          "output": {
+            "price": 0
+          }
+        }
+      },
+      "api": {
+        "embeddings": {
+          "base_url": "https://opencode.ai/inference/openai/v1",
+          "sdk": {
+            "aisdk": "@ai-sdk/openai-compatible",
+            "opencodeai": "@opencode/ai/providers/openai-compatible/embeddings"
+          }
+        }
+      },
+      "recommended_api": "embeddings"
+    },
+    {
+      "id": "jev-1.13",
+      "object": "model",
+      "created": 1798501785,
+      "owned_by": "opencode",
+      "name": "Jev 1.13",
+      "type": "decision",
+      "canonical_id": "typesafe/jev-1.13.0",
+      "description": "System One model for fast, typed probabilistic decisions over text or structured state",
+      "family": "jev",
+      "open_weights": false,
+      "release_date": "2026-09-15",
+      "last_updated": "2026-09-15",
+      "modalities": {
+        "input": [
+          "text",
+          "image/png",
+          "image/jpeg"
+        ],
+        "output": [
+          "decision"
+        ]
+      },
+      "capabilities": {
+        "tools": {
+          "supported": false
+        },
+        "reasoning": {
+          "supported": false
+        },
+        "structured_output": true,
+        "temperature": false,
+        "top_p": false,
+        "top_k": false,
+        "system_updates": false,
+        "effort_updates": false
+      },
+      "limit": {
+        "context": 64000
+      },
+      "cost": {
+        "text": {
+          "input": {
+            "price": 0.042
+          },
+          "output": {
+            "price": 0
+          }
+        }
+      },
+      "api": {
+        "systemone": {
+          "base_url": "https://opencode.ai/inference/systemone/v1",
+          "sdk": {
+            "aisdk": "@ai-sdk/typesafe-ai",
+            "opencodeai": "@opencode/ai/providers/opencode/decisions"
+          }
+        }
+      },
+      "recommended_api": "systemone"
+    }
+  ]
+}

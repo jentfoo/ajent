@@ -2,6 +2,9 @@ module github.com/jentfoo/ajent
 
 go 1.26.5
 
+// the root builds against the local llm module between tags
+replace github.com/jentfoo/ajent/llm => ./llm
+
 require (
 	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/aymanbagabas/go-udiff v0.4.2

@@ -118,6 +118,7 @@ func TestDiscover(t *testing.T) {
 			{"deepseek", "/models", "openaimodels/models.json", 3},
 			{"google", "/models", "openaimodels/models.json", 3},
 			{"openrouter", "/models", "openrouter/models.json", 2},
+			{"vercel-ai-gateway", "/v1/models", "vercel/models.json", 3},
 			{"lmstudio", "/api/v1/models", "lmstudio/models-v1.json", 2},
 			{"llamacpp", "/props", "llamacpp/props.json", 1},
 		}
@@ -148,6 +149,28 @@ func TestDiscover(t *testing.T) {
 		assert.Empty(t, warnings)
 		require.Contains(t, cache, "lutra")
 		assert.Len(t, cache["lutra"].Models, 3)
+	})
+
+	t.Run("opencode_list_needs_opt_in", func(t *testing.T) {
+		var hits int
+		srv := discoveryServer(t, "/v1/models", "opencode/models.json", &hits)
+		f := config.File{Providers: map[string]config.ProviderConfig{"opencode": {BaseURL: srv.URL + "/v1"}}}
+
+		_, warnings := Discover(t.Context(), f, nil, opts())
+		assert.Empty(t, warnings)
+		assert.Zero(t, hits) // off by default, so nothing is asked
+
+		optedIn := f.Providers["opencode"]
+		optedIn.Discover = ptr(true)
+		f.Providers["opencode"] = optedIn
+		cache, warnings := Discover(t.Context(), f, nil, opts())
+		assert.Empty(t, warnings)
+		require.Contains(t, cache, "opencode")
+		require.Len(t, cache["opencode"].Models, 3)
+		assert.Equal(t, 1, hits) // asked at /v1/models once, under the base's own /v1
+		// every entry carries the protocol endpoint it is served on
+		assert.Equal(t, llm.DialectAnthropic, cache["opencode"].Models[1].API)
+		assert.Equal(t, "https://opencode.ai/inference/anthropic", cache["opencode"].Models[1].BaseURL)
 	})
 
 	t.Run("generic_base_ending_in_v1_drops_the_prefix", func(t *testing.T) {

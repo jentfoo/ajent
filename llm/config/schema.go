@@ -145,7 +145,7 @@ type Compat struct {
 	CacheControlFormat    *string           `json:"cacheControlFormat,omitempty"`
 	Tokenizer             *string           `json:"tokenizer,omitempty"`
 	ThinkTags             []string          `json:"thinkTags,omitempty"` // open then close
-	SessionAffinityFormat *string           `json:"sessionAffinityFormat,omitempty" dialect:"openai-completions,openai-responses"`
+	SessionAffinityFormat *string           `json:"sessionAffinityFormat,omitempty" dialect:"anthropic-messages,openai-completions,openai-responses"`
 	DeferredTools         *string           `json:"deferredToolsMode,omitempty" dialect:"openai-completions"`
 
 	SupportsDeveloperRole    *bool `json:"supportsDeveloperRole,omitempty"`

@@ -31,6 +31,10 @@ const (
 	// WarningDiscoveryFailed means a discovery pass failed for the provider and any
 	// cached entries were kept.
 	WarningDiscoveryFailed
+	// WarningEndpointFallback means a model under a flavor that serves each model
+	// on its own endpoint declared neither api nor baseUrl, so the provider
+	// default stands in for its own.
+	WarningEndpointFallback
 )
 
 var warningKindNames = map[WarningKind]string{
@@ -44,6 +48,7 @@ var warningKindNames = map[WarningKind]string{
 	WarningEmptyModelID:        "empty_model_id",
 	WarningDuplicateAlias:      "duplicate_alias",
 	WarningDiscoveryFailed:     "discovery_failed",
+	WarningEndpointFallback:    "endpoint_fallback",
 }
 
 // String returns the stable name of the kind, used in logs and metrics.

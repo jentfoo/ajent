@@ -90,6 +90,46 @@ func TestSessionAffinityHeaders(t *testing.T) {
 		assert.Equal(t, "sess-1", got.Header.Get("x-session-id"))
 	})
 
+	t.Run("compat_opencode_header", func(t *testing.T) {
+		srv, got := sseServer(t, "compat/text.sse")
+		p := newCompatTestProvider(t, srv.URL)
+		m := compatModel(func(c *llm.Capabilities) { c.SessionAffinity = true; c.SessionAffinityFormat = llm.AffinityOpenCode })
+
+		s, err := p.Stream(t.Context(), llm.Request{Model: m, SessionID: "sess-1"})
+		require.NoError(t, err)
+		collect(t, s)
+
+		assert.Equal(t, "sess-1", got.Header.Get("x-opencode-session"))
+		assert.Empty(t, got.Header.Get("x-session-id")) // the openai spellings stay off
+	})
+
+	t.Run("opencode_header_needs_session", func(t *testing.T) {
+		srv, got := sseServer(t, "compat/text.sse")
+		p := newCompatTestProvider(t, srv.URL)
+		m := compatModel(func(c *llm.Capabilities) { c.SessionAffinity = true; c.SessionAffinityFormat = llm.AffinityOpenCode })
+
+		s, err := p.Stream(t.Context(), llm.Request{Model: m})
+		require.NoError(t, err)
+		collect(t, s)
+
+		assert.Empty(t, got.Header.Get("x-opencode-session"))
+	})
+
+	t.Run("anthropic_opencode_header", func(t *testing.T) {
+		// opencode serves Claude models on anthropic-messages and reads the same
+		// name there, so the format outranks the dialect's own
+		srv, got := sseServer(t, "anthropic/text.sse")
+		p := newAnthropicTestProvider(t, srv.URL)
+		m := anthropicModel(func(c *llm.Capabilities) { c.SessionAffinity = true; c.SessionAffinityFormat = llm.AffinityOpenCode })
+
+		s, err := p.Stream(t.Context(), llm.Request{Model: m, SessionID: "sess-1"})
+		require.NoError(t, err)
+		collect(t, s)
+
+		assert.Equal(t, "sess-1", got.Header.Get("x-opencode-session"))
+		assert.Empty(t, got.Header.Get("x-session-affinity"))
+	})
+
 	t.Run("model_headers_not_mutated", func(t *testing.T) {
 		m := responsesModel(func(c *llm.Capabilities) { c.SessionAffinity = true })
 		m.Headers = map[string]string{"X-Keep": "yes"}
@@ -159,6 +199,9 @@ func TestSessionAffinityKeys(t *testing.T) {
 		{"anthropic_openai", llm.DialectAnthropic, "", []string{"x-session-affinity"}},
 		{"anthropic_openrouter", llm.DialectAnthropic, llm.AffinityOpenRouter, []string{"x-session-affinity"}},
 		{"anthropic_nosession", llm.DialectAnthropic, affinityNoSession, []string{"x-session-affinity"}},
+		{"responses_opencode", llm.DialectOpenAIResponses, llm.AffinityOpenCode, []string{"x-opencode-session"}},
+		{"completions_opencode", llm.DialectOpenAICompletions, llm.AffinityOpenCode, []string{"x-opencode-session"}},
+		{"anthropic_opencode", llm.DialectAnthropic, llm.AffinityOpenCode, []string{"x-opencode-session"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

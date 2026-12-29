@@ -128,6 +128,14 @@ func TestWarningSites(t *testing.T) {
 			kind: WarningOther, provider: "p", model: "m",
 			message: "model p/m is listed more than once; the last entry wins",
 		},
+		{
+			name: "endpoint_fallback",
+			file: config.File{Providers: map[string]config.ProviderConfig{
+				"opencode": {Models: models("claude-opus-4-7")}}},
+			kind: WarningEndpointFallback, provider: "opencode", model: "claude-opus-4-7",
+			message: "provider opencode model claude-opus-4-7: declares neither api nor baseUrl, using the " +
+				"provider's openai-completions endpoint; declare both to use the model's own",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

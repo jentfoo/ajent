@@ -260,6 +260,39 @@ func TestProviderSetup(t *testing.T) {
 		assert.ErrorIs(t, err, tui.ErrCancelled)
 	})
 
+	t.Run("opencode_row_probes_and_opts_in", func(t *testing.T) {
+		// the flavor's list is opt-in, so the wizard's probe is the opt-in and
+		// the written entry keeps discovering on later starts
+		c := newFakeConsole(t)
+		probed := stubProbe(t, stub, nil)
+		st := stubFiles(t, config.ModelsFile{})
+		c.picks = []fakePick{{result: pickName("opencode")}, {result: 0}}
+		c.inputs = []string{""}
+
+		require.NoError(t, ProviderSetup(t.Context(), c))
+
+		assert.Equal(t, []string{"opencode"}, *probed)
+		written := st.saved.Providers["opencode"]
+		require.NotNil(t, written.Discover)
+		assert.True(t, *written.Discover)
+		assert.Equal(t, "glm-5", st.saved.DefaultModel)
+	})
+
+	t.Run("no_list_asks_model_id", func(t *testing.T) {
+		c := newFakeConsole(t)
+		probed := stubProbe(t, stub, nil)
+		st := stubFiles(t, config.ModelsFile{})
+		c.picks = []fakePick{{result: pickName("kimi")}}
+		c.inputs = []string{"", "kimi-k2.5"}
+
+		require.NoError(t, ProviderSetup(t.Context(), c))
+
+		assert.Empty(t, *probed)
+		require.Len(t, st.saved.Providers["kimi"].Models, 1)
+		assert.Equal(t, "kimi-k2.5", st.saved.Providers["kimi"].Models[0].ID)
+		assert.Nil(t, st.saved.Providers["kimi"].Discover)
+	})
+
 	t.Run("esc_at_model_pick_keeps_the_entry", func(t *testing.T) {
 		c := newFakeConsole(t)
 		stubProbe(t, stub, nil)
@@ -376,6 +409,18 @@ func TestProviderSetupChoices(t *testing.T) {
 			}
 		}
 		assert.Equal(t, []string{"Local", "Other", "Hosted"}, order)
+	})
+
+	t.Run("hosted_rows_name_a_flavor", func(t *testing.T) {
+		// a row without a flavor fails the key prompt, so the menu cannot drift
+		// from the catalogue
+		for _, ch := range providerSetupChoices {
+			if ch.name == customProviderName {
+				continue
+			}
+			_, ok := registry.LookupFlavor(ch.name)
+			assert.True(t, ok, ch.name)
+		}
 	})
 }
 

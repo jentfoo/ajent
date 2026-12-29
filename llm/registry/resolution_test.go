@@ -177,3 +177,126 @@ func TestResolveExact(t *testing.T) {
 		assert.NotEmpty(t, amb.Candidates)
 	})
 }
+
+func TestOpenCodeDialectResolution(t *testing.T) {
+	t.Parallel()
+
+	f := config.File{Providers: map[string]config.ProviderConfig{
+		"opencode": {APIKey: "k", Models: []config.ModelConfig{
+			// declared endpoints: Claude on messages, GPT on responses
+			{ID: "claude-opus-4-7", API: llm.DialectAnthropic, BaseURL: "https://opencode.ai/inference/anthropic"},
+			{ID: "gpt-5.5", API: llm.DialectOpenAIResponses, BaseURL: "https://opencode.ai/inference/openai/v1"},
+			// a bare id takes the endpoint discovery lists for it
+			{ID: "big-pickle"},
+		}},
+	}}
+	// discovery lists Claude on another endpoint than the declaration names
+	cache := map[string]config.CacheEntry{"opencode": {Models: []config.ModelConfig{
+		{ID: "claude-opus-4-7", Name: "Claude Opus 4.7", API: llm.DialectOpenAICompletions,
+			BaseURL: "https://opencode.ai/inference/openai/v1"},
+		{ID: "big-pickle", Name: "Big Pickle", API: llm.DialectOpenAICompletions,
+			BaseURL: "https://opencode.ai/inference/openai/v1", ContextWindow: ptr(200000)},
+	}}}
+	reg, warnings := NewRegistry(f, cache, RegistryOptions{})
+	require.Empty(t, warnings) // the bare id took its endpoint from discovery
+
+	claude, err := reg.ResolveExact("opencode/claude-opus-4-7")
+	require.NoError(t, err)
+	assert.Equal(t, llm.DialectAnthropic, claude.Caps.Dialect) // the declaration wins
+	assert.Equal(t, "https://opencode.ai/inference/anthropic", claude.BaseURL)
+	assert.Equal(t, "Claude Opus 4.7", claude.Name) // discovery still fills the name
+	assert.True(t, claude.Caps.PromptCache)         // the anthropic baseline, not the completions one
+	assert.Equal(t, llm.AffinityOpenCode, claude.Caps.SessionAffinityFormat)
+
+	gpt, err := reg.ResolveExact("opencode/gpt-5.5")
+	require.NoError(t, err)
+	assert.Equal(t, llm.DialectOpenAIResponses, gpt.Caps.Dialect)
+	assert.Equal(t, llm.FieldMaxOutputTokens, gpt.Caps.MaxTokensField)
+
+	pickle, err := reg.ResolveExact("opencode/big-pickle")
+	require.NoError(t, err)
+	assert.Equal(t, llm.DialectOpenAICompletions, pickle.Caps.Dialect)
+	assert.Equal(t, "https://opencode.ai/inference/openai/v1", pickle.BaseURL)
+	assert.Equal(t, 200000, pickle.ContextWindow)
+
+	t.Run("declared_endpoints_survive_a_rebuild", func(t *testing.T) {
+		reg.Load(f, cache)
+		loaded, err := reg.ResolveExact("opencode/claude-opus-4-7")
+		require.NoError(t, err)
+		assert.Equal(t, claude, loaded)
+
+		// the discovered entry stays visible through a file-only rebuild too
+		reg.SetFile(f)
+		kept, err := reg.ResolveExact("opencode/big-pickle")
+		require.NoError(t, err)
+		assert.Equal(t, "https://opencode.ai/inference/openai/v1", kept.BaseURL)
+	})
+
+	// each dialect reaches its own endpoint, with the conversation header and
+	// the bearer key every protocol takes
+	providers := NewProviders(reg)
+	for _, tc := range []struct {
+		name    string
+		model   llm.Model
+		fixture string
+		path    string
+	}{
+		{"anthropic_messages", claude, "anthropic/text.sse", "/v1/messages"},
+		{"openai_responses", gpt, "openai/text.sse", "/responses"},
+		{"chat_completions", pickle, "compat/text.sse", "/chat/completions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, sent := recordServer(t, tc.fixture, "text/event-stream")
+			m := tc.model
+			m.BaseURL = srv.URL
+			p, err := providers.ProviderFor(m)
+			require.NoError(t, err)
+
+			s, err := p.Stream(t.Context(), llm.Request{Model: m, SessionID: "sess-1", Messages: []llm.Message{
+				llm.Text(llm.RoleUser, "hi"),
+			}})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = s.Close() })
+			for {
+				if _, ok := s.Next(); !ok {
+					break
+				}
+			}
+			require.NoError(t, s.Err())
+
+			requests := sent()
+			require.Len(t, requests, 1)
+			assert.Equal(t, tc.path, requests[0].Path)
+			assert.Equal(t, "sess-1", requests[0].Header.Get("x-opencode-session"))
+			assert.Equal(t, "Bearer k", requests[0].Header.Get("Authorization"))
+		})
+	}
+}
+
+func TestGuessesEndpoint(t *testing.T) {
+	t.Parallel()
+
+	opencode := flavorDefaults[llm.FlavorOpenCode]
+	generic := flavorDefaults[llm.FlavorGeneric]
+	bare := config.ModelConfig{ID: "m"}
+	named := config.ModelConfig{ID: "m", API: llm.DialectAnthropic, BaseURL: "https://h/anthropic"}
+
+	tests := []struct {
+		name string
+		def  flavorDefault
+		cfg  config.ProviderConfig
+		mc   config.ModelConfig
+		want bool
+	}{
+		{"bare_under_per_model_flavor", opencode, config.ProviderConfig{}, bare, true},
+		{"declared_endpoint", opencode, config.ProviderConfig{}, named, false},
+		{"provider_pins_the_api", opencode, config.ProviderConfig{API: llm.DialectOpenAIResponses}, bare, false},
+		{"provider_pins_the_base", opencode, config.ProviderConfig{BaseURL: "https://proxy/v1"}, bare, false},
+		{"other_flavor_never_guesses", generic, config.ProviderConfig{}, bare, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, guessesEndpoint(tc.def, tc.cfg, tc.mc))
+		})
+	}
+}

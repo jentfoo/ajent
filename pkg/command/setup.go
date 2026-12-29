@@ -46,12 +46,14 @@ const customProviderName = "custom"
 // providerSetupChoices is the wizard menu in onboarding order: the local
 // servers, the custom URL row, then the hosted providers. Regional catalogue
 // flavors (the -cn and token-plan variants) stay configurable in models.json
-// but are not listed. The menu holds one row per vendor.
+// but are not listed. The menu holds one row per vendor, or per product with
+// its own endpoint and models (OpenCode Go).
 var providerSetupChoices = []setupChoice{
 	{name: "llamacpp", label: "llama.cpp server", local: true},
 	{name: "lmstudio", label: "LM Studio", local: true},
 	{name: customProviderName, label: "Other (OpenAI-compatible URL)"},
 	{name: "openrouter", label: "OpenRouter"},
+	{name: "vercel-ai-gateway", label: "Vercel AI Gateway"},
 	{name: "anthropic", label: "Anthropic"},
 	{name: "openai", label: "OpenAI"},
 	{name: "zai", label: "Z.AI (GLM)"},
@@ -61,6 +63,8 @@ var providerSetupChoices = []setupChoice{
 	{name: "xai", label: "xAI (Grok)"},
 	{name: "moonshotai", label: "Moonshot AI"},
 	{name: "kimi", label: "Kimi (coding plan)"},
+	{name: "opencode", label: "OpenCode Zen"},
+	{name: "opencode-go", label: "OpenCode Go"},
 	{name: "mistral", label: "Mistral"},
 	{name: "google", label: "Google Gemini"},
 	{name: "cerebras", label: "Cerebras"},
@@ -231,11 +235,17 @@ func setupModels(ctx context.Context, c Console, choice setupChoice, cfg llmconf
 	var entry llmconfig.CacheEntry
 	prov := config.ProviderEntry{ProviderConfig: cfg}
 
-	// the custom row always probes; hosted flavors per their catalogue entry
+	// hosted flavors probe when a list endpoint exists, unlike the custom row
+	// which always does. One whose list is opt-in keeps that choice: probing it
+	// here is the opt-in, so it persists with the written entry
 	mayProbe := choice.name == customProviderName
 	if !mayProbe {
 		prof, ok := registry.LookupFlavor(choice.name)
-		mayProbe = ok && prof.Discover
+		mayProbe = ok && prof.Discoverable
+		if mayProbe && !prof.Discover {
+			discover := true
+			prov.Discover = &discover
+		}
 	}
 	if mayProbe {
 		c.Notify("discovering models…", levelInfo)

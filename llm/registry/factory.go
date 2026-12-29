@@ -54,8 +54,10 @@ func NewProvider(name string, cfg config.ProviderConfig, flavor llm.Flavor, opts
 		dialect = opts.Dialect
 	}
 
-	model := resolveModel(modelContext{provider: name, dialect: dialect, baseURL: providerBase},
-		def.caps, cfg.Compat, firstModel(cfg, opts.Dialect, opts.BaseURL))
+	ctx := modelContext{provider: name, dialect: dialect, baseURL: providerBase}
+	mc := firstModel(cfg, opts.Dialect, opts.BaseURL)
+	modelDialect, _ := modelEndpoint(ctx, mc)
+	model := resolveModel(ctx, def.capsFor(modelDialect), cfg.Compat, mc)
 	if model.BaseURL == "" {
 		return nil, llm.Model{}, fmt.Errorf("%w for provider %s", llm.ErrNoBaseURL, name)
 	}

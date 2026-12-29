@@ -45,6 +45,9 @@ const (
 	routerSessionIDHeader = "x-session-id"
 	// affinityHeader is the cache-routing name gateways and the Anthropic dialect read.
 	affinityHeader = "x-session-affinity"
+	// opencodeSessionHeader is the per-conversation routing name OpenCode reads
+	// on every protocol it serves, and rejects a request without.
+	opencodeSessionHeader = "x-opencode-session"
 )
 
 // affinityNoSession is the SessionAffinityFormat for OpenAI-compatible servers
@@ -412,6 +415,9 @@ func anthropicHeaders(req llm.Request) map[string]string {
 func sessionAffinityKeys(caps llm.Capabilities) []string {
 	if !caps.SessionAffinity {
 		return nil
+	}
+	if caps.SessionAffinityFormat == llm.AffinityOpenCode {
+		return []string{opencodeSessionHeader} // dialect-independent by definition
 	}
 	if caps.Dialect == llm.DialectAnthropic {
 		return []string{affinityHeader} // format ignored, self-hosted routers read this name
