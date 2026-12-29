@@ -481,8 +481,6 @@ func TestGitDiffSubmoduleBlocksBounded(t *testing.T) {
 	assert.Contains(t, out, "full output in @") // the spill holds every hunk
 }
 
-// TestGitDiffSubmoduleStyles covers git's --submodule rendering forms and
-// their fallbacks, resolved through a real checkout.
 func TestGitDiffSubmoduleStyles(t *testing.T) {
 	t.Parallel()
 

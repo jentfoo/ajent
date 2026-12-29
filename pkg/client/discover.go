@@ -74,7 +74,7 @@ func Discover() ([]Instance, error) {
 	return out, nil
 }
 
-// Resolve turns an --attach-style target into its live instances over
+// Resolve turns an --attach-style target into its live instances from
 // DiscoverLive's records: an exact session name first (case insensitive), then
 // a full id or any prefix of one. Several matches all return, for the caller
 // to pick among. Both slices hold live records only. An existing socket path

@@ -375,12 +375,11 @@ func (s *Store) Stale(workspace string, cutoff time.Time) ([]Info, error) {
 }
 
 // scanInfos classifies every transcript in workspace's directory once, in name
-// order, returning two views of that one scan: listed holds the rows that list
+// order, returning two views of that one scan. listed holds the rows that list
 // as sessions, ordered most recently used first with start time only breaking
-// ties; damaged holds the rows Find's miss hint names. Files nothing could ever
+// ties. damaged holds the rows Find's miss hint names. Files nothing could ever
 // classify land in neither view, and neither does a transcript recorded for
-// another workspace: the directory is where a session lives, not what makes it
-// one.
+// another workspace.
 func (s *Store) scanInfos(workspace string) ([]Info, []Info, error) {
 	paths, err := s.transcriptPaths(workspace)
 	if err != nil {
@@ -468,7 +467,7 @@ func (i Info) Label() string {
 	return i.ID
 }
 
-// sameWorkspace reports whether a transcript recorded for recorded belongs to the
+// sameWorkspace reports whether a transcript's recorded workspace matches the
 // workspace being listed. A transcript that names no workspace predates the
 // field or was never stamped, and a relative recording cannot be checked
 // against an absolute listing, so both stay with the directory holding them.

@@ -58,7 +58,7 @@ func gitInWorkTree(ctx context.Context, cwd string) bool {
 func (m *Manager) run(ctx context.Context, j *job) (string, error) {
 	model := m.opts.Model() // resolved at spawn so /settings applies to the next job
 	ledger := j.tokens      // child ledger created at Start, reused here and by poll payloads
-	// Child() pins the parent's model; rebase so window/reserve follow the child's own.
+	// Child() pins the parent's model. Rebase so window/reserve follow the child's own.
 	// The compaction point resolves through the host, which owns per-model policy.
 	var at int
 	if f := m.opts.CompactAt; f != nil {

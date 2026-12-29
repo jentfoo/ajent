@@ -277,7 +277,7 @@ func anthropicExtra(req llm.Request) map[string]json.RawMessage {
 }
 
 // thinkingBudget returns the reasoning token budget for a resolved level, or zero
-// when it cannot fit under ceiling with the answer floor kept.
+// when the ceiling leaves no room above the answer floor.
 func thinkingBudget(caps llm.Capabilities, level llm.Level, explicitBudget int, ceiling int) int {
 	if caps.Dialect != llm.DialectAnthropic || !caps.Reasoning || level == llm.LevelOff {
 		return 0

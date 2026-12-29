@@ -38,8 +38,9 @@ func CompleteText(ctx context.Context, p Provider, req Request) (string, Usage, 
 var defaultEscapeTags = []string{"</conversation>", "</previous-summary>", "</summary>"}
 
 // EscapeTagLiterals returns s with every tag in it escaped, so a tag copied
-// from data cannot close the block framing it. No tags escapes the summary
-// frame tags: </conversation>, </previous-summary> and </summary>. Idempotent.
+// from data cannot close the block framing it. With no tags given, the summary
+// frame tags are escaped: </conversation>, </previous-summary> and </summary>.
+// Idempotent.
 func EscapeTagLiterals(s string, tags ...string) string {
 	return tagEscaper(tags).Replace(s)
 }

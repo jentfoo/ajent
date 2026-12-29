@@ -106,7 +106,8 @@ func PickModel(ctx context.Context, c Console, title, current string, opts tui.P
 	return models[picked], nil
 }
 
-// inheritModelLabel is the picker row returning a role to the session model.
+// inheritModelLabel labels the picker row that resets a role model to the
+// session model.
 const inheritModelLabel = "Session model (default)"
 
 // pickRoleModel opens the picker over the session model and every registry
@@ -195,8 +196,8 @@ func reasoningCommand(ctx context.Context, arg string, c Console) error {
 	} else {
 		var ok bool
 		lvl, ok = llm.ParseLevel(arg)
-		// unset parses as the module zero but "default" is a harness state, not
-		// an ajent feature; without this guard it would fall into the clamp below
+		// "default" parses OK to the llm zero, not an ajent level.
+		// Without this guard it would fall into the clamp below
 		// and store LevelUnset verbatim
 		if !ok || lvl == llm.LevelUnset {
 			c.Notify("unknown reasoning level "+arg+"; use "+levelsList(supported), levelWarn)

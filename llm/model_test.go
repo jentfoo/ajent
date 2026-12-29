@@ -163,7 +163,7 @@ func TestModelClone(t *testing.T) {
 	})
 }
 
-// TestModelCloneCoversReferenceFields pins Clone against structural drift: a
+// TestModelCloneCoversReferenceFields pins Clone against structural drift. A
 // new map, slice or pointer field on Model or Capabilities fails here until
 // the fixture populates it and Clone copies it.
 func TestModelCloneCoversReferenceFields(t *testing.T) {

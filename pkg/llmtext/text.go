@@ -35,7 +35,7 @@ func JoinText(blocks llm.BlockList) string {
 	return sb.String()
 }
 
-// FirstBlockText returns the first non-blank text block in a list, or "".
+// FirstBlockText returns the text of the first non-blank text block in a list, or "".
 func FirstBlockText(blocks llm.BlockList) string {
 	for _, b := range blocks {
 		if tb, ok := b.(llm.TextBlock); ok && strings.TrimSpace(tb.Text) != "" {

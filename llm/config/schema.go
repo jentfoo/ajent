@@ -7,8 +7,8 @@ import (
 )
 
 // File is the models-file schema, the document a Registry builds over. A harness
-// whose models file adds keys of its own embeds it and shadows only the levels
-// that carry them.
+// whose models file adds keys of its own embeds it, shadowing only the type that
+// carries them.
 type File struct {
 	DefaultModel string                    `json:"defaultModel,omitempty"`
 	Providers    map[string]ProviderConfig `json:"providers"`
@@ -20,7 +20,7 @@ type File struct {
 type DiscoverAdd string
 
 // CacheEntry is one provider's cached discovery result. The SDK defines the
-// shape; reading and writing the cache file behind it is the harness's.
+// shape, and reading and writing the cache file behind it is the harness's.
 type CacheEntry struct {
 	Source       string        `json:"source,omitempty"`
 	Models       []ModelConfig `json:"models"`
@@ -35,7 +35,7 @@ const (
 	DiscoverAddAll    DiscoverAdd = "all"
 )
 
-// ProviderConfig is one endpoint; unset fields follow the flavor where a
+// ProviderConfig is one endpoint. Unset fields follow the flavor where a
 // flavor default exists.
 type ProviderConfig struct {
 	API       llm.Dialect       `json:"api,omitempty"`
@@ -106,7 +106,7 @@ type ModelConfig struct {
 	SamplingParams map[string]any    `json:"samplingParams,omitempty"` // opaque additions to the request body
 
 	// Loaded is discovery runtime state, set by parsers whose endpoint reports
-	// the model resident. Never read from a declared entry; discoverAdd consults it.
+	// the model resident. Never read from a declared entry. discoverAdd consults it.
 	Loaded bool `json:"loaded,omitempty"`
 }
 

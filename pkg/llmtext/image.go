@@ -7,9 +7,9 @@ import (
 	"github.com/jentfoo/ajent/pkg/strutil"
 )
 
-// ImagePlaceholder is the one text stand-in for an image block, used
-// everywhere history must name a picture it does not draw: label when
-// non-empty. Dimensions come from the header alone, e.g.
+// ImagePlaceholder is the text stand-in for an image block, used wherever
+// history must reference a picture it does not draw. The label is included
+// when non-empty. Dimensions come from the header alone, e.g.
 // "[image 640x480, 12kb]".
 func ImagePlaceholder(data []byte, label string) string {
 	summary := ""

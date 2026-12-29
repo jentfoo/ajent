@@ -14,7 +14,7 @@ type branchView struct {
 	msgs   []session.MessageData
 	toks   []int
 
-	retain        llm.RetainPolicy // band-ceiling retention; construction counts thinking
+	retain        llm.RetainPolicy // band-ceiling retention. Construction counts thinking
 	keepFrom      int              // branch index of the newest turn-opening user message
 	lastAssistant int              // branch index of the newest assistant message
 }

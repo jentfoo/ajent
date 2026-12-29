@@ -51,8 +51,8 @@ type settingSpec struct {
 	max   *float64
 	// positive rejects zero and negatives (a threshold fraction or token count)
 	positive bool
-	// inherit marks a role model row: "", "default" and a JSON null all return
-	// the role to the session model, null by dropping the override.
+	// inherit marks a role model row: "", "default" and a JSON null all
+	// resolve to the session model, a null by dropping the override.
 	inherit bool
 
 	apply   func(c Console, key string, v any) error
@@ -231,9 +231,9 @@ func applyModelSetting(c Console, name string) error {
 }
 
 // applyRoleModel records a role model key, which reaches the role's next use
-// (sub-agent spawn, classifier call). A null resets the override, "" and
-// "default" store "" so the role follows the session model, and any other
-// key must resolve so a typo cannot silently fall back.
+// (sub-agent spawn, classifier call). A null resets the override.
+// "" and "default" store "", so the role follows the session model.
+// Any other key must resolve, so a typo cannot silently fall back.
 func applyRoleModel(c Console, key string, v any) error {
 	if v == nil {
 		return c.ResetSessionSetting(key)
@@ -249,8 +249,8 @@ func applyRoleModel(c Console, key string, v any) error {
 
 // applyReasoningLevel sets the live reasoning level and records the override.
 // Only a level the active model offers is accepted, matching the picker.
-// LevelUnset is rejected explicitly: it parses as the module zero but "default"
-// stays a harness state, not an ajent feature.
+// LevelUnset is rejected explicitly: ParseLevel maps "default" onto it,
+// the llm zero ajent never stores.
 func applyReasoningLevel(c Console, name string) error {
 	supported := c.Models().Active().Features().Levels
 	lvl, ok := llm.ParseLevel(name)

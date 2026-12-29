@@ -341,7 +341,7 @@ func fireStepEnd(ctx context.Context, opts Options, res StepResult) {
 
 // send is one model call with loop-level retry: a recoverable failure re-requests
 // the same request up to Retries times, without rebuilding it. The usage the
-// retried-away attempts billed rides out beside the final attempt's. Every
+// retried-away attempts billed is reported beside the final attempt's. Every
 // attempt fires OnAttemptStart before its Stream and OnAttemptEnd once settled,
 // waits excluded from Elapsed.
 func send(ctx context.Context, p llm.Provider, model llm.Model, req llm.Request,
@@ -407,7 +407,7 @@ type sent struct {
 }
 
 // drain consumes one stream, forwarding every event in order, and reports the
-// assembled message stamped with model's origin. A cancel keeps the partial
+// assembled message stamped with the model's origin. A cancel keeps the partial
 // reply and reports StopAborted.
 func drain(ctx context.Context, model llm.Model, st llm.Stream,
 	onEvent func(context.Context, llm.Event)) sent {
@@ -496,12 +496,13 @@ func resultsOf(m llm.Message) []llm.ToolResultBlock {
 	return out
 }
 
-// resolveNoted is the results message beside the notes its drop rule produces.
+// resolveNoted builds the results message and the notes its drop rule produces,
+// reporting whether any message resulted.
 func resolveNoted(calls []Call, results []llm.ToolResultBlock, gap string) (llm.Message, []string, bool) {
 	if len(calls) == 0 {
 		return llm.Message{}, nil, false
 	}
-	// an id-less call still lands in the set; results without a CallID skip the
+	// an id-less call still lands in the set. Results without a CallID skip the
 	// lookup below, so the extra key is never consulted
 	callIDs := bulk.SliceToSetBy(func(c Call) string { return c.ID }, calls)
 	byCall := make(map[string]llm.ToolResultBlock, len(results))
@@ -731,8 +732,8 @@ func acquire(ctx context.Context, sem chan struct{}) bool {
 // runCall resolves and runs one call: a planned Args substitutes the input, then
 // a planned handler wins, and malformed arguments and unknown names are answered
 // without reaching a handler, so a repair beats the validity check. A call the
-// stream failed past its arguments is answered as is, plan included, since its
-// bytes belong to no call the provider named.
+// stream failed past its arguments is answered with that failure as is, any
+// plan ignored, since its bytes belong to no call the provider named.
 func runCall(ctx context.Context, c Call, p Planned, byName map[string]Tool, noTools bool,
 	failed error) (llm.ToolResultBlock, bool) {
 	if failed != nil && !errors.Is(failed, llm.ErrMalformedToolArgs) {

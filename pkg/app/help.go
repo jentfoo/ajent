@@ -43,8 +43,8 @@ type helpDeps struct {
 
 // helpController answers /help questions from the embedded docs: one bare model
 // call per question over a warm private thread. No tools, nothing appended to
-// the live transcript or message list — restoring back to the last chat message
-// is free because the session context was never left.
+// the live transcript or message list, and restoring back to the last chat
+// message is free because the session context was never left.
 type helpController struct {
 	deps   helpDeps
 	system string // the doc block, built once so every request sends identical bytes

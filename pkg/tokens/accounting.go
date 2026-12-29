@@ -40,8 +40,8 @@ type Accounting struct {
 	parent *Accounting // nil except on a child ledger for a sub-agent
 }
 
-// New returns an empty ledger bound to m's window and reserve, firing automatic
-// compaction at compactAt.
+// New returns an empty ledger bound to m's window and reserve, reporting
+// automatic compaction at compactAt.
 func New(m llm.Model, compactAt int) *Accounting {
 	return &Accounting{model: m, compact: compactAt, cal: llmtokens.NewCalibrator()}
 }

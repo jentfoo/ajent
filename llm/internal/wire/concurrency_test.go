@@ -21,8 +21,6 @@ const concurrentSSE = "data: {\"id\":\"c1\",\"model\":\"m1\",\"choices\":[{\"ind
 	"\"finish_reason\":\"stop\"}]}\n\n" +
 	"data: [DONE]\n\n"
 
-// The provider contract is safe for concurrent Stream calls; the race detector
-// covers the shared HTTP client, the header merge and the usageRejected atomic.
 func TestAdapterConcurrentStream(t *testing.T) {
 	t.Parallel()
 

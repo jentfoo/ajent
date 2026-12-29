@@ -222,7 +222,7 @@ func floatRow(name, key string, min, max float64) settingsRow {
 }
 
 // roleModelRow builds a row editing a role model key (sub-agent, classifier)
-// through the picker, whose leading row returns the role to the session model.
+// through the picker, whose leading row resets the role to the session model.
 func roleModelRow(name, key string) settingsRow {
 	edit := func(ctx context.Context, c Console) ([]settingChange, error) {
 		raw, _, _ := c.Settings().Explain(key)

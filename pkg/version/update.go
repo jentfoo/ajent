@@ -96,10 +96,9 @@ func parseRelease(s string) (v semver, ok, exact bool) {
 }
 
 // decideUpdate compares the running build against one resolved release and
-// names the action to take. Install unless the running build is provably
-// newer: a newer release, a dev or empty build, or a pre-release or dirty
-// build of the same release all install. Only a build that is no release at
-// all cannot be ordered and never installs.
+// names the action to take. It installs for a newer release, a dev or empty
+// build, or a pre-release or dirty build of the same release. Any other build
+// string cannot be ordered against a release and never installs.
 func decideUpdate(current, latest string) updateDecision {
 	remote, ok := parseVersion(latest)
 	if !ok {

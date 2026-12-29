@@ -144,7 +144,7 @@ func Compact(ctx context.Context, branch []session.Entry, model llm.Model, run R
 		// Before names the unreduced branch, larger than the last run left it
 		res.Warnings = append(res.Warnings, priorDamage)
 	}
-	// a defective checkpoint still records; the warning only makes the defect visible
+	// a defective checkpoint still records, the warning only makes the defect visible
 	if miss := missingSections(summary); len(miss) > 0 {
 		res.Warnings = append(res.Warnings, "summary is missing required sections: "+strings.Join(miss, ", "))
 	}

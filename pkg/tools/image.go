@@ -144,7 +144,7 @@ func (n *normalizingTool) Description() string           { return n.t.Descriptio
 func (n *normalizingTool) Schema() llm.ToolSchema        { return n.t.Schema() }
 func (n *normalizingTool) Mode() agent.ExecutionMode     { return n.t.Mode() }
 
-// Callers hold the wrapper, so teardown must reach through it.
+// Close delegates so teardown reaches the wrapped tool.
 func (n *normalizingTool) Close() { n.t.Close() }
 
 func (n *normalizingTool) Execute(ctx context.Context, c agent.ToolCall, out agent.Output) (agent.ToolResult, error) {

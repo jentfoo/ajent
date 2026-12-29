@@ -14,8 +14,8 @@ var errOneshotPromptOnly = errors.New("one-shot accepts prompts only: /commands 
 // errOneshotIdle refuses steering once the run's turn has drained.
 var errOneshotIdle = errors.New("no turn is running; a one-shot exits after its single prompt")
 
-// turnSteerer is the running-turn surface controller verbs steer and abort
-// through, satisfied by *agent.Agent.
+// turnSteerer is the running-turn surface the controller verbs act on:
+// submit steers, interrupt aborts. Satisfied by *agent.Agent.
 type turnSteerer interface {
 	Running() bool
 	Steer(agent.Input) bool
@@ -86,8 +86,8 @@ func (c *oneshotControl) submitLine(line, queueID, origin string) error {
 	return nil
 }
 
-// interrupt aborts the running turn. The drained turn ends the run, so a
-// one-shot's interrupt is its stop. False reports nothing was running.
+// interrupt aborts the running turn, reporting whether one ran. The run
+// exits once the aborted turn drains, so this is a one-shot's stop.
 func (c *oneshotControl) interrupt() bool {
 	if c.ag == nil || !c.ag.Running() {
 		return false

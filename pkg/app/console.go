@@ -116,8 +116,8 @@ func (c *uiConsole) Tools() *tools.Registry     { return c.tools }
 
 // Model, Reasoning and Usage copy the live fields under the state lane, the one
 // point every console write and branch swap already holds, so a handler on the
-// pump goroutine never races a control verb's write. Handlers never hold the
-// state pointer itself.
+// pump goroutine never races a control verb's write. They return copies, never
+// the state pointer.
 func (c *uiConsole) Model() llm.Model {
 	c.lane.lock()
 	defer c.lane.unlock()
@@ -388,8 +388,8 @@ func (c *uiConsole) reapplyReasoning() {
 }
 
 // SetThinkingHidden gates whether thinking streams to the UI. The command
-// package's editors record the reasoning.hide session setting themselves; this
-// applies the live half.
+// package's editors record the reasoning.hide session setting themselves, and
+// this applies the live half.
 func (c *uiConsole) SetThinkingHidden(hide bool) {
 	c.queueState("reasoning", func() { c.st.HideThinking = hide })
 }

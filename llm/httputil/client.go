@@ -59,13 +59,8 @@ type transportKey struct {
 	connect, tls, header time.Duration
 }
 
-// New returns a hardened *http.Client for one set of timeout bounds. The cache
-// key is the resolved (connect, tls, header) triple: equal bounds return the
-// same shared client, so the result must not be modified, and entries live for
-// the process. Timeouts are provider-scoped configuration here; per-request
-// variation belongs on the Request passed to Do. Options.Transport bypasses
-// the cache for a harness that owns its client lifecycle. Pass the result to
-// Do, which carries the per-call URL, headers and user agent.
+// New returns a hardened *http.Client for one set of timeout bounds. Equal
+// bounds return the same shared client, so the result must not be modified.
 func New(opts Options) *http.Client {
 	if opts.Transport != nil {
 		return newClient(opts.Transport)

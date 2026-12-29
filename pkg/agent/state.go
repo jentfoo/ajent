@@ -49,7 +49,7 @@ type State struct {
 	Reasoning llm.ReasoningConfig
 	// HideThinking gates whether thinking streams to the UI. It is presentation
 	// policy owned by the harness: it never shapes a request, so it lives outside
-	// ReasoningConfig, which rides one.
+	// ReasoningConfig, which does.
 	HideThinking bool
 	Tools        []string           // active tool names, in declaration order
 	Tokens       *tokens.Accounting // spend ledger, constructed by the host before New

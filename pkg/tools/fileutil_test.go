@@ -353,7 +353,7 @@ func (t trickled) Read(p []byte) (int, error) {
 	return t.r.Read(p)
 }
 
-// Serial: measures process-wide allocation.
+// Runs serially, since it measures process-wide allocation.
 func TestNumberLinesBoundedLine(t *testing.T) {
 	// pins the memory invariant: a line far past any buffer is consumed in
 	// pieces, so a window over it allocates the window, not the line

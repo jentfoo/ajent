@@ -17,7 +17,7 @@ import (
 func State(branch []Entry, resolve func(key string) (llm.Model, error)) (agent.State, []string) {
 	var st agent.State
 	var warns []string
-	// the compaction point is harness policy the replay cannot know; every caller
+	// the compaction point is harness policy the replay cannot know. Every caller
 	// rebases the ledger onto a resolved model right after this returns
 	st.Tokens = tokens.New(llm.Model{}, 0)
 

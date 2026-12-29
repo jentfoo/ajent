@@ -62,7 +62,8 @@ type Options struct {
 	// overflow, reporting whether anything changed. It never runs mid-stream.
 	Compact func(ctx context.Context, t loop.Transcript, r CompactReason) (bool, error)
 	// TurnBoundary is called at the turn's first compaction occasion, before the
-	// gate, so per-turn trigger state re-arms ahead of the turn's step boundaries.
+	// compaction decision, so per-turn trigger state re-arms ahead of the turn's
+	// step boundaries. It fires only when Compact is set.
 	TurnBoundary func()
 	// MaxSteps caps one turn's tool-calling iterations, <= 0 (the zero value)
 	// means unlimited, leaving compaction and the context window as the bounds.
@@ -85,7 +86,7 @@ type Agent struct {
 	ctxLastAt time.Time // when that emit happened, drives the interval throttle
 
 	retrySleep func(context.Context, time.Duration) error // stream backoff, test seam
-	dones      *headerDones                               // per-turn headers PlanBatch committed
+	dones      *headerDones                               // per-turn headers OnDispatch committed
 
 	mu               sync.Mutex
 	running          bool

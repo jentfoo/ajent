@@ -88,15 +88,15 @@ type armedDispatch struct {
 }
 
 // armDispatch derives a dispatch context from parent, armed as the live
-// drain's release: the one cancelDrain fires. A dispatch that stops before its
-// drain runs release; startDrain adopts the arming.
+// drain's release, the one cancelDrain fires. A dispatch that stops before its
+// drain starts calls release itself, and startDrain adopts the arming.
 func (s *steerQueue) armDispatch(parent context.Context) armedDispatch {
 	ctx, cancel := context.WithCancel(parent)
 	return armedDispatch{ctx: ctx, cancel: cancel, disarm: s.armDrain(cancel)}
 }
 
-// release unarms the dispatch and cancels its context: a dispatch that stops
-// before its drain calls this directly, the drain's exit on the way out.
+// release unarms the dispatch and cancels its context, called directly by a
+// dispatch that stops before its drain and by the drain's exit.
 func (a armedDispatch) release() {
 	a.disarm()
 	a.cancel()
@@ -445,7 +445,7 @@ func (s *steerQueue) popNewest() (steerItem, bool) {
 
 // recallInto pops the newest item for a remote surface: rows, accounting and
 // removal notice update exactly like the keyboard path, but no editor is
-// touched — the returned id and text fill the caller's own row and draft
+// touched. The returned id and text fill the caller's own row and draft
 // instead. An empty queue answers empty with no error; an item whose payload
 // cannot cross the wire refuses in place and stays queued.
 func (s *steerQueue) recallInto() (id, text string, err error) {

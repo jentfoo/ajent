@@ -93,7 +93,6 @@ func estimateBlocks(blocks llm.BlockList) int {
 	return n
 }
 
-// estimateBlock sizes one block.
 func estimateBlock(b llm.Block) int {
 	switch b := b.(type) {
 	case llm.TextBlock:
@@ -180,12 +179,9 @@ func EstimateMessages(msgs []llm.Message) int {
 
 // EstimateFor estimates the messages a request to m would carry, applying the
 // same llm.Prepare pass the wire does so thinking the request would drop is never
-// counted as context. A zero Model skips Prepare: with no capabilities to
-// normalize against it would degrade every message as foreign and downgrade every
-// image, which is a worse guess than the raw messages. Fixed request overhead is
-// excluded. Callers hold that separately: a harness that keeps its system prompt
-// at the head of Messages adds EstimateFixed from a prepared request, or uses
-// EstimateRequest.
+// counted as context. A zero Model skips Prepare and estimates the raw messages.
+// Fixed request overhead is excluded: account it with EstimateFixed on a prepared
+// request, or use EstimateRequest for the whole prompt.
 func EstimateFor(m llm.Model, retain llm.RetainPolicy, msgs []llm.Message) int {
 	if m.ID == "" {
 		return EstimateMessages(msgs)
@@ -237,10 +233,10 @@ func EstimateFixed(req llm.Request) int {
 	return n
 }
 
-// EstimatePrepared estimates an already-prepared request as it stands: fixed
-// part plus messages, with no Prepare pass. Callers holding the output of
-// llm.Prepare — the kernel's compaction predicate, a harness feeding
-// StepResult.Request to a calibrator — use this to avoid running the pass twice.
+// EstimatePrepared estimates an already-prepared request as it stands, the
+// fixed part plus messages, with no Prepare pass. Callers holding the output
+// of llm.Prepare (the kernel's compaction predicate, a harness feeding
+// StepResult.Request to a calibrator) use this to avoid running the pass twice.
 func EstimatePrepared(req llm.Request) int {
 	return EstimateFixed(req) + EstimateMessages(req.Messages)
 }

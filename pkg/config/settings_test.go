@@ -79,7 +79,6 @@ func TestAgentMaxStepsLayers(t *testing.T) {
 	assert.Equal(t, 50, st.Agent.MaxSteps) // the user layer caps it
 }
 
-// ui.color through the free env binding and a user-layer override
 func TestUIColorLayers(t *testing.T) {
 	t.Parallel()
 

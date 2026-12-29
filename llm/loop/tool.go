@@ -47,7 +47,7 @@ type Call struct {
 // Result is what the kernel feeds back to the model for one call.
 type Result struct {
 	// Content reaches the model. On a returned error with empty content it is
-	// filled with err.Error(); return non-empty Content to control the text.
+	// filled with err.Error(). Return non-empty Content to control the text.
 	Content llm.BlockList
 	// Display is what a history shows when it differs from Content.
 	Display string
@@ -71,10 +71,9 @@ type Planned struct {
 	// Args substitutes the input the kernel validates and the handler receives
 	// for this call, so a host may repair raw bytes before the malformed-args
 	// check. Nil keeps Call.Input. An invalid Args is answered as malformed like
-	// raw invalid input, quoting the model's bytes rather than the host's. The
-	// stored reply is unaffected either way: an input the model emitted invalid
-	// rides as {} there, as before, and the evidence survives in the raw bytes
-	// PlanBatch saw.
+	// raw invalid input, quoting the model's bytes rather than the host's.
+	// Either way the stored reply keeps the model's invalid input as {}, and the
+	// raw bytes remain what PlanBatch saw.
 	Args json.RawMessage
 }
 

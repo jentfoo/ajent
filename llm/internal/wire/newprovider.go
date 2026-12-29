@@ -16,7 +16,7 @@ type AdapterOptions struct {
 	Flavor  llm.Flavor  // selects the compat profile's decorators
 	Dialect llm.Dialect // which wire protocol to speak
 
-	// BaseURL is the final endpoint; Headers carry auth already applied.
+	// BaseURL is the final endpoint. Headers carry auth already applied.
 	BaseURL string
 	Headers map[string]string
 
@@ -99,8 +99,8 @@ func profileFor(name string, flavor llm.Flavor, baseURL string, routing *config.
 }
 
 // localChatBase reports whether the chat path pins the /v1 prefix, so the base
-// must drop its own trailing /v1 first. Local servers whose OpenAI tree sits
-// under a fixed /v1 however the base was written.
+// must drop its own trailing /v1 first. It holds for the local server flavors,
+// whose OpenAI tree sits under a fixed /v1 however the base is written.
 func localChatBase(name string, flavor llm.Flavor, baseURL string) bool {
 	return (flavor == llm.FlavorLlamaCpp || flavor == llm.FlavorLMStudio) && !endpoint.OpenRouter(name, baseURL)
 }

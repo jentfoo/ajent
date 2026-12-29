@@ -75,8 +75,8 @@ func probeOptions(name string, cfg config.ProviderConfig, def flavorDefault, env
 	}, true
 }
 
-// flavorOf resolves the flavor for one entry; a tiny alias keeping probeOptions
-// readable at its call site.
+// flavorOf resolves the flavor for one entry. It is a tiny alias keeping
+// probeOptions readable at its call site.
 func flavorOf(name string, cfg config.ProviderConfig) llm.Flavor {
 	return flavorFor(name, cfg)
 }

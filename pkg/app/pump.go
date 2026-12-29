@@ -224,11 +224,11 @@ var (
 	lostToRewind    = promptLoss{cause: rewindCauseRewind, reason: "the session rewound while it waited"}
 )
 
-// recoverPrompt recovers a prompt that never reached its turn, one an interrupt
-// stopped before it started or a rewind aged out of the queue: a submitter that
-// sent a correlation holds a pending row to resolve, a run with no editor drops
-// with a notice, remote text hears its drop locally, and a typed line returns
-// to the editor with a notice. text is the line as its row shows it.
+// recoverPrompt recovers a prompt that never reached its turn: an interrupt
+// stopped it before it started, or a rewind aged it out of the queue. A
+// correlation's pending row resolves, a run with no editor drops with a
+// notice, remote text hears its drop locally, and a typed line returns to the
+// editor. text is the line as its row shows it.
 func recoverPrompt(ui recoverySurface, line pumpLine, text string, loss promptLoss) {
 	id := line.queueID
 	if id == "" && line.input != nil && len(line.input.QueueIDs) > 0 {
@@ -381,7 +381,7 @@ func (d *drainWaiter) wait(timeout time.Duration) bool {
 // startDrain runs inputs as the turn goroutine, its exit observable on drain.
 // armed carries the dispatch's arming: the turn runs on the context the
 // staged-command wait already used, so an interrupt that reached the wait also
-// stops the turn, and one arriving later finds the release still armed.
+// stops the turn, and one arriving later still finds the arming in place.
 func startDrain(ui *hubUI, recording bool, ag *agent.Agent, q *steerQueue, inputs []agent.Input, starts *startState, hooks planHooks, drain *drainWaiter, armed armedDispatch) {
 	// stamped before idle drops so a stale exit skips rather than races this write
 	gen := q.nextGen()

@@ -35,16 +35,13 @@ const userOpener = "Continue."
 // tool results.
 const toolImageLead = "Attached image(s) from tool result:"
 
-// Prepare returns req with its messages normalized for the target model: a
-// leading system prompt lifted into System where the dialect carries it as a
-// field, later system messages folded into the leading prompt unless the model
-// keeps them in place, images downgraded, leaked inline reasoning split back into
-// thinking blocks, foreign reasoning degraded to text or dropped, retention applied,
-// tool-call ids made legal and reused ones disambiguated, unanswered calls
-// answered and results no call answers dropped, malformed tool-call inputs
-// replaced with {}, assistant-first histories led by a user opener when the
-// target requires one, and histories ending on tool results closed by one when
-// it requires a tail. Pointer-held blocks are normalised to values, so
+// Prepare returns req with its messages normalized for the target model:
+// system messages lifted or folded into the leading prompt, images downgraded,
+// leaked inline reasoning split back into thinking blocks, foreign reasoning
+// degraded or dropped, retention applied, tool-call ids made legal and reused
+// ones disambiguated, unanswered calls answered and dangling results dropped,
+// malformed tool-call inputs replaced with {}, and the user opener or tail
+// injected when the target requires one. Pointer-held blocks are normalised to values, so
 // everything past the pass type-switches on values alone. Every request path
 // passes through it so the estimator and the wire never disagree about what is
 // sent. It is idempotent, so calling it twice yields an identical request.
@@ -63,13 +60,13 @@ const toolImageLead = "Attached image(s) from tool result:"
 func Prepare(req Request) Request { return prepare(req, nil) }
 
 // PrepareWithReport returns Prepare(req) beside a report of every change the
-// pass made. The report is deterministic: the same input yields the same
-// changes in the same order, and a settled pass reports Empty.
+// pass made. The report is deterministic, yielding the same changes in the
+// same order for the same input, and a settled pass reports Empty.
 //
-// One carve-out: on a chat-completions model that requires thinking as text and
-// declares think tags, kept reasoning renders back into inline text, so
-// prepared output re-splits on every pass. The bytes are idempotent; such a
-// request reports ChangeInlineThinkingSplit and ChangeThinkingAsText
+// One carve-out applies on a chat-completions model that requires thinking as
+// text and declares think tags. Kept reasoning renders back into inline text,
+// so prepared output re-splits on every pass. The bytes are idempotent, and
+// such a request reports ChangeInlineThinkingSplit and ChangeThinkingAsText
 // deterministically each time.
 func PrepareWithReport(req Request) (Request, Report) {
 	var rep Report
@@ -315,7 +312,7 @@ func takeBlocks(content, src BlockList, j int) BlockList {
 	return append(out, src[:j]...)
 }
 
-// keepBlock appends b once a rebuild is underway; before that the input slice
+// keepBlock appends b once a rebuild is underway. Before that the input slice
 // already holds it verbatim, so an unchanged message keeps sharing its array.
 func keepBlock(content BlockList, b Block) BlockList {
 	if content == nil {
@@ -720,8 +717,8 @@ func normalizeContent(msgs []Message, policy RetainPolicy, caps Capabilities, ta
 // foreign message, recording rewrites in rename so its results follow. A
 // same-origin message keeps its blocks. Both paths route every result through
 // applyLadderToResults, which owns call id mapping and the placeholder ladder.
-// Content clones only when a change lands; changed reports whether anything was
-// rewritten.
+// Content clones only when a change lands. changed reports whether anything
+// was rewritten.
 func degradeForeignBlocks(m Message, caps Capabilities, target Origin, rename map[string]string, rec *Report) (Message, bool) {
 	if !originForeign(m.Origin, target) {
 		return applyLadderToResults(m, rename, rec)
@@ -765,7 +762,7 @@ func degradeForeignBlocks(m Message, caps Capabilities, target Origin, rename ma
 
 // ladderResult rewrites one tool result for the target: its call id through
 // rename and the placeholder ladder when no text survives. changed reports
-// whether either applied; each edit records independently.
+// whether either applied, and each edit records independently.
 func ladderResult(tr ToolResultBlock, rename map[string]string, rec *Report) (ToolResultBlock, bool) {
 	nid := rename[tr.CallID]
 	if nid == "" && trHasText(tr.Content) { // the ladder only pads when no text survives
@@ -784,7 +781,7 @@ func ladderResult(tr ToolResultBlock, rename map[string]string, rec *Report) (To
 
 // applyLadderToResults maps each result call id through the rename map and runs
 // the placeholder ladder over every tool result. Content clones only when a
-// change lands; changed reports whether anything was rewritten.
+// change lands. changed reports whether anything was rewritten.
 func applyLadderToResults(m Message, rename map[string]string, rec *Report) (Message, bool) {
 	var content BlockList // rebuilt blocks once a change lands
 	for i, b := range m.Content {

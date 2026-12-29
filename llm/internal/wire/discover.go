@@ -57,8 +57,8 @@ func openAIList(parse modelParser) discoverySpec {
 }
 
 // rootedClient returns a client view whose base drops a trailing /v1, so a
-// native root endpoint resolves at the server root. Shares c's transport,
-// headers and identity; returns c unchanged when the base carries no /v1.
+// native root endpoint resolves at the server root. It shares c's transport,
+// headers and identity, and returns c unchanged when the base carries no /v1.
 func rootedClient(c *httpClient) *httpClient {
 	if !hasV1Suffix(c.base.Path) {
 		return c
@@ -178,15 +178,15 @@ func ProbeAny(ctx context.Context, opts ProbeOptions, prev config.CacheEntry) (c
 }
 
 // candidateEndpoint resolves one candidate onto a client. Root candidates drop
-// a base /v1 first, so a native endpoint anchors at the server root; the path
-// then collapses onto whatever prefix remains.
+// a base /v1 first, so a native endpoint anchors at the server root, and the
+// path then collapses onto whatever prefix remains.
 func candidateEndpoint(c *httpClient, cand discoveryCandidate) (*httpClient, string) {
 	if cand.root {
 		c = rootedClient(c)
 	}
-	// collapse a /v1 prefix the base already carries: the model list lives at
+	// collapse a /v1 prefix the base already carries. The model list lives at
 	// "/v1/models" on a bare host and at "/models" relative to a base ending in
-	// "/v1"; asking for both produces a 404
+	// "/v1", and asking for both produces a 404
 	p := cand.path
 	if strings.HasPrefix(p, "/v1/") && hasV1Suffix(c.base.Path) {
 		p = strings.TrimPrefix(p, "/v1")
@@ -253,7 +253,7 @@ func (c *httpClient) doConditional(ctx context.Context, path, etag, lastModified
 
 // probeProvider performs a conditional GET and returns the refreshed entry.
 // A 304 keeps the cached models and only bumps the check time. CheckedAt is
-// stamped with the current time; the caller owns freshness decisions.
+// stamped with the current time, and the caller owns freshness decisions.
 func probeProvider(ctx context.Context, c *httpClient, path string, parse modelParser, prev config.CacheEntry) (config.CacheEntry, error) {
 	resp, err := c.doConditional(ctx, path, prev.ETag, prev.LastModified)
 	if err != nil {

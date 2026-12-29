@@ -37,8 +37,8 @@ type Barrier struct {
 	mu sync.Mutex
 	// announceMu serializes each mode mutation with its announcement, so a
 	// superseded announcement can never publish over a newer mode. Taken
-	// before mu and released after OnModeChange; the hook takes the hub lock,
-	// so the two locks must not nest.
+	// before mu and released after OnModeChange. The hook takes the hub
+	// lock, so the two locks must not nest.
 	announceMu   sync.Mutex
 	mode         Mode
 	dialogs      *Dialogs                   // ask-a-person paths, nil meaning unattended
@@ -192,10 +192,10 @@ func (b *Barrier) Cycle() Mode { return b.rotate(true) }
 // and session-allow reset.
 func (b *Barrier) Prev() Mode { return b.rotate(false) }
 
-// rotate applies the mode one step from the live gate in cycle direction:
-// session allows never cross a mode change, open dialogs re-evaluate under m,
-// and the neighbour is computed under the lock so concurrent cycles each move
-// from the mode they actually saw.
+// rotate applies one mode step from the live gate in the given direction:
+// session allows never cross a mode change, open dialogs re-evaluate under
+// the new mode, and the neighbour is computed under the lock so concurrent
+// cycles each move from the mode they actually saw.
 func (b *Barrier) rotate(next bool) Mode {
 	b.announceMu.Lock() // the write and its announcement land as one step
 	defer b.announceMu.Unlock()

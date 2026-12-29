@@ -133,8 +133,8 @@ func cloneRawMap(m map[string]json.RawMessage) map[string]json.RawMessage {
 	return out
 }
 
-// cloneLevelMap copies the effort pointers' targets, so an in-place edit stays
-// local rather than just a map insertion.
+// cloneLevelMap copies the effort pointers' targets, so an edit through one
+// map's pointers never reaches the other.
 func cloneLevelMap(m map[llm.Level]*string) map[llm.Level]*string {
 	if m == nil {
 		return nil

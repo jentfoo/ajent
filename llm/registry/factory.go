@@ -22,7 +22,7 @@ type ProviderOptions struct {
 	// resolved Model's values to speak exactly what the registry resolved.
 	Dialect llm.Dialect
 	BaseURL string
-	// UserAgent is the product string requests carry; empty uses the package
+	// UserAgent is the product string requests carry. Empty uses the package
 	// default.
 	UserAgent string
 }
@@ -155,7 +155,7 @@ func mergeTimeouts(def, cfg llm.Timeouts) llm.Timeouts {
 }
 
 // resolveKey returns the API key for a provider. The configured environment
-// variable wins, then a literal key, then the dialect's conventional variable.
+// variable wins, then a literal key, then the flavor's conventional variable.
 // With none set it returns an llm.ErrNoAPIKey naming the variable to set.
 func resolveKey(provider, literal, envVar, defaultEnv string, env func(string) string) (string, error) {
 	if envVar != "" {

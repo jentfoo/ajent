@@ -445,7 +445,8 @@ func newInputReader(src io.Reader) *inputReader {
 }
 
 // abort ends run and its read pump at their next channel boundary. A read
-// still parked on the source is freed by expiring the source's read deadline.
+// parked on the source is freed by expiring the source's read deadline, not
+// by abort.
 func (r *inputReader) abort() {
 	r.stopOnce.Do(func() { close(r.stop) })
 }
@@ -651,7 +652,7 @@ func (r *inputReader) run() {
 }
 
 // pump reads raw source chunks into reads until the source ends. It parks in a
-// read while the source stays open past abort; expiring the source's read
+// read while the source stays open past abort, and expiring the source's read
 // deadline is what frees it then. Closing reads marks the pump's end.
 func (r *inputReader) pump() {
 	defer close(r.reads)

@@ -85,7 +85,7 @@ func (s *searchOverlay) key(k key) searchAction {
 }
 
 // matchSpans returns byte ranges of every case-insensitive occurrence of q in
-// text, always valid for indexing text as given. An empty query yields none.
+// text, always indexing the original text. An empty query yields none.
 func matchSpans(text, q string) [][2]int {
 	rq := []rune(q)
 	if len(rq) == 0 {
@@ -150,7 +150,8 @@ func (s *searchOverlay) matchOffset(text string) int {
 
 // rows renders the overlay above the editor: a query-echo header followed by
 // the current match with matched spans emphasized. The view scrolls so the
-// first match stays visible, eliding lines and line heads it moves past.
+// match's first occurrence stays visible, eliding lines and line heads it
+// moves past.
 func (s *searchOverlay) rows(t Theme, width, maxRows int) []string {
 	header := t.Accent.Wrap("(reverse-i-search)`" + s.query + "':")
 	out := make([]string, 0, max(2, min(maxRows+1, len(s.matches)+1)))
@@ -196,8 +197,8 @@ func (s *searchOverlay) rows(t Theme, width, maxRows int) []string {
 	return out
 }
 
-// searchLine renders one match line, trimming the head when the match would
-// fall past truncation.
+// searchLine renders one match line, trimming the head when truncation would
+// cut the match away.
 func searchLine(t Theme, ln, q string, width int) string {
 	spans := matchSpans(ln, q)
 	if len(spans) == 0 {

@@ -11,8 +11,8 @@ import (
 
 // NewClient binds the model named by id on the one provider cfg describes.
 // id must match a Models entry exactly, case-insensitive and trimmed like
-// ResolveExact's bare-id path; a duplicate bare id reports ErrAmbiguousModel
-// and an alias never binds. Construction performs no I/O; an unknown id, a
+// ResolveExact's bare-id path. A duplicate bare id reports ErrAmbiguousModel
+// and an alias never binds. Construction performs no I/O. An unknown id, a
 // provider the registry disabled, a missing key or a missing base URL fail
 // here. Warnings name configuration the registry adjusted.
 func NewClient(name string, cfg config.ProviderConfig, id string, opts RegistryOptions) (*Client, []Warning, error) {
@@ -28,9 +28,9 @@ func NewClient(name string, cfg config.ProviderConfig, id string, opts RegistryO
 	return c, warnings, err
 }
 
-// Client is one model bound to the provider serving it. llm.Stream and Complete
+// Client is one model bound to the provider serving it. Stream and Complete
 // overwrite req.Model, so callers pick a client instead of naming a model per
-// request. It satisfies llm.Provider and llm.Counter; CountTokens returns
+// request. It satisfies llm.Provider and llm.Counter, and CountTokens returns
 // llm.ErrNoTokenizer when the endpoint cannot count.
 //
 // A Client is safe for concurrent use: Stream, Complete and CountTokens may be

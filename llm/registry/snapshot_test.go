@@ -14,7 +14,7 @@ import (
 )
 
 // TestRegistrySnapshotConsistency runs readers against a registry whose writer
-// alternates SetFile and Refresh-style rebuilds: every observed pair must be
+// alternates SetFile and Refresh-style rebuilds. Every observed pair must be
 // internally consistent, the active model in the catalogue it was read with.
 // Run under -race.
 func TestRegistrySnapshotConsistency(t *testing.T) {
@@ -56,7 +56,7 @@ func TestRegistrySnapshotConsistency(t *testing.T) {
 	wg.Wait()
 }
 
-// TestRegistryApplyFrom pins the conditional install a Refresh relies on: a
+// TestRegistryApplyFrom pins the conditional install a Refresh relies on. A
 // snapshot computed against a view that has since moved on is never applied,
 // so an edit landing mid-pass is never reverted.
 func TestRegistryApplyFrom(t *testing.T) {
@@ -82,9 +82,6 @@ func TestRegistryApplyFrom(t *testing.T) {
 	assert.Len(t, r.Models(), 3)
 }
 
-// TestRegistryProviderConfigForDeepCopy pins that the returned configuration
-// is a deep copy: mutating its nested values cannot reach the registry's file
-// view.
 func TestRegistryProviderConfigForDeepCopy(t *testing.T) {
 	t.Parallel()
 
@@ -131,8 +128,6 @@ func TestRegistryProviderConfigForDeepCopy(t *testing.T) {
 	assert.Equal(t, 40, got.Models[0].SamplingParams["top_k"])
 }
 
-// TestRegistrySetActiveClones pins what SetActive stores: the model itself
-// (as a copy, so a later edit of the caller's model cannot reach the catalogue).
 func TestRegistrySetActiveClones(t *testing.T) {
 	t.Parallel()
 

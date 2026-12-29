@@ -135,8 +135,8 @@ type sessionHub struct {
 	ui *hubUI
 
 	submitLine func(line, queueID, origin string) error // routes one line naming its submitter
-	// turnAbort aborts the running turn when a front end owns it outside the
-	// hub, as a one-shot's control does. Nil reads the hub's own agent.
+	// turnAbort aborts the running turn for a front end that owns it outside
+	// the hub, a one-shot's control. Nil falls back to the hub's own agent.
 	turnAbort func() bool
 	ag        *agent.Agent
 	q         *steerQueue
@@ -707,8 +707,8 @@ func (s interruptStop) String() string {
 // Interrupt stops active work in priority order: a running turn (its queued
 // prompts recover to the editor), an /init survey, a /help answer, then a
 // staged shell command. A front end owning the turn outside the hub, as a
-// one-shot's control does, answers for the turn itself first. It names what
-// was stopped. Safe from any goroutine.
+// one-shot's control does, answers for the turn alone. It names what was
+// stopped. Safe from any goroutine.
 func (h *sessionHub) Interrupt() interruptStop {
 	if abort := h.turnAbortOf(); abort != nil {
 		if abort() {

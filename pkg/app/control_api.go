@@ -17,8 +17,8 @@ const submitOriginController = "controller"
 // time and replies follow the effects they acknowledge. priority jumps the
 // lane's queue (interrupt). seat marks a call that needs the control seat.
 // Off-lane seat calls check at dispatch. oneshotOK marks the verbs a one-shot
-// still serves: steering into the running turn and the interrupt that aborts
-// it, work the turn takes without a seat or a keyboard to arbitrate.
+// still serves: submit steering and interrupt, both acting on the running
+// turn where no seat or keyboard arbitrates.
 type controlMethod struct {
 	handle    func(c *controlConn, params []byte) (any, *ctl.Error)
 	seat      bool

@@ -51,7 +51,7 @@ func (d *Duration) UnmarshalJSON(data []byte) error {
 	return d.UnmarshalText(data)
 }
 
-// maxDurationNs is 2^63 in float form; the exclusive comparison keeps every
+// maxDurationNs is 2^63 in float form. The exclusive comparison keeps every
 // accepted value inside the int64 conversion.
 const maxDurationNs = float64(math.MaxInt64)
 

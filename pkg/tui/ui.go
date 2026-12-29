@@ -1251,7 +1251,8 @@ func (u *UI) stopSpinner() {
 	}
 }
 
-// readKeys applies decoded keys to the editor until the user quits.
+// readKeys applies decoded keys to the editor until the user quits or the UI
+// closes.
 func (u *UI) readKeys() {
 	defer close(u.msgs)
 	for {
@@ -1886,8 +1887,8 @@ func (u *UI) emitControl(c Control) {
 }
 
 // readLines feeds plain mode, where the terminal handles line editing. Reads
-// are unbounded, so a large paste arrives whole. lines is pumpLines' output;
-// keeping the blocking read on its own goroutine lets this loop end on done and
+// are unbounded, so a large paste arrives whole. lines is pumpLines' output.
+// Keeping the blocking read on its own goroutine lets this loop end on done and
 // close Messages even when the source stays open past Close.
 func (u *UI) readLines(lines <-chan string) {
 	defer close(u.msgs)
@@ -1913,7 +1914,7 @@ func (u *UI) readLines(lines <-chan string) {
 
 // pumpLines reads whole lines off the input source into lines until the source
 // ends or the UI closes. It parks in a read while the source stays open past
-// Close; expiring the source's read deadline is what frees it then.
+// Close, and expiring the source's read deadline is what frees it then.
 func (u *UI) pumpLines(lines chan<- string) {
 	defer close(lines)
 	r := bufio.NewReader(u.in)

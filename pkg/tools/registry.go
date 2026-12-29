@@ -199,7 +199,7 @@ func (r *Registry) findLocked(name string) (registeredTool, bool) {
 // InstallGate replaces the gate around every Execute: guards run in order and
 // first non-allow wins, while asker resolves their Ask verdicts into a final
 // allow or deny. Installed atomically so a call never runs against guards
-// without their asker — an Ask nothing can resolve breaks the request like a
+// without their asker, an Ask nothing can resolve breaks the request like a
 // dangling tool call. Guards may be empty (no gating at all).
 func (r *Registry) InstallGate(guards []Guard, asker Asker) {
 	if len(guards) > 0 && asker == nil {

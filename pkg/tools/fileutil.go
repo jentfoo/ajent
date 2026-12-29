@@ -155,7 +155,7 @@ const readChunk = 64 << 10
 
 // preCap bounds the bytes kept of any one line. MaxLineRunes runes occupy at
 // most MaxLineRunes*utf8.UTFMax bytes, so capping the kept head of a longer
-// line gives what capping the whole line would; the rest only counts toward
+// line gives what capping the whole line would. The rest only counts toward
 // the line's size.
 const preCap = MaxLineRunes * utf8.UTFMax
 
@@ -168,11 +168,11 @@ type lineWindow struct {
 	hash        string // sha256 of every byte read, hex, for the tracker
 }
 
-// numberLines streams r once and returns the line-numbered lines of its
-// window, from start for up to limit of them and at most maxBytes when positive
-// (always one line), each capped at MaxLineRunes, along with the file's whole
-// line count and content hash. An explicitLimit reached counts as complete:
-// leftover past it reports no truncation.
+// numberLines streams r once and returns its line-numbered window: lines from
+// start, up to limit of them and at most maxBytes when positive while always
+// emitting one line, each capped at MaxLineRunes. It also reports the file's
+// whole line count and content hash. An explicitLimit reached counts as
+// complete: leftover past it reports no truncation.
 func numberLines(r io.Reader, start, limit, maxBytes int, explicitLimit bool) (lineWindow, error) {
 	s := lineScanner{
 		start: start, end: start + limit - 1, maxBytes: maxBytes, explicitLim: explicitLimit,
@@ -181,10 +181,10 @@ func numberLines(r io.Reader, start, limit, maxBytes int, explicitLimit bool) (l
 	return s.scan(io.TeeReader(r, s.h))
 }
 
-// lineScanner streams a text file once for read. It numbers the lines of one
-// window while counting every line and hashing every byte to EOF, so the
-// footer and the tracker learn what a whole-file read would have from the
-// window alone. A line is never held whole past preCap.
+// lineScanner streams a text file once for read. It numbers one window's lines
+// while counting every line and hashing every byte to EOF, so a windowed read
+// still yields the whole-file line count and hash. A line is never held whole
+// past preCap.
 type lineScanner struct {
 	start, end  int // the window, 1-based and inclusive
 	maxBytes    int
@@ -217,8 +217,9 @@ func (s *lineScanner) scan(r io.Reader) (lineWindow, error) {
 	}
 }
 
-// chunk feeds one read. Lines split on \n and a \r before one drops as CRLF,
-// while a \r ending the chunk waits for the next byte to decide which it is.
+// chunk feeds one read. Lines split on \n, a \r directly before it drops as
+// CRLF, and a \r ending the chunk waits for the next byte to decide which it
+// is.
 func (s *lineScanner) chunk(p []byte) {
 	if s.pendingCR {
 		s.pendingCR = false

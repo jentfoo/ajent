@@ -21,8 +21,8 @@ const rootModule = "github.com/jentfoo/ajent"
 // modulePath is this module's own path, for the ownership checks below.
 const modulePath = "github.com/jentfoo/ajent/llm"
 
-// TestImportBoundary keeps the package free of the root module: the llm module
-// is its own module, so an ajent import cannot resolve here.
+// TestImportBoundary keeps the package free of the root module, which cannot
+// resolve here anyway across the module boundary.
 func TestImportBoundary(t *testing.T) {
 	t.Parallel()
 
@@ -41,9 +41,9 @@ func TestImportBoundary(t *testing.T) {
 	}
 }
 
-// TestModuleBoundary keeps the llm module standalone: nothing it builds or
-// tests may come from the root module, and the direct requires stay the
-// deliberate three, so a new third-party dependency is an edit to this test.
+// TestModuleBoundary keeps the llm module standalone. No root-module packages
+// may appear anywhere in the build, and the direct requires are pinned so a
+// new dependency is an edit to this test.
 func TestModuleBoundary(t *testing.T) {
 	t.Parallel()
 
@@ -90,9 +90,8 @@ func TestModuleBoundary(t *testing.T) {
 	}, direct)
 }
 
-// TestTokensBoundary pins llm/tokens' one in-module edge: the estimator and
-// calibrator may import this package and nothing else here; the deps this
-// package itself carries (httputil) ride along.
+// TestTokensBoundary pins llm/tokens' one in-module edge. It may import this
+// package and nothing else here, with transitive deps riding along.
 func TestTokensBoundary(t *testing.T) {
 	t.Parallel()
 
@@ -118,9 +117,8 @@ func TestTokensBoundary(t *testing.T) {
 	assert.Empty(t, bad, "llm/tokens may depend only on the root llm package within the module: %s", strings.Join(bad, " "))
 }
 
-// TestConfigBoundary pins the one-way import the config split relies on: config
-// reads the root vocabulary, the root package never references config, and
-// registry is the package that needs both.
+// TestConfigBoundary pins the config split's one-way import. Config reads the
+// root vocabulary, never the reverse, and registry is the package needing both.
 func TestConfigBoundary(t *testing.T) {
 	t.Parallel()
 
@@ -140,9 +138,8 @@ func TestConfigBoundary(t *testing.T) {
 	assert.Contains(t, deps, modulePath+"/config", "registry imports config")
 }
 
-// TestWireInternal pins wire as internal: the module's package list carries no
-// public llm/wire, so nothing outside the module tree can import it, and no
-// exported signature of the root package mentions an internal type.
+// TestWireInternal pins wire as internal. No public llm/wire package exists,
+// and no exported signature of the root packages mentions an internal type.
 func TestWireInternal(t *testing.T) {
 	t.Parallel()
 
@@ -166,9 +163,8 @@ func TestWireInternal(t *testing.T) {
 	}
 }
 
-// TestEndpointClassifierShared pins the OpenRouter endpoint predicate to one
-// definition: the internal package registry and wire both import, so capability
-// detection and the compat profile cannot drift apart.
+// TestEndpointClassifierShared pins the OpenRouter endpoint predicate to the
+// one shared definition that registry and wire both import.
 func TestEndpointClassifierShared(t *testing.T) {
 	t.Parallel()
 

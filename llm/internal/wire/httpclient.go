@@ -19,7 +19,7 @@ import (
 var defaultUserAgent = "ajent-llm/" + moduleVersion()
 
 // modulePath is the module this package ships in. Main.Version names the
-// consumer binary, so the module's own Deps entry is the one that counts; a
+// consumer binary, so the module's own Deps entry is the one that counts. A
 // replace directive carries no version and falls back to dev.
 const modulePath = "github.com/jentfoo/ajent/llm"
 

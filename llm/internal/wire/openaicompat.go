@@ -48,8 +48,7 @@ type compatProvider struct {
 const deferredToolsKimi = "kimi"
 
 // inPlaceToolAdditions reports whether tools a result loads are re-offered on a
-// system message at the load point, keeping the top level list the immediate
-// set. Kimi's protocol by name, the only spelling: the knob duplicates it.
+// system message at the load point, keeping the top level list the immediate set.
 func inPlaceToolAdditions(caps llm.Capabilities) bool {
 	return caps.DeferredTools == deferredToolsKimi
 }

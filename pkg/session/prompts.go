@@ -122,9 +122,9 @@ func PromptsOf(entries []Entry) []Prompt {
 }
 
 // filePrompts returns one transcript's recorded user prompts, newest first.
-// workspace and abs filter out a transcript recorded for another workspace;
-// both empty reads whatever the file holds, for a transcript that is its own
-// scope (the open session's).
+// workspace and abs filter out a transcript recorded for another workspace.
+// Both empty disables the filter, for a transcript that is its own scope (the
+// open session's).
 func filePrompts(path, workspace, abs string) []Prompt {
 	entries, _, err := Read(path)
 	if err != nil {

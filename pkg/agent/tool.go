@@ -62,10 +62,10 @@ type Serializer interface {
 }
 
 // LoopTools adapts a step's ToolSet snapshot into loop.Tools, each Handler
-// running its tool's Execute with display streamed to sink. The kernel builds the
-// advertised tool block from what is returned here, so the schemas come from
-// the snapshot in one read rather than each tool reflecting its own again.
-// dones holds the tool headers PlanBatch committed and is safe for concurrent use.
+// running its tool's Execute with display streamed to sink. The request's tool
+// schemas come from the snapshot in one read, not from each tool reflecting
+// its own again. dones holds the tool headers OnDispatch committed and is safe
+// for concurrent use.
 func LoopTools(ts ToolSet, sink Sink, dones *headerDones) []loop.Tool {
 	if ts == nil {
 		return nil
@@ -92,7 +92,8 @@ func LoopTools(ts ToolSet, sink Sink, dones *headerDones) []loop.Tool {
 	return out
 }
 
-// runLoopTool executes one model-requested call through the tool set.
+// runLoopTool executes one model-requested call on its Tool and maps the
+// ToolResult onto loop.Result.
 func runLoopTool(ctx context.Context, sink Sink, dones *headerDones, tool Tool, tc loop.Call) (loop.Result, error) {
 	out := NewOutput(sink, tc.ID)
 	done := dones.take(tc.ID) // nil for a serial batch or a synthetic

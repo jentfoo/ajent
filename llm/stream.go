@@ -18,8 +18,8 @@ import (
 // `llm/loop` included, reaches it twice, so a wrapper releasing a resource on
 // Close must guard it.
 //
-// The error return keeps the io.Closer shape for wrappers that depend on it;
-// every implementation in this module returns nil, because a body-close
+// The error return keeps the io.Closer shape for wrappers that depend on it.
+// Every implementation in this module returns nil, because a body-close
 // failure on a drained response is noise. A wrapper that releases its own
 // resources on Close should return nil too, so a harness trusting this
 // contract never has to guess.

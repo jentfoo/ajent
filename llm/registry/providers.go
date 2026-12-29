@@ -9,7 +9,7 @@ import (
 
 // Providers caches one llm.Provider per endpoint and config era, so /model
 // switching never rebuilds an adapter while an edited models.json does. Era-keyed
-// entries are never evicted; each edit strands only its adapters. It keeps the
+// entries are never evicted, and each edit strands only its adapters. It keeps the
 // registry out of front ends' reach. Every adapter it builds carries the
 // registry's environment, transport, log hook and product string.
 //

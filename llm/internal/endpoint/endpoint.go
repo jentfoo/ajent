@@ -1,5 +1,3 @@
-// Package endpoint holds the endpoint predicates every layer shares, so
-// capability detection and the wire's compat profile cannot drift apart.
 package endpoint
 
 import (

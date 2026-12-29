@@ -173,8 +173,8 @@ func decode(data []byte, w, h int) (image.Image, error) {
 }
 
 // decodeGIF composites the first frame onto a transparent canvas w by h, the
-// logical screen, so a frame smaller than the screen keeps the area its
-// descriptor leaves out rather than cropping the canvas down to the frame.
+// logical screen, so a frame smaller than the screen keeps the full screen
+// area rather than cropping the canvas down to the frame.
 func decodeGIF(data []byte, w, h int) (image.Image, error) {
 	src, err := gif.Decode(bytes.NewReader(data))
 	if err != nil {

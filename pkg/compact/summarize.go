@@ -131,9 +131,9 @@ func missingSections(s string) []string {
 	return miss
 }
 
-// summarise folds the message entries in [spanStart, end) into a checkpoint with
-// run, merging prev, the summary of the checkpoint the caller resolved as prior,
-// when there is one. It returns the summary text and how many messages it
+// summarise folds the message entries in [spanStart, end) into a checkpoint using
+// run, merging prev when the caller resolved a prior checkpoint. It returns the
+// summary text and how many messages it
 // covered. An empty summary with no error means there was nothing new to fold.
 // stubs are replacement markers for the span, applied so the summariser reads
 // what compaction already reduced rather than raw output.
@@ -210,8 +210,8 @@ func summariseRegion(ctx context.Context, v *branchView, start, end int, prev st
 }
 
 // buildPrompt assembles one user message for the summariser: conversation tags,
-// a previous summary when merging, and any /compact focus instruction. A true
-// dropped notes inside the tags that the transcript is missing its oldest entries.
+// a previous summary when merging, and any /compact focus instruction. With
+// dropped true, a note inside the tags says the transcript is missing its oldest entries.
 func buildPrompt(v *branchView, start, end int, prev, instructions string, stubs []session.Stub, clip int, dropped bool) string {
 	var b strings.Builder
 	b.WriteString("<conversation>\n")

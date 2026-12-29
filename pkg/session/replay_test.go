@@ -323,8 +323,9 @@ func TestReplay(t *testing.T) {
 	})
 }
 
-// A transcript written before llm's ThinkingBlock rename carries the openrouter
-// token under details; resume must still rebuild a replayable block from it.
+// TestReplayLegacyDetailsThinking rebuilds a thinking block from a transcript
+// written before llm's ThinkingBlock rename, where the openrouter token rode
+// under details.
 func TestReplayLegacyDetailsThinking(t *testing.T) {
 	t.Parallel()
 

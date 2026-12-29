@@ -204,9 +204,9 @@ func redactSecretLine(line string, valuePending bool) string {
 	return b.String()
 }
 
-// secretValuePending reports whether data ends inside or just after a
-// known-secret key's value (name or colon dangling, or its string still open),
-// so the next line's leading value must be masked too.
+// secretValuePending reports whether data ends with a known-secret key's name
+// or colon dangling, or its string value still open, so the next line's
+// leading value must be masked too.
 func secretValuePending(data []byte) bool {
 	s := string(data)
 	var inString, escaped, inSecret, pending bool

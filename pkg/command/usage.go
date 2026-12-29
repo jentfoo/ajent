@@ -25,7 +25,7 @@ type UsageSnapshot struct {
 }
 
 // UsageOf snapshots the ledger for /usage. Each read locks on its own, so a
-// caller off the pump goroutine holds the state lane to keep the set consistent
+// caller off the pump goroutine must hold the state lane to keep the set consistent
 // across a model switch.
 func UsageOf(a *tokens.Accounting) UsageSnapshot {
 	return UsageSnapshot{

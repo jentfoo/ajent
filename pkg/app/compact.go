@@ -88,8 +88,8 @@ func (c *compactor) endTurn() {
 
 // run performs one compaction for reason, returning whether anything changed. A manual run refuses
 // while a turn streams or another compaction runs. An automatic run only acts when Used has crossed
-// the model's compaction point. A kernel-invoked run passes the transcript; the manual path passes nil
-// and keeps the WithState refusal.
+// the model's compaction point. A kernel-invoked run passes the turn's transcript, the manual path
+// passes nil.
 func (c *compactor) run(ctx context.Context, t loop.Transcript, reason agent.CompactReason, instructions string) (bool, error) {
 	if !c.inFlight.CompareAndSwap(false, true) {
 		// an automatic trigger retries at its next boundary, a manual run says so

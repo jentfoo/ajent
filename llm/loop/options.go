@@ -142,8 +142,8 @@ type Options struct {
 	PlanBatch func(ctx context.Context, batch []Call) (map[string]Planned, error)
 	// OnDispatch runs on the step goroutine after PlanBatch succeeds and before
 	// the first launch: the one place for ordered pre-launch effects that depend
-	// on the schedule, committing UI headers for launches that will race being
-	// the case in point. It fires for a serial batch too, every call reading
+	// on the schedule, for example committing UI headers before launches that
+	// will race. It fires for a serial batch too, every call reading
 	// false, so a host does its pre-launch work in one place. It does not fire
 	// when PlanBatch failed, since nothing dispatches.
 	OnDispatch func(ctx context.Context, s Schedule)
@@ -179,7 +179,7 @@ type Options struct {
 	// stream opened, a failed PlanBatch, an incomplete stop and the normal path.
 	// The step has settled when it runs: Done and End carry the final verdict,
 	// End zero (EndModelStop) while the step continues. It does not fire when
-	// the step failed before the reply landed, that usage rides StepResult from
+	// the step failed before the reply landed, that spend rides StepResult from
 	// Step and TurnSummary.Unlanded from Run.
 	OnStepEnd func(ctx context.Context, s StepResult)
 	// Sleep waits out a retry backoff. Nil uses llm/httputil.SleepContext, and a
@@ -192,7 +192,8 @@ type Options struct {
 }
 
 // Schedule is the step's calls with the kernel's concurrency decision per call.
-// Only the kernel constructs one, so a copy cannot go stale. Valid during the
+// Only the kernel constructs one, and it is never mutated after dispatch, so a
+// copy cannot go stale. Valid during the
 // OnDispatch call.
 type Schedule struct {
 	calls      []Call
@@ -229,7 +230,7 @@ func (s Schedule) Concurrent(i int) bool { return s.concurrent[i] }
 // StepResult is one step's outcome. Request is zero iff the step returned
 // before the build (cancel at entry, provider or tools failure). Assistant is
 // set only when the reply was appended. Usage is set whenever the stream
-// opened, a failed attempt included; together with RetryUsage it is the step's
+// opened, a failed attempt included. Together with RetryUsage it is the step's
 // full spend.
 type StepResult struct {
 	Request    llm.Request           // prepared, as sent
@@ -270,7 +271,7 @@ func (r StepResult) Spend() llm.Usage {
 }
 
 // TurnSummary is how a Run ended. Usage sums every step that sent a request,
-// failed ones included; Unlanded is the subset whose steps appended nothing.
+// failed ones included, and Unlanded is the subset whose steps appended nothing.
 // RetryUsage sums what every step's retried-away attempts billed. Stop is the
 // last appended assistant's stop reason: the provider's on a model stop,
 // StopAborted on a cancel, zero when nothing appended. A StopMaxTokens reply ends
@@ -289,8 +290,7 @@ type TurnSummary struct {
 	Err      error
 }
 
-// Spend returns the turn's full bill: Usage plus RetryUsage, every step's
-// final attempts folded with what each of their retried-away attempts billed.
+// Spend returns the turn's full bill: Usage plus RetryUsage.
 func (s TurnSummary) Spend() llm.Usage {
 	u := s.Usage
 	u.Add(s.RetryUsage)

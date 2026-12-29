@@ -9,19 +9,20 @@ const (
 	WarningOther WarningKind = iota
 	// WarningDefaultModelUnknown means the configured default model resolves to nothing.
 	WarningDefaultModelUnknown
-	// WarningUnknownFlavor means a configured flavor name was ignored and the dialect
-	// default used.
+	// WarningUnknownFlavor means a configured flavor name was ignored and the
+	// default flavor used.
 	WarningUnknownFlavor
 	// WarningUnsupportedAPI names an api dialect this build cannot speak. At provider
 	// scope the provider was disabled entirely, so the next Resolve fails with
-	// llm.ErrUnknownModel; at model scope only that model was skipped.
+	// llm.ErrUnknownModel. At model scope only that model was skipped.
 	WarningUnsupportedAPI
 	// WarningCompat covers a compat block that was adjusted, collapsed or is not
 	// honored by the model's dialect.
 	WarningCompat
 	// WarningUnknownDiscoverAdd means the discoverAdd value is not a known spelling.
 	WarningUnknownDiscoverAdd
-	// WarningNoModels means the provider lists no models and discovery is not opted in.
+	// WarningNoModels means the provider has no models after merging declarations
+	// and discovery.
 	WarningNoModels
 	// WarningEmptyModelID means a model entry with an empty id was skipped.
 	WarningEmptyModelID

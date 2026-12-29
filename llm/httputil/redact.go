@@ -28,7 +28,7 @@ var redactedNames = bulk.SliceToSet([]string{
 	"auth",
 })
 
-// credentialSuffix tails a normalized name carrying a credential; the exact
+// credentialSuffixes are the name tails marking a credential. The exact
 // list cannot know every provider or user configured header, and compounds
 // like client_secret, refresh_token and session_key all reduce to these tails
 var credentialSuffixes = []string{"key", "token", "secret", "signature"}
@@ -174,7 +174,7 @@ func redactRawQuery(q string) string {
 // credentialValueStart returns the offset of the first credential pair's value
 // in one &-free query segment, or -1. A semicolon inside a value chains
 // further pairs the query parser rejects whole, so the search descends through
-// one too; a credential name claims the whole remaining value, leaving no
+// one too. A credential name claims the whole remaining value, leaving no
 // chained tail behind as a partial credential.
 func credentialValueStart(seg string) int {
 	name, val, hasVal := strings.Cut(seg, "=")
@@ -257,8 +257,8 @@ func scrubSecrets(body []byte, secrets []string) []byte {
 	return []byte(s)
 }
 
-// minSecretLen bounds how short a literal replacement may be; shorter values
-// cannot be told apart from ordinary body text.
+// minSecretLen bounds how short a literal replacement may be. Shorter
+// values cannot be told apart from ordinary body text.
 const minSecretLen = 6
 
 // expandSecrets normalizes a credential value list for literal replacement:
@@ -303,9 +303,10 @@ func literalSafe(v string) bool {
 }
 
 // requestSecrets returns every credential value one request can expose to an
-// echoing response: the caller's headers and URL, plus the authentication the
-// transport generates on the wire, which never appears in the header map.
-// Values are raw; expandSecrets normalizes them for replacement.
+// echoing response. That covers the caller's headers and URL, plus the
+// authentication the transport generates on the wire, which never appears in
+// the header map. Values are raw, and expandSecrets normalizes them for
+// replacement.
 func requestSecrets(hc *http.Client, req *http.Request) []string {
 	var vals []string
 	for k, vs := range req.Header {

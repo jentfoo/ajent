@@ -32,8 +32,7 @@ type Transcript interface {
 // of three ways: rebuild the store's projection from the given view, assign it
 // outright (Memory), or no-op when the host's Compact hook already mutated the
 // view Messages returns. That last form is correct only there, since Fold
-// reports the change through its return value alone and has nothing else to
-// tell the host a fold landed.
+// reports the change through its return value alone.
 type Replacer interface {
 	Transcript
 

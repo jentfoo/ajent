@@ -73,7 +73,7 @@ func chatCaps() llm.Capabilities {
 	}
 }
 
-// llamaCppCaps is the llama.cpp baseline; baseURL is its flavor default.
+// llamaCppCaps is the llama.cpp baseline, with baseURL as its flavor default.
 func llamaCppCaps() (llm.Capabilities, string) {
 	caps := llm.Capabilities{
 		Dialect:                 llm.DialectOpenAICompletions,

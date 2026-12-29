@@ -26,7 +26,8 @@ func NewCalibrator() *Calibrator { return &Calibrator{} }
 
 // Feed records one (predicted, reported) prompt pair for key and updates the
 // smoothed factor. The first sample seeds the factor directly, and later ones are an
-// EWMA so no single outlier can swing a settled value.
+// EWMA so no single outlier can swing a settled value. A pair with a
+// non-positive side is ignored.
 func (c *Calibrator) Feed(key string, predicted, reported int) {
 	// a provider that reported nothing is not evidence the estimate was too high:
 	// feeding its zero would decay a settled factor toward zero one turn at a time
@@ -78,7 +79,7 @@ func (c *Calibrator) Snapshot() map[string]float64 {
 	return maps.Clone(c.factors)
 }
 
-// Restore reinstates factors from a Snapshot, replacing whatever was loaded.
+// Restore reinstates factors from a Snapshot, replacing any factors it holds.
 func (c *Calibrator) Restore(m map[string]float64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

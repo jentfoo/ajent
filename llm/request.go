@@ -119,7 +119,7 @@ type ReasoningConfig struct {
 }
 
 // Level is the requested reasoning depth. The standard seven levels let any
-// thinkingLevelMap written against them map every entry; the zero is no choice.
+// thinkingLevelMap written against them map every entry. The zero is no choice.
 type Level uint8
 
 const (

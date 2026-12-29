@@ -1019,7 +1019,6 @@ func TestActivityRow(t *testing.T) {
 	})
 }
 
-// Tally publishes with every status segment publish: two running, then both done.
 func TestTallyPublishesBesideStatus(t *testing.T) {
 	t.Parallel()
 

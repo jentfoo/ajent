@@ -1057,8 +1057,8 @@ func subagentPollWait(set *config.Set, warn func(string)) time.Duration {
 // abortRunning stops a running turn Esc-style: queued prompts return to the
 // editor, the stream cancels, any staged shell beside it dies too. The drain's
 // between-turns window counts as running, and so does a direct dispatch parked
-// in its staged-command wait: its arming makes the wait cancellable, so the
-// pending prompt never starts. Reports whether anything was stopped so callers
+// in its staged-command wait: aborting cancels that wait, so the pending
+// prompt never starts. Reports whether anything was stopped so callers
 // can fall through to other cancel targets.
 func abortRunning(ag *agent.Agent, q *steerQueue, stager *command.Stager) bool {
 	if !ag.Running() && !q.drainLive() {

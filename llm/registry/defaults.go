@@ -19,7 +19,7 @@ const (
 	providerOpenAI    = "openai"
 )
 
-// dur is the seconds literal helper for the compiled-in timeout defaults.
+// dur is a duration-literal helper for the compiled-in timeout defaults.
 func dur(seconds time.Duration) *llm.Duration { d := llm.Duration(seconds); return &d }
 
 // flavorsByName resolves a configuration key onto its compiled-in flavor,
@@ -565,7 +565,7 @@ type FlavorProfile struct {
 	Discoverable bool
 }
 
-// LookupFlavor returns the profile for a flavor name.
+// LookupFlavor returns the profile for a flavor name, false when unknown.
 func LookupFlavor(name string) (FlavorProfile, bool) {
 	f, ok := flavorsByName[name]
 	if !ok {
@@ -878,5 +878,4 @@ func resolveModel(ctx modelContext, base llm.Capabilities, providerCompat *confi
 	return m
 }
 
-// ptrOf returns a pointer to v.
 func ptrOf[T any](v T) *T { return &v }

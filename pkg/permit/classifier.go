@@ -48,7 +48,7 @@ const classCacheMax = 500
 type ClassifierFn func(ctx context.Context, s Subject) Class
 
 // cachedClassifier wraps an uncached classifier with a session-scoped LRU keyed
-// by subject identity (tool + exact payload) under the model fn runs on, so a
+// by subject identity (tool + exact payload) and the current model key, so a
 // verdict banked under one classifier model never serves another. Concurrent
 // identical subjects share one in-flight request, so batch prefetch and the
 // dialogs it fronts never issue duplicate model calls. unsure verdicts are never
@@ -78,7 +78,8 @@ func newCachedClassifier(fn ClassifierFn, max int, model func() string) *cachedC
 		vals: make(map[string]Class), inflight: make(map[string]*inflightClass)}
 }
 
-// cacheKey is s's verdict identity: its subject key under the current model.
+// cacheKey is s's verdict identity: its subject key, extended with the current
+// model key when one is configured.
 func (c *cachedClassifier) cacheKey(s Subject) string {
 	key := s.key()
 	if c.model != nil {

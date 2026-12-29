@@ -290,7 +290,7 @@ func TestBlockTypesCoversDecoder(t *testing.T) {
 	}
 }
 
-// TestMessagePointerBlocks pins the tolerance contract: a pointer to a block
+// TestMessagePointerBlocks pins the tolerance contract. A pointer to a block
 // satisfies Block yet must never vanish from the readers, and must read
 // identically to its value form.
 func TestMessagePointerBlocks(t *testing.T) {

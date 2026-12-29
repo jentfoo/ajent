@@ -52,7 +52,7 @@ type partialCall struct {
 	buffer  []string // fragments seen before the call could be announced
 	// prev is the closed call that last held the same wire index, set when this
 	// call opened from fragments no id or name could attribute. A fresh id or
-	// name clears it; otherwise Close fails the call instead of merging.
+	// name clears it. Otherwise Close fails the call instead of merging.
 	prev *partialCall
 }
 

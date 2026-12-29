@@ -175,8 +175,6 @@ func TestProvidersProviderFor(t *testing.T) {
 	})
 }
 
-// Concurrent ProviderFor for one model must hand back the same cached adapter,
-// with no race on the map or the era key.
 func TestProvidersProviderForConcurrent(t *testing.T) {
 	t.Parallel()
 

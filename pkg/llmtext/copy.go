@@ -13,8 +13,8 @@ type copyCall struct {
 	Input json.RawMessage `json:"input"`
 }
 
-// copyResult is the clipboard shape of one tool result. Content blocks render
-// in their natural JSON, not the transcript envelope.
+// copyResult is the clipboard shape of one tool result. Content blocks appear
+// as plain JSON, not the transcript's typed envelope.
 type copyResult struct {
 	CallID  string            `json:"callId"`
 	Content []json.RawMessage `json:"content"`

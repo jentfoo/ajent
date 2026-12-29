@@ -21,7 +21,7 @@ const (
 
 // Model is one addressable model on one provider. A value returned by a
 // registry read path is an independent copy, so a caller may edit its maps
-// without affecting the catalogue; Clone makes one explicitly.
+// without affecting the catalogue. Clone makes one explicitly.
 type Model struct {
 	Provider string
 	ID       string
@@ -37,8 +37,8 @@ type Model struct {
 	// back for a response. Values < 1 are fractions of ContextWindow.
 	ContextReserve float64
 	Input          []Modality
-	Caps           Capabilities // adapter facing; harnesses read Features()
-	// Headers are model-level header additions over the provider's;
+	Caps           Capabilities // adapter facing, harnesses read Features()
+	// Headers are model-level header additions over the provider's.
 	// Request.Headers is the per-request layer above them.
 	Headers map[string]string
 }
@@ -104,7 +104,7 @@ func (m Model) Display() string {
 }
 
 // Features is the consumer-facing summary of a Model: the questions a harness
-// asks, answered 1:1 from Capabilities. Adapters read Caps; harnesses read this.
+// asks, answered 1:1 from Capabilities. Adapters read Caps, harnesses read this.
 type Features struct {
 	Reasoning     bool    // whether the model reasons at all
 	Levels        []Level // the reasoning depths it offers, off only when it cannot

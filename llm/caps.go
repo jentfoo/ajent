@@ -35,7 +35,7 @@ type Capabilities struct {
 	Temperature    bool
 	ToolChoice     bool
 	ParallelTools  bool
-	// StreamUsage asks for stream_options.include_usage; a refusing endpoint is
+	// StreamUsage asks for stream_options.include_usage. A refusing endpoint is
 	// downgraded at runtime, so only an explicit opt-out keeps the key off
 	StreamUsage bool
 	Store       bool

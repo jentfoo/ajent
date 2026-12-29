@@ -249,9 +249,9 @@ func (s *Stager) WaitReady(ctx context.Context) {
 	}
 }
 
-// TakeReady consumes finished included staged commands in submission order, a
-// finished run waits behind an earlier running one, and drops finished excluded
-// runs. Non-blocking, so a caller may hold another lock across it.
+// TakeReady consumes finished included staged commands in submission order,
+// so a finished run waits behind an earlier running one. Finished excluded
+// runs drop outright. Non-blocking, so a caller may hold another lock across it.
 func (s *Stager) TakeReady() []agent.MessageInfo {
 	s.mu.Lock()
 	var out []agent.MessageInfo

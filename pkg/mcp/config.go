@@ -84,7 +84,9 @@ func LoadConfig(workspace string) (map[string]ServerConfig, []string, error) {
 	return merged, warnings, nil
 }
 
-// loadOne decodes a single mcp.json file: relax, shape check, unmarshal, warnings.
+// loadOne decodes one mcp.json file into its servers plus warnings for
+// unrecognized or duplicate keys. A missing, blank or comment-only file
+// yields no servers and no error.
 func loadOne(path string) (map[string]ServerConfig, []string, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {

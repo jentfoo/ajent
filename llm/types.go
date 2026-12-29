@@ -52,7 +52,7 @@ type Message struct {
 	Role    Role      `json:"role"`
 	Content BlockList `json:"content"`
 	// Meta is harness-owned data riding with the message, never sent to a
-	// provider. Values must be JSON-serialisable; decoding yields what
+	// provider. Values must be JSON-serialisable, and decoding yields what
 	// encoding/json produces (numbers as float64).
 	Meta map[string]any `json:"meta,omitempty"`
 	// Effort is the provider effort a reply ran at. Set by adapters whose dialect
@@ -69,7 +69,7 @@ type Message struct {
 }
 
 // Block is one piece of message content. The unexported method seals the set.
-// Values are the contract and every reader switches on them; a pointer to a
+// Values are the contract and every reader switches on them. A pointer to a
 // block satisfies the interface through the value receivers and is tolerated,
 // never the intended construction. Prepare normalises pointers away, and the
 // public readers accept both forms.

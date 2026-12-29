@@ -57,9 +57,9 @@ func (*readTool) selfBounding() {}
 const ReadTruncatedDetail = "truncated"
 
 // Execute reads path, observing it in the tracker and returning line-numbered
-// content bounded by ReadFile; only the requested window is ever held.
-// Oversized output never spills: the footer pages with offset instead. A range
-// wider than the limit is an error result.
+// content bounded by ReadFile. Only the requested window is ever held, and
+// oversized output never spills since the footer pages with offset instead.
+// A range wider than the limit is an error result.
 func (t *readTool) Execute(ctx context.Context, call agent.ToolCall, _ agent.Output) (agent.ToolResult, error) {
 	p, res, ok := decodeCall[readParams](call)
 	if !ok {
@@ -136,7 +136,7 @@ func (t *readTool) Execute(ctx context.Context, call agent.ToolCall, _ agent.Out
 
 // readImage reads one image whole, fits it and returns it as model content: an
 // error result naming why when rejected, a sizing note when fitted. Every read
-// observes, images not being paged: a gate-blocked one lands the note and
+// observes (images are not paged): a gate-blocked one lands the note and
 // observes note-only, so repeats dedupe while images stay disabled.
 func (t *readTool) readImage(full string, r io.Reader, info os.FileInfo) (agent.ToolResult, error) {
 	data, err := io.ReadAll(r)

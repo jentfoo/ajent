@@ -81,8 +81,8 @@ func refreshModelCache(ctx context.Context, reg *registry.Registry, force bool, 
 }
 
 // wireModelsFiles points the setup wizard's file seams at their
-// implementations. The wizard is the only writer, and registryFor precedes
-// every path that can open it.
+// implementations. The wizard is the only writer, and registryFor wires these
+// seams before any path that can open the wizard.
 func wireModelsFiles() {
 	command.LoadUserFile = config.LoadUserModelsFile
 	command.SaveUserFile = config.SaveUserModelsFile

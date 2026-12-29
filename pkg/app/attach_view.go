@@ -22,8 +22,8 @@ import (
 const preLiveBufMax = 1024
 
 // attachMailboxCap bounds the actor mailbox. A full one blocks senders, which
-// backpressures the event pump and request paths; the actor itself must never
-// wait on it (see requestRedraw).
+// backpressures the event pump and request paths, while the actor itself must
+// never wait on it (see requestRedraw).
 const attachMailboxCap = 256
 
 // attachView renders one remote session onto a local terminal: backfill from
@@ -66,7 +66,7 @@ type attachView struct {
 	demoted      bool        // the last seat news was read-only: a later regain owes its own notice
 	live         bool        // backfill completed; events apply instead of buffering
 	buf          []ctl.Event // events seen before backfill, applied against its watermark
-	redrawQueued bool        // a repaint is pending at the run loop; another head move needs none
+	redrawQueued bool        // a repaint is pending at the run loop, so another head move needs none
 }
 
 // transcript reads the transcript file path from the greeting of the

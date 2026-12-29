@@ -72,8 +72,8 @@ type Host struct {
 	// Fork points the session and agent state at head and applies m as the
 	// branch's model. An empty head starts a new root. The entry into
 	// implementation or review aborts on error and the workflow pauses in its
-	// previous phase; a fork in place at Start or back on exit is reported and
-	// the workflow continues.
+	// previous phase, while a fork in place at Start or back on exit is
+	// reported and the workflow continues.
 	Fork func(head string, m llm.Model) error
 	Head func() string
 

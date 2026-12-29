@@ -852,10 +852,9 @@ func (m *Manager) rediscan(ctx context.Context, s *server, keep *toolState) {
 // installScan replaces a source's registration with defs discovered from c,
 // layering keep over current defaults as register does, in one swap so a reader
 // never sees the source empty. regMu spans the whole check → install → revert
-// window, so the pass is the source's sole registration writer inside it: a
+// window, making the pass the source's sole registration writer inside it: a
 // disconnect landing mid-swap still wins, and the source-wide revert can only
-// tear out the pass's own fresh registration, since a death or successor dial
-// serializes behind the pass.
+// tear out this pass's own fresh registration.
 func (m *Manager) installScan(s *server, c *Client, defs []ToolDef, keep *toolState) {
 	s.regMu.Lock()
 	defer s.regMu.Unlock()

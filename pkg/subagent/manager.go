@@ -35,9 +35,9 @@ type Options struct {
 	Provider  func(llm.Model) (llm.Provider, error)
 	Model     func() llm.Model           // configured child model, else the session's
 	Reasoning func() llm.ReasoningConfig // inherited from the parent
-	// HideThinking and CompactAt carry the parent's presentation gate and resolve a
-	// child model's compaction point. Nil reads as shown-thinking / never-trigger,
-	// so test wirings stay minimal.
+	// HideThinking carries the parent's hide-thinking gate, CompactAt resolves the
+	// compaction point for a child model. Nil reads as shown-thinking /
+	// never-trigger, so test wirings stay minimal.
 	HideThinking        func() bool
 	CompactAt           func(llm.Model) int
 	Parent              func() *tokens.Accounting // parent ledger, one child per job

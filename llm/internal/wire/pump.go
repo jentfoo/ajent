@@ -88,7 +88,7 @@ func (p *streamPump) isClosed() bool {
 // terminal emits the stream's final EventDone, or nil when already finished.
 // A non-EOF cause becomes its error with StopError. An EOF without sawTerminal
 // reports ErrStreamTruncated unless the caller closed or cancelled. infer
-// resolves the stop reason and never returns StopUnknown; stopRaw is the
+// resolves the stop reason and never returns StopUnknown. stopRaw is the
 // provider's own stop spelling for logs, empty when none arrived.
 func (p *streamPump) terminal(cause error, sawTerminal bool,
 	infer func() llm.StopReason, stopRaw string, usage llm.Usage) []llm.Event {

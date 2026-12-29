@@ -12,7 +12,7 @@ import (
 // defaultFoldKeep is the verbatim band size when Keep is unset.
 const defaultFoldKeep = 2
 
-// summaryHeader introduces a summary and frames it in provenance tags.
+// summaryHeader introduces the summary that follows in provenance tags.
 const summaryHeader = "The conversation history before this point was compacted into the following summary:\n\n"
 
 // ErrNoSummarizer is the error from a Fold built without a Summarizer: every
@@ -129,7 +129,7 @@ type FoldOptions struct {
 
 // NoReplaceError reports a Fold whose Transcript cannot install a folded
 // view. Transcript carries the value that lacked the capability, so the
-// message names the type a host needs to give Replacer.
+// message names the type that must implement Replacer.
 type NoReplaceError struct {
 	Transcript Transcript
 }

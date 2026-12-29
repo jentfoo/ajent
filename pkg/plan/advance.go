@@ -86,7 +86,8 @@ func (c *Controller) BeforePrompt(ctx context.Context, in agent.Input) (agent.In
 // ending implies. It runs at every turn boundary on the drain goroutine, errored
 // turns included, and returns the next turn's input when the workflow owns it.
 // A stalled review asks the user, which blocks on a dialog, so that part runs
-// with the lock released and revalidates the answer against the phase it left.
+// with the lock released and the answer applies only while the workflow still
+// reviews.
 func (c *Controller) Advance(ctx context.Context, last agent.TurnResult) (agent.Input, bool) {
 	c.mu.Lock()
 	in, ok, stalled := c.advanceLocked(ctx, last)
@@ -330,10 +331,10 @@ func (c *Controller) forkLocked(head string, m llm.Model) error {
 	return c.h.Fork(head, m)
 }
 
-// forkOrPauseLocked switches onto head with model m, or aborts the calling
-// transition on failure: the switch is reported and false returned with nothing
-// changed, so the workflow keeps its previous phase, scope and record for a hand
-// continuation or /plan-stop. Caller holds mu.
+// forkOrPauseLocked switches onto head with model m. On failure it reports the
+// error and returns false with nothing changed, so the workflow keeps its
+// previous phase, scope and record for a hand continuation or /plan-stop.
+// Caller holds mu.
 func (c *Controller) forkOrPauseLocked(head string, m llm.Model) bool {
 	err := c.forkLocked(head, m)
 	if err == nil {
@@ -345,9 +346,9 @@ func (c *Controller) forkOrPauseLocked(head string, m llm.Model) bool {
 }
 
 // forkOrReportLocked switches onto head with model m and reports a failure
-// without stopping the caller, for the forks no phase is built on: in place
-// at Start, back on exit. The workflow continues on whatever branch is live.
-// Caller holds mu.
+// without stopping the caller, for the forks that establish no phase: in
+// place at Start and back on exit. The workflow continues on whatever branch
+// is live. Caller holds mu.
 func (c *Controller) forkOrReportLocked(head string, m llm.Model) {
 	if err := c.forkLocked(head, m); err != nil {
 		c.notify("could not complete the branch switch ("+err.Error()+"), the context "+

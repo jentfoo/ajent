@@ -88,9 +88,8 @@ func sanitizeRow(s string) string {
 	return b.String()
 }
 
-// plainRow is sanitizeRow with every escape sequence dropped. The plain
-// renderer promises a pipe no terminal escapes at all, so even the SGR
-// sanitizeRow keeps for the styled modes cannot survive it.
+// plainRow is sanitizeRow with every escape sequence dropped. A pipe
+// interprets no escapes, not even the SGR sanitizeRow keeps.
 func plainRow(s string) string {
 	return stripANSI(sanitizeRow(s))
 }

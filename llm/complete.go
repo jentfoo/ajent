@@ -29,16 +29,13 @@ type Completion struct {
 }
 
 // Complete streams req to its end and returns the accumulated assistant
-// message. On a transport failure before the stream opened the Message is
-// zero. A cancelled context or a stream that failed mid-reply keeps the
-// partial reply: Message carries what arrived with Stop stamped from the
-// stream's terminal reason, StopAborted on a cancel, and Usage carries what
-// was billed. The returned Message carries Origin from req.Model, so
-// appending it to history keeps same-model handling without another stamp.
-// Stop reports why the model stopped; a MaxTokens stop is not an error. A
-// malformed tool call fails that call, never the turn: the raw block stays in
-// Message and CallErrors names it, so a caller that dispatches calls checks
-// that field. Builders call Prepare themselves, so Complete does not.
+// message. A transport failure before the stream opened returns a zero
+// Message. A cancel or a mid-stream failure keeps the partial reply, with
+// Stop stamped and Usage carrying what was billed. The returned Message
+// carries Origin from req.Model, so appending it to history keeps same-model
+// handling without another stamp. A MaxTokens stop is not an error, and a
+// malformed tool call fails that call alone, reported in CallErrors while
+// the raw block stays in Message. Builders call Prepare themselves.
 func Complete(ctx context.Context, p Provider, req Request) (Completion, error) {
 	st, err := p.Stream(ctx, req)
 	if err != nil {
@@ -76,9 +73,9 @@ func Complete(ctx context.Context, p Provider, req Request) (Completion, error) 
 	}, nil
 }
 
-// completePartial is a failed call's outcome: everything the stream assembled
-// with its bill, as the kernel's drain reports a partial reply. stop overrides
-// the accumulator's reason, which a mid-stream cancel never delivered.
+// completePartial builds a failed call's outcome from everything the stream
+// assembled, with its bill included. stop overrides the accumulator's reason,
+// which a mid-stream cancel never delivered.
 func completePartial(acc Accumulator, req Request, stop StopReason) Completion {
 	msg := acc.MessageFor(req.Model)
 	msg.Stop = stop

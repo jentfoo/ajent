@@ -378,7 +378,7 @@ func TestReadImageGate(t *testing.T) {
 	assert.False(t, e.tracker.Unchanged(filepath.Join(e.cwd, "pic.png")))
 }
 
-// Serial: narrows the shared read limit.
+// Runs serially, since it narrows the shared read limit.
 func TestReadByteBoundNoDedupe(t *testing.T) {
 	applyTestLimits(t, Limits{Read: Limit{Bytes: 24}})
 

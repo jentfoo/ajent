@@ -52,8 +52,8 @@ func (f *fakeRegistrar) Unregister(source string) {
 	f.drop(source)
 }
 
-// ReplaceSource swaps a source's tools in one step; state maps each name to its
-// state, an unmapped name or a nil func registering disabled.
+// ReplaceSource swaps a source's tools in one step. state maps each name to
+// its state, an unmapped name or a nil func registering disabled.
 func (f *fakeRegistrar) ReplaceSource(source string, tools []agent.Tool, state func(string) State) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

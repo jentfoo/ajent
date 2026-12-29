@@ -137,15 +137,15 @@ func (e *APIError) Overflow() *APIError {
 func IsOverflow(err error) bool { return errors.Is(err, ErrContextOverflow) }
 
 // MessageShape marks the error as a shape rejection, so IsMessageShape matches
-// it. Adapters call it during classification; Retryable stays whatever the
+// it. Adapters call it during classification. Retryable stays whatever the
 // status made it, since a shape fix is on the caller's side.
 func (e *APIError) MessageShape() *APIError {
 	e.shape = true
 	return e
 }
 
-// IsMessageShape reports whether err is or wraps a message shape rejection:
-// a 4xx whose body named the request's message array, not its content.
+// IsMessageShape reports whether err is or wraps a message shape rejection,
+// a 4xx whose body named the request's message array rather than its content.
 func IsMessageShape(err error) bool { return errors.Is(err, ErrMessageShape) }
 
 // AfterFirstByte reports whether err is a failure after the first body byte,

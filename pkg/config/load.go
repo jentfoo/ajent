@@ -149,7 +149,7 @@ func stripSharedKeys(path string, warns []string, data []byte) ([]byte, []string
 	return stripped, warns
 }
 
-// sharedKeyReason closes each ignored-apiKey warning.
+// sharedKeyReason ends each ignored-apiKey warning.
 const sharedKeyReason = "project files get committed"
 
 // layers returns the configuration stack lowest to highest precedence. Callers

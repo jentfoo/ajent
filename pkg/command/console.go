@@ -112,8 +112,8 @@ type Console interface {
 	// SetReasoning sets the session reasoning level and persists it.
 	SetReasoning(c llm.ReasoningConfig)
 
-	// SetThinkingHidden applies the live half of a reasoning.hide change; the
-	// editor records the session setting itself.
+	// SetThinkingHidden applies the live half of a reasoning.hide change. The
+	// settings editor records the session setting itself.
 	SetThinkingHidden(hide bool)
 	// ToolsChanged persists the enabled set to the session so a resume keeps it.
 	ToolsChanged()

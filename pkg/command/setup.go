@@ -236,7 +236,7 @@ func setupModels(ctx context.Context, c Console, choice setupChoice, cfg llmconf
 	prov := config.ProviderEntry{ProviderConfig: cfg}
 
 	// hosted flavors probe when a list endpoint exists, unlike the custom row which
-	// always does. An opt-in list stays opt-in: probing here persists the choice
+	// always does. An opt-in list stays opt-in: probing here persists the discover opt-in.
 	mayProbe := choice.name == customProviderName
 	if !mayProbe {
 		prof, ok := registry.LookupFlavor(choice.name)

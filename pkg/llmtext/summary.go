@@ -18,7 +18,7 @@ func LastAssistantMessage(msgs []llm.Message) *llm.Message {
 }
 
 // FinalAnswer returns the joined text of the last assistant message's non-blank
-// blocks, or "" when the turn produced none.
+// text blocks, or "" when the turn produced none.
 func FinalAnswer(msgs []llm.Message) string {
 	m := LastAssistantMessage(msgs)
 	if m == nil {
@@ -28,7 +28,7 @@ func FinalAnswer(msgs []llm.Message) string {
 }
 
 // LastAssistantText returns the text of the newest assistant message that has
-// any, empty when the context holds none.
+// any text, empty when the context holds none.
 func LastAssistantText(msgs []llm.Message) string {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role != llm.RoleAssistant {

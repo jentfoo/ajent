@@ -30,7 +30,7 @@ type Registry struct {
 	mu   sync.RWMutex
 	snap *snapshot
 	// env, transport, log and userAgent are what every adapter and discovery
-	// client built from this registry carries; see RegistryOptions.
+	// client built from this registry carries. See RegistryOptions.
 	env       func(string) string
 	transport http.RoundTripper
 	log       func(llm.HTTPLogEvent)
@@ -381,7 +381,7 @@ func zeroModelsWarning(name string, flavor llm.Flavor, discover bool) string {
 // provider, returning the merged list and warnings for unusable overrides.
 //
 // A provider that declares nothing takes discovery's whole list. One that
-// declares models keeps them all and enriches them from matching ids; add
+// declares models keeps them all and enriches them from matching ids. add
 // admits undeclared discovered entries on top ("loaded" admits resident ones,
 // "all" everything), so a server can surface what it is serving now.
 func mergeModels(declared, discovered []config.ModelConfig, overrides map[string]config.ModelOverride, add config.DiscoverAdd) ([]config.ModelConfig, []Warning) {
@@ -717,10 +717,10 @@ func (r *Registry) Resolve(name string) (llm.Model, error) {
 }
 
 // ResolveExact returns an independent copy of the model whose declared id or
-// alias matches name exactly.
-// None of Resolve's suffix and substring fallbacks apply, so a configured name
-// binds what it says. An unknown name reports ErrUnknownModel; a duplicate alias
-// reports ErrAmbiguousModel naming the candidates, as Resolve does.
+// alias matches name exactly. None of Resolve's suffix and substring fallbacks
+// apply, so a configured name binds what it says. An unknown name reports
+// ErrUnknownModel, and a duplicate alias reports ErrAmbiguousModel naming the
+// candidates, as Resolve does.
 func (r *Registry) ResolveExact(name string) (llm.Model, error) {
 	s := r.live()
 

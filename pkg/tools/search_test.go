@@ -777,8 +777,6 @@ func TestGrepRel(t *testing.T) {
 	assert.Equal(t, "a.txt", grepRel("/root/dir/a.txt", "/root/dir/a.txt"))
 }
 
-// TestFindScopedInsideGitRepo asserts a nested root never enumerates files
-// outside its subtree.
 func TestFindScopedInsideGitRepo(t *testing.T) {
 	t.Parallel()
 
@@ -818,8 +816,6 @@ func TestGrepFallbackScopedInsideGitRepo(t *testing.T) {
 	assert.NotContains(t, out, "leak.go") // a sibling outside scope never leaks
 }
 
-// TestGrepSymlinkEscapeSkipped asserts traversal never follows symlinks on
-// either engine, so no content outside the search root is reported.
 func TestGrepSymlinkEscapeSkipped(t *testing.T) {
 	t.Parallel()
 
@@ -847,8 +843,6 @@ func TestGrepSymlinkEscapeSkipped(t *testing.T) {
 	}
 }
 
-// TestGrepSymlinkArgFollowed asserts an explicit symlink path arg searches
-// its target, matching rg's explicit-argument rule on both engines.
 func TestGrepSymlinkArgFollowed(t *testing.T) {
 	t.Parallel()
 
@@ -872,7 +866,6 @@ func TestGrepSymlinkArgFollowed(t *testing.T) {
 	}
 }
 
-// TestFindSymlinksNotListed asserts find's shared enumeration drops symlinks.
 func TestFindSymlinksNotListed(t *testing.T) {
 	t.Parallel()
 
@@ -892,8 +885,6 @@ func TestFindSymlinksNotListed(t *testing.T) {
 	assert.NotContains(t, out, "secret.txt")
 }
 
-// TestGrepEnginesShareOutputContract asserts both engines emit the same blocks
-// for one tree: separators, block breaks and raw text all agree.
 func TestGrepEnginesShareOutputContract(t *testing.T) {
 	t.Parallel()
 

@@ -20,7 +20,7 @@ func (s stateTranscript) Messages() []llm.Message {
 func (s stateTranscript) Append(app loop.Appended) {
 	s.a.append(MessageInfo{Message: app.Message, Usage: app.Usage, Stop: app.Message.Stop})
 	// a synthetic result (unknown tool, malformed args, interrupt fill, step limit)
-	// closes any header PlanBatch committed for a call no Handler ran
+	// closes any header OnDispatch committed for a call no Handler ran
 	if s.a.dones != nil {
 		s.a.dones.closeFor(app.Message)
 	}

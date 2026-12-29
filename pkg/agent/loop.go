@@ -149,9 +149,10 @@ func (a *Agent) drive(ctx context.Context) error {
 	}
 }
 
-// runTurn drives one user turn: BeforeStep and OccasionTurn before step one, then
-// steps until the model stops, the context ends, or the step limit is hit. head is
-// the turn's prompt, leads are framing-only inputs that land ahead of it.
+// runTurn drives one user turn through loop.Run: the turn compaction occasion
+// and the first BeforeStep precede step one, then steps run until the model
+// stops, the context ends, or the step limit is hit. head is the turn's prompt,
+// leads are framing-only inputs that land ahead of it.
 func (a *Agent) runTurn(ctx context.Context, head Input, leads []Input) error {
 	a.mu.Lock()
 	a.running = true
@@ -180,7 +181,7 @@ func (a *Agent) runTurn(ctx context.Context, head Input, leads []Input) error {
 	sink := a.sink
 	// mirror the enabled set into state so the transcript records what this turn
 	// could call and resume can restore it. The steps after resolve only through
-	// snapshots
+	// the step's snapshot.
 	if ts := a.opts.Tools; ts != nil {
 		a.state.Tools = ts.Names()
 	} else {
@@ -402,8 +403,8 @@ func (a *Agent) clearProgress(sink Sink, prog *toolProgress) {
 }
 
 // paintHeader commits one tool-call header on the turn goroutine before its
-// launch, so scrollback reads submission order however the launches race for the
-// sink. A call the Handler answers without a header (malformed args, unknown
+// launch, so scrollback reads submission order no matter how the launches race
+// for the sink. A call the Handler answers without a header (malformed args, unknown
 // tool) leaves no entry, so nothing paints for it here either. ts is the step's
 // snapshot, so a tool that left the live set mid-step still paints.
 func paintHeader(ts ToolSet, sink Sink, c ToolCall, dones *headerDones) {

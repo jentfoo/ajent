@@ -41,7 +41,7 @@ type sessRec struct {
 	rec   *session.Recorder
 	// thresholds carries the per-model compaction triggers declared in models.json,
 	// consulted wherever a model enters state and its ledger rebases. Wired by the
-	// driver alongside set; nil reads as no declarations.
+	// driver alongside set. Nil reads as no declarations.
 	thresholds config.ModelThresholds
 	// note is a startup caveat from session selection (--continue skipping
 	// newer-format sessions), surfaced once by whichever front end opened it.
@@ -818,10 +818,10 @@ func (r *sessRec) baseEstimate(ag *agent.Agent) int {
 	return ag.BaseEstimate(committed)
 }
 
-// compactAt resolves where automatic compaction fires for m: the models.json
-// per-model declaration when present, else the configured default. Zero on an
-// unknown window; before the driver wires settings, the built-in default
-// fraction applies.
+// compactAt resolves where automatic compaction fires for m, taking the
+// models.json per-model declaration when present and the configured default
+// otherwise. Zero on an unknown window, and before the driver wires settings
+// the built-in default fraction applies.
 func (r *sessRec) compactAt(m llm.Model) int {
 	return compactFor(r.thresholds, compactionDefault(r.set), m)
 }

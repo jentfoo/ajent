@@ -32,8 +32,8 @@ type RetryPolicy struct {
 	Max      time.Duration
 	Jitter   float64 // fraction of the delay, 0 to 1
 	// MaxRetryAfter caps an honoured server Retry-After, beyond it the request
-	// fails instead of waiting. Zero takes DefaultMaxRetryAfter, so a batch
-	// consumer that prefers waiting out long rate-limit hints raises this.
+	// fails instead of waiting. Zero takes DefaultMaxRetryAfter, so a consumer
+	// that prefers waiting out long rate-limit hints must raise this.
 	MaxRetryAfter time.Duration
 }
 
@@ -103,7 +103,7 @@ func ShouldRetryStatus(status int, hasRetryAfter bool) bool {
 
 // ShouldRetryTransport reports whether a request level transport error is worth
 // another attempt. Only errors from before any response body was read reach here.
-// Timeouts and broken connections retry; unsupported schemes or TLS failures fail
+// Timeouts and broken connections retry. Unsupported schemes or TLS failures fail
 // fast.
 func ShouldRetryTransport(err error) bool {
 	if err == nil {

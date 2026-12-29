@@ -17,7 +17,6 @@ type verdict struct {
 	end  EndBy
 }
 
-// TestStepOnStepEndVerdict pins the hook contract: Done and End read the final verdict.
 func TestStepOnStepEndVerdict(t *testing.T) {
 	t.Parallel()
 

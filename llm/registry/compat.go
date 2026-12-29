@@ -13,12 +13,14 @@ import (
 )
 
 // compatWarnings reports configuration that will not behave as authored for
-// the dialect d: an unknown thinkingFormat value, any set field whose dialect
-// tag excludes d, a maxTokensField other than the fallback selector under
-// responses and, on completions, a chatTemplateArgs map no baseten format will
-// read. think is the thinking format resolved as far as configuration decides
-// it. It returns nil when nothing is wrong with o. Alias spellings never
-// reach it: canonicalFile rewrites them at the registry edge.
+// the dialect d: an unknown thinkingFormat or promptCacheKeyMode value, a
+// fallback list over the API cap or holding an entry without a model, any
+// set field whose dialect tag excludes d, a maxTokensField other than
+// max_completion_tokens under responses and, on completions, a
+// chatTemplateArgs map no baseten format will read. think is the thinking
+// format resolved as far as configuration decides it. It returns nil when
+// nothing is wrong with o. Alias spellings never reach it: canonicalFile
+// rewrites them at the registry edge.
 func compatWarnings(o *config.Compat, d llm.Dialect, think llm.ThinkingFormat) []string {
 	if o == nil {
 		return nil
