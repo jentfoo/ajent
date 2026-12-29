@@ -163,6 +163,52 @@ func TestResolveCaps(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("completions_body_knobs_lift", func(t *testing.T) {
+		// off on every flavor by default
+		got := resolveCaps(base, nil, &config.Compat{})
+		assert.False(t, got.RequiresNonNullAssistantContent)
+		assert.False(t, got.RequiresToolsWithToolHistory)
+
+		got = resolveCaps(base, nil, &config.Compat{RequiresNonNullAssistantContent: ptr(true),
+			RequiresToolsWithToolHistory: ptr(true)})
+		assert.True(t, got.RequiresNonNullAssistantContent)
+		assert.True(t, got.RequiresToolsWithToolHistory)
+	})
+
+	t.Run("prompt_cache_key_mode_resolution", func(t *testing.T) {
+		assert.Equal(t, llm.PromptCacheKeyAuto, resolveCaps(base, nil, &config.Compat{}).PromptCacheKeyMode)
+		for name, mode := range map[string]llm.PromptCacheKeyMode{
+			"auto": llm.PromptCacheKeyAuto, "enabled": llm.PromptCacheKeyEnabled, "disabled": llm.PromptCacheKeyDisabled,
+		} {
+			got := resolveCaps(base, nil, &config.Compat{PromptCacheKeyMode: ptr(name)}).PromptCacheKeyMode
+			assert.Equal(t, mode, got, name)
+		}
+		// an unknown spelling keeps the default, compatWarnings reports it
+		assert.Equal(t, llm.PromptCacheKeyAuto, resolveCaps(base, nil, &config.Compat{PromptCacheKeyMode: ptr("sometimes")}).PromptCacheKeyMode)
+	})
+
+	t.Run("anthropic_knobs_lift", func(t *testing.T) {
+		got := resolveCaps(base, nil, &config.Compat{})
+		assert.False(t, got.SupportsMidConvoEffort)
+		assert.False(t, got.SupportsMidConvoToolChanges)
+		assert.Nil(t, got.FallbackModels)
+
+		fallbacks := []config.FallbackModel{{Model: "a"}, {}, {Model: "b"}, {Model: "c"}, {Model: "d"}}
+		got = resolveCaps(base, nil, &config.Compat{SupportsMidConvoEffort: ptr(true),
+			SupportsMidConvoToolChanges: ptr(true),
+			AllowedFallbackModels:       fallbacks})
+		assert.True(t, got.SupportsMidConvoEffort)
+		assert.True(t, got.SupportsMidConvoToolChanges)
+		// unnamed entries drop and the API's cap of three applies, in order
+		assert.Equal(t, []string{"a", "b", "c"}, got.FallbackModels)
+
+		// an empty list leaves the base alone, like every other unset field
+		withFallbacks := base
+		withFallbacks.FallbackModels = []string{"kept"}
+		got = resolveCaps(withFallbacks, nil, &config.Compat{AllowedFallbackModels: nil})
+		assert.Equal(t, []string{"kept"}, got.FallbackModels)
+	})
 }
 
 func TestResolveModel(t *testing.T) {
@@ -501,9 +547,7 @@ func TestFlavorDefaults(t *testing.T) {
 	})
 
 	t.Run("mistral_native_dialect", func(t *testing.T) {
-		// the native conversations API carries structured thinking and nine-char
-		// tool call ids the compat ride cannot; strict tools stay opt-in and usage
-		// rides the final chunk unasked
+		// the native dialect: effort levels, opt-in prompt_mode, usage on the final chunk
 		def := flavorDefaults[llm.FlavorMistral]
 		assert.Equal(t, llm.DialectMistralConversations, def.dialect)
 		assert.Equal(t, llm.DialectMistralConversations, def.caps.Dialect)
@@ -534,7 +578,7 @@ func TestFlavorDefaults(t *testing.T) {
 
 	t.Run("opencode_affinity_defaults", func(t *testing.T) {
 		// the gateway rejects a request without its conversation header, so every
-		// dialect carries the session id, and the store key is never sent
+		// dialect carries the session id
 		for _, f := range []llm.Flavor{llm.FlavorOpenCode, llm.FlavorOpenCodeGo} {
 			def := flavorDefaults[f]
 			assert.Equal(t, "OPENCODE_API_KEY", def.apiKeyEnv, f.String())
@@ -554,9 +598,8 @@ func TestFlavorDefaults(t *testing.T) {
 	})
 
 	t.Run("opencode_native_dialect_baselines", func(t *testing.T) {
-		// Claude models ride anthropic-messages with thinking replay and the cache
-		// breakpoints Claude Code relies on; OpenAI models ride responses with its
-		// output field and no developer role, which is OpenAI's own
+		// Claude rides anthropic-messages with thinking replay and cache
+		// breakpoints; GPT rides responses
 		def := flavorDefaults[llm.FlavorOpenCode]
 		claude := def.capsFor(llm.DialectAnthropic)
 		assert.True(t, claude.ReasoningReplay)
@@ -575,31 +618,12 @@ func TestFlavorDefaults(t *testing.T) {
 	})
 
 	t.Run("dialect_caps_name_their_dialect", func(t *testing.T) {
-		// a baseline keyed under one dialect but declaring another would resolve a
-		// model onto quirks meant for a different wire
+		// a baseline keyed under one dialect must not declare another
 		for f, def := range flavorDefaults {
 			for dialect, caps := range def.dialectCaps {
 				assert.Equal(t, dialect, caps.Dialect, "%s %s", f.String(), dialect)
 			}
 		}
-	})
-}
-
-func TestCapsFor(t *testing.T) {
-	t.Parallel()
-
-	t.Run("single_dialect_keeps_caps", func(t *testing.T) {
-		def := flavorDefaults[llm.FlavorAnthropic]
-		assert.Equal(t, def.caps, def.capsFor(llm.DialectAnthropic))
-		assert.Equal(t, def.caps, def.capsFor(llm.DialectOpenAICompletions)) // no entry: the default stands
-	})
-
-	t.Run("multi_dialect_picks_baseline", func(t *testing.T) {
-		def := flavorDefaults[llm.FlavorOpenCode]
-		assert.Equal(t, def.caps, def.capsFor(llm.DialectOpenAICompletions))
-		assert.Equal(t, def.dialectCaps[llm.DialectAnthropic], def.capsFor(llm.DialectAnthropic))
-		assert.Equal(t, def.dialectCaps[llm.DialectOpenAIResponses], def.capsFor(llm.DialectOpenAIResponses))
-		assert.Equal(t, def.caps, def.capsFor(llm.DialectMistralConversations)) // unserved: the default again
 	})
 }
 

@@ -1083,8 +1083,7 @@ func TestInstallScan(t *testing.T) {
 		assert.Equal(t, names, fr.AllNames("mcp: fake"))
 	})
 
-	// the happy-path pass is one registrar swap: the whole list lands in a single
-	// call and nothing is dropped ahead of it, so no reader catches the source empty
+	// the happy-path pass is one registrar swap, never a drop ahead of it
 	t.Run("one_swap_no_drop", func(t *testing.T) {
 		srv := buildFakeServer(t)
 		fr := newFakeRegistrar()

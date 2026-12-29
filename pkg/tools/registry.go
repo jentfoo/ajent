@@ -158,7 +158,7 @@ func (r *Registry) Unregister(source string) {
 
 // ReplaceSource swaps every tool registered under source for tools in one lock
 // hold, so no reader sees the source empty between the old list leaving and the
-// new one landing. state maps each tool's name to the state it lands with; nil
+// new one landing. state maps each tool's name to the state it lands with. Nil
 // or an unmapped name registers disabled. The change observer fires once.
 func (r *Registry) ReplaceSource(source string, tools []agent.Tool, state func(name string) State) {
 	r.mu.Lock()

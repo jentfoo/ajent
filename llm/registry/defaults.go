@@ -51,7 +51,7 @@ type flavorDefault struct {
 	discover  bool
 	caps      llm.Capabilities
 	// dialectCaps holds the baselines for the other dialects the endpoint serves
-	// natively, keyed by dialect; a model resolving to one takes its entry over caps
+	// natively, keyed by dialect. A model resolving to one takes its entry over caps
 	dialectCaps map[llm.Dialect]llm.Capabilities
 	// modelEndpoints: every model sits on its own protocol endpoint, so an entry
 	// naming neither api nor baseUrl takes the provider's in their place
@@ -633,6 +633,11 @@ func applyCompat(c llm.Capabilities, o *config.Compat) llm.Capabilities {
 			c.Tokenizer = k
 		}
 	}
+	if o.PromptCacheKeyMode != nil {
+		if m, ok := llm.ParsePromptCacheKeyMode(*o.PromptCacheKeyMode); ok {
+			c.PromptCacheKeyMode = m
+		}
+	}
 	if len(o.ThinkTags) == 2 {
 		c.ThinkOpen, c.ThinkClose = o.ThinkTags[0], o.ThinkTags[1]
 	}
@@ -681,6 +686,13 @@ func applyCompat(c llm.Capabilities, o *config.Compat) llm.Capabilities {
 	c.SupportsExplicitPromptCache = orBool(c.SupportsExplicitPromptCache, o.SupportsExplicitPromptCache)
 	c.ZaiToolStream = orBool(c.ZaiToolStream, o.ZaiToolStream)
 	c.SessionAffinity = orBool(c.SessionAffinity, o.SendSessionAffinityHeaders)
+	c.RequiresNonNullAssistantContent = orBool(c.RequiresNonNullAssistantContent, o.RequiresNonNullAssistantContent)
+	c.RequiresToolsWithToolHistory = orBool(c.RequiresToolsWithToolHistory, o.RequiresToolsWithToolHistory)
+	c.SupportsMidConvoEffort = orBool(c.SupportsMidConvoEffort, o.SupportsMidConvoEffort)
+	c.SupportsMidConvoToolChanges = orBool(c.SupportsMidConvoToolChanges, o.SupportsMidConvoToolChanges)
+	if len(o.AllowedFallbackModels) > 0 {
+		c.FallbackModels = fallbackTargets(o.AllowedFallbackModels)
+	}
 
 	if len(o.ChatTemplateKwargs) > 0 {
 		c.ChatTemplateKwargs = maps.Clone(o.ChatTemplateKwargs)
@@ -705,6 +717,18 @@ func orBool(dst bool, p *bool) bool {
 		return *p
 	}
 	return dst
+}
+
+// fallbackTargets names the fallback models a request can send, in order and
+// capped at the API's limit. An entry without a model is dropped.
+func fallbackTargets(models []config.FallbackModel) []string {
+	var names []string
+	for _, f := range models {
+		if f.Model != "" && len(names) < llm.MaxFallbackModels {
+			names = append(names, f.Model)
+		}
+	}
+	return names
 }
 
 func orRetain(dst llm.RetainPolicy, p *llm.RetainPolicy) llm.RetainPolicy {

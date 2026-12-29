@@ -28,6 +28,15 @@ func anthropicModel(fn func(*llm.Capabilities)) llm.Model {
 		ContextWindow: 200000, MaxOutput: 64000, Caps: caps}
 }
 
+// buildAnthropicBody marshals a request into a Messages API body.
+func buildAnthropicBody(req llm.Request) ([]byte, error) {
+	body, _, err := buildAnthropicRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	return marshalAnthropic(body, req)
+}
+
 // buildBody marshals an anthropic request, failing the test on error.
 func buildBody(t *testing.T, req llm.Request) []byte {
 	t.Helper()
@@ -35,6 +44,26 @@ func buildBody(t *testing.T, req llm.Request) []byte {
 	body, err := buildAnthropicBody(req)
 	require.NoError(t, err)
 	return body
+}
+
+// anthropicMessagesFor converts req's messages with fresh per-request options.
+func anthropicMessagesFor(t *testing.T, req llm.Request) []antMessage {
+	t.Helper()
+
+	req = llm.Prepare(req)
+	opts := anthropicOptions(req, llm.EffectiveLevel(req.Model, req.Reasoning.Level))
+	msgs, err := anthropicMessages(req.Messages, opts)
+	require.NoError(t, err)
+	return msgs
+}
+
+// anthropicHeadersFor returns the headers a request for req sends.
+func anthropicHeadersFor(t *testing.T, req llm.Request) map[string]string {
+	t.Helper()
+
+	_, opts, err := buildAnthropicRequest(req)
+	require.NoError(t, err)
+	return anthropicHeaders(req, anthropicBetas(req, opts))
 }
 
 func newAnthropicTestProvider(t *testing.T, url string) *anthropicProvider {
@@ -330,22 +359,37 @@ func TestBuildAnthropicBody(t *testing.T) {
 		}
 	}
 
-	decode := func(t *testing.T, body []byte) map[string]any {
-		t.Helper()
-
-		var m map[string]any
-		require.NoError(t, json.Unmarshal(body, &m))
-		return m
-	}
-
-	t.Run("system_message_mid_list_errors", func(t *testing.T) {
-		// the lift covers the head only: a system message past the first turn has
-		// no slot on this dialect, so it fails loudly instead of vanishing
+	t.Run("mid_list_system_folds", func(t *testing.T) {
+		// the regression the fold exists for: this used to fail the request
 		req := baseReq()
 		req.Messages = append(req.Messages, llm.Text(llm.RoleSystem, "mid list"), llm.Text(llm.RoleUser, "more"))
-		_, err := buildAnthropicBody(req)
-		require.ErrorContains(t, err, "system message at index 1")
-		assert.ErrorContains(t, err, "Request.System")
+		raw, err := buildAnthropicBody(req)
+		require.NoError(t, err)
+
+		body := decodeBody(t, raw)
+		assert.Equal(t, []any{map[string]any{"type": "text", "text": "be terse\nmid list"}}, body["system"])
+		msgs := body["messages"].([]any)
+		require.Len(t, msgs, 1) // the folded message leaves the list, and the user turns merge
+		assert.Equal(t, []any{
+			map[string]any{"type": "text", "text": "hi"},
+			map[string]any{"type": "text", "text": "more"},
+		}, msgs[0].(map[string]any)["content"])
+		assert.Equal(t, roleUser, msgs[0].(map[string]any)["role"])
+	})
+
+	t.Run("mid_list_system_kept", func(t *testing.T) {
+		// a kept message waits for its user run to end, per the API's placement rule
+		req := baseReq()
+		req.Model.Caps.SupportsMidConvoSystemMessages = true
+		req.Messages = append(req.Messages, llm.Text(llm.RoleSystem, "mid list"), llm.Text(llm.RoleUser, "more"))
+		raw, err := buildAnthropicBody(req)
+		require.NoError(t, err)
+
+		body := decodeBody(t, raw)
+		msgs := body["messages"].([]any)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, roleUser, msgs[0].(map[string]any)["role"])
+		assert.Equal(t, roleSystem, msgs[1].(map[string]any)["role"])
 	})
 
 	t.Run("supports_system_role_errors", func(t *testing.T) {
@@ -402,7 +446,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 
 			body, err := buildAnthropicBody(req)
 			require.NoError(t, err)
-			assert.InDelta(t, 64000, decode(t, body)["max_tokens"], 0.001)
+			assert.InDelta(t, 64000, decodeBody(t, body)["max_tokens"], 0.001)
 		})
 
 		t.Run("thinking_budget_from_the_level", func(t *testing.T) {
@@ -412,7 +456,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			body, err := buildAnthropicBody(req)
 			require.NoError(t, err)
 
-			thinking := decode(t, body)["thinking"].(map[string]any)
+			thinking := decodeBody(t, body)["thinking"].(map[string]any)
 			assert.Equal(t, "enabled", thinking["type"])
 			assert.InDelta(t, 8192, thinking["budget_tokens"], 0.001)
 		})
@@ -424,7 +468,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			body, err := buildAnthropicBody(req)
 			require.NoError(t, err)
 
-			thinking := decode(t, body)["thinking"].(map[string]any)
+			thinking := decodeBody(t, body)["thinking"].(map[string]any)
 			assert.InDelta(t, 5000, thinking["budget_tokens"], 0.001)
 		})
 
@@ -438,7 +482,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			body, err := buildAnthropicBody(req)
 			require.NoError(t, err)
 
-			m := decode(t, body)
+			m := decodeBody(t, body)
 			assert.NotContains(t, m, "temperature")
 			assert.Contains(t, m, "thinking")
 		})
@@ -450,7 +494,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 
 			body, err := buildAnthropicBody(req)
 			require.NoError(t, err)
-			assert.InDelta(t, 0.7, decode(t, body)["temperature"], 0.001)
+			assert.InDelta(t, 0.7, decodeBody(t, body)["temperature"], 0.001)
 		})
 
 		t.Run("small_max_tokens_is_inflated_for_thinking", func(t *testing.T) {
@@ -461,7 +505,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			body, err := buildAnthropicBody(req)
 			require.NoError(t, err)
 
-			m := decode(t, body)
+			m := decodeBody(t, body)
 			thinking := m["thinking"].(map[string]any)
 			assert.Equal(t, "enabled", thinking["type"])
 		})
@@ -473,7 +517,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			body, err := buildAnthropicBody(req)
 			require.NoError(t, err)
 
-			m := decode(t, body)
+			m := decodeBody(t, body)
 			assert.Contains(t, m, "thinking")
 			assert.Equal(t, "disabled", m["thinking"].(map[string]any)["type"])
 		})
@@ -492,7 +536,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			body, err := buildAnthropicBody(req)
 			require.NoError(t, err)
 
-			msgs := decode(t, body)["messages"].([]any)
+			msgs := decodeBody(t, body)["messages"].([]any)
 			require.Len(t, msgs, 3)
 			last := msgs[2].(map[string]any)
 			assert.Equal(t, "user", last["role"]) // never a tool role
@@ -511,7 +555,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			body, err := buildAnthropicBody(req)
 			require.NoError(t, err)
 
-			msgs := decode(t, body)["messages"].([]any)
+			msgs := decodeBody(t, body)["messages"].([]any)
 			require.Len(t, msgs, 1)
 			assert.Len(t, msgs[0].(map[string]any)["content"].([]any), 2)
 		})
@@ -540,7 +584,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			body, err := buildAnthropicBody(req)
 			require.NoError(t, err)
 
-			m := decode(t, body)
+			m := decodeBody(t, body)
 			system := m["system"].([]any)[0].(map[string]any)
 			assert.Equal(t, "ephemeral", system["cache_control"].(map[string]any)["type"])
 
@@ -557,7 +601,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			body, err := buildAnthropicBody(req)
 			require.NoError(t, err)
 
-			msgs := decode(t, body)["messages"].([]any)
+			msgs := decodeBody(t, body)["messages"].([]any)
 			newest := msgs[len(msgs)-1].(map[string]any)["content"].([]any)[0].(map[string]any)
 			assert.Equal(t, "ephemeral", newest["cache_control"].(map[string]any)["type"])
 		})
@@ -575,7 +619,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			body, err := buildAnthropicBody(req)
 			require.NoError(t, err)
 
-			msgs := decode(t, body)["messages"].([]any)
+			msgs := decodeBody(t, body)["messages"].([]any)
 			thinking := msgs[1].(map[string]any)["content"].([]any)[0].(map[string]any)
 			require.Equal(t, "thinking", thinking["type"])
 			assert.NotContains(t, thinking, "cache_control")
@@ -591,7 +635,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			body, err := buildAnthropicBody(req)
 			require.NoError(t, err)
 
-			system := decode(t, body)["system"].([]any)[0].(map[string]any)
+			system := decodeBody(t, body)["system"].([]any)[0].(map[string]any)
 			assert.Equal(t, "1h", system["cache_control"].(map[string]any)["ttl"])
 		})
 
@@ -602,7 +646,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			body, err := buildAnthropicBody(req)
 			require.NoError(t, err)
 
-			system := decode(t, body)["system"].([]any)[0].(map[string]any)
+			system := decodeBody(t, body)["system"].([]any)[0].(map[string]any)
 			assert.NotContains(t, system["cache_control"].(map[string]any), "ttl")
 		})
 
@@ -614,7 +658,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req.ExtraBody = map[string]json.RawMessage{"top_p": json.RawMessage(`0.9`)}
 			body, err := buildAnthropicBody(req)
 			require.NoError(t, err)
-			sent := decode(t, body)
+			sent := decodeBody(t, body)
 			assert.InDelta(t, 0.9, sent["top_p"], 0.001)
 			assert.Equal(t, map[string]any{"user_id": "a"}, sent["metadata"])
 		})
@@ -645,7 +689,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 					body, err := buildAnthropicBody(req)
 					require.NoError(t, err)
 
-					m := decode(t, body)
+					m := decodeBody(t, body)
 					if tc.expected == "" {
 						assert.NotContains(t, m, "tool_choice")
 						return
@@ -675,7 +719,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req.MaxTokens = 16000
 			req.Reasoning = llm.ReasoningConfig{Level: llm.LevelMedium}
 
-			m := decode(t, buildBody(t, req))
+			m := decodeBody(t, buildBody(t, req))
 			assert.InDelta(t, 16000+8192, m["max_tokens"], 0.001)
 			assert.InDelta(t, 8192, m["thinking"].(map[string]any)["budget_tokens"], 0.001)
 		})
@@ -686,7 +730,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req.MaxTokens = 60000
 			req.Reasoning = llm.ReasoningConfig{Level: llm.LevelMedium}
 
-			m := decode(t, buildBody(t, req))
+			m := decodeBody(t, buildBody(t, req))
 			assert.InDelta(t, 64000, m["max_tokens"], 0.001)
 			assert.InDelta(t, 8192, m["thinking"].(map[string]any)["budget_tokens"], 0.001)
 		})
@@ -697,7 +741,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req.MaxTokens = 60000
 			req.Reasoning = llm.ReasoningConfig{Level: llm.LevelMax, Budget: 65000}
 
-			m := decode(t, buildBody(t, req))
+			m := decodeBody(t, buildBody(t, req))
 			assert.InDelta(t, 64000-minAnswerTokens,
 				m["thinking"].(map[string]any)["budget_tokens"], 0.001)
 		})
@@ -711,7 +755,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req.Model.MaxOutput = minAnswerTokens + minThinkingBudget - 1
 			req.Reasoning = llm.ReasoningConfig{Level: llm.LevelHigh}
 
-			m := decode(t, buildBody(t, req))
+			m := decodeBody(t, buildBody(t, req))
 			assert.NotContains(t, m, "thinking")
 			assert.InDelta(t, temp, m["temperature"], 0.001)
 		})
@@ -722,7 +766,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req.Reasoning = llm.ReasoningConfig{Level: llm.LevelMedium}
 			req.Model.Caps.ForceAdaptiveThinking = true
 
-			m := decode(t, buildBody(t, req))
+			m := decodeBody(t, buildBody(t, req))
 			assert.InDelta(t, 16000, m["max_tokens"], 0.001)
 		})
 
@@ -733,7 +777,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			m.ContextWindow = 128000
 			m.MaxOutput = 64000
 			build := func(maxTokens int) map[string]any {
-				return decode(t, buildBody(t, llm.Request{
+				return decodeBody(t, buildBody(t, llm.Request{
 					Model: m, Messages: []llm.Message{llm.Text(llm.RoleUser, "hi")},
 					MaxTokens: maxTokens, Reasoning: llm.ReasoningConfig{Level: llm.LevelMedium},
 				}))
@@ -750,7 +794,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req.MaxTokens = 3000
 			req.Reasoning = llm.ReasoningConfig{Level: llm.LevelHigh, Budget: 512}
 
-			m := decode(t, buildBody(t, req))
+			m := decodeBody(t, buildBody(t, req))
 			thinking := m["thinking"].(map[string]any)
 			assert.InDelta(t, minThinkingBudget, thinking["budget_tokens"], 0.001)
 			assert.Greater(t, m["max_tokens"], thinking["budget_tokens"])
@@ -780,7 +824,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 						req.Model.Caps.LevelMap = map[llm.Level]*string{tc.level: &high}
 					}
 
-					m := decode(t, buildBody(t, req))
+					m := decodeBody(t, buildBody(t, req))
 					think := m["thinking"].(map[string]any)
 					assert.Equal(t, "adaptive", think["type"])
 					assert.NotContains(t, think, "budget_tokens")
@@ -797,7 +841,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			max := "max"
 			req.Model.Caps.LevelMap = map[llm.Level]*string{llm.LevelMedium: &max}
 
-			m := decode(t, buildBody(t, req))
+			m := decodeBody(t, buildBody(t, req))
 			assert.Equal(t, "max", m["output_config"].(map[string]any)["effort"])
 		})
 
@@ -808,7 +852,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req.Reasoning = llm.ReasoningConfig{Level: llm.LevelMedium}
 			req.Model.Caps.ForceAdaptiveThinking = true
 
-			m := decode(t, buildBody(t, req))
+			m := decodeBody(t, buildBody(t, req))
 			assert.NotContains(t, m, "temperature")
 			think := m["thinking"].(map[string]any)
 			assert.Equal(t, "adaptive", think["type"])
@@ -822,7 +866,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req.Reasoning = llm.ReasoningConfig{Level: llm.LevelOff}
 			req.Model.Caps.LevelMap = map[llm.Level]*string{llm.LevelOff: nil}
 
-			m := decode(t, buildBody(t, req))
+			m := decodeBody(t, buildBody(t, req))
 			think := m["thinking"].(map[string]any)
 			assert.Equal(t, "enabled", think["type"])
 			assert.InDelta(t, 1024, think["budget_tokens"], 0.001)
@@ -834,7 +878,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req := baseReq()
 			req.Reasoning = llm.ReasoningConfig{Level: llm.LevelUnset, Budget: 4096}
 
-			m := decode(t, buildBody(t, req))
+			m := decodeBody(t, buildBody(t, req))
 			assert.NotContains(t, m, "thinking")
 			assert.NotContains(t, m, "output_config")
 			assert.EqualValues(t, req.MaxTokens, m["max_tokens"])
@@ -844,7 +888,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req := baseReq()
 			req.Reasoning = llm.ReasoningConfig{Level: llm.LevelMedium}
 
-			m := decode(t, buildBody(t, req))
+			m := decodeBody(t, buildBody(t, req))
 			think := m["thinking"].(map[string]any)
 			assert.Equal(t, "enabled", think["type"])
 			assert.Equal(t, "summarized", think["display"])
@@ -855,7 +899,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req.Reasoning = llm.ReasoningConfig{Level: llm.LevelOff}
 			req.Model.Caps.Reasoning = false
 
-			m := decode(t, buildBody(t, req))
+			m := decodeBody(t, buildBody(t, req))
 			assert.NotContains(t, m, "thinking")
 		})
 	})
@@ -876,7 +920,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 		}
 
 		t.Run("eager_streaming_emitted_by_default", func(t *testing.T) {
-			tools := decode(t, buildBody(t, toolReq()))["tools"].([]any)
+			tools := decodeBody(t, buildBody(t, toolReq()))["tools"].([]any)
 			assert.Equal(t, true, tools[0].(map[string]any)["eager_input_streaming"])
 		})
 
@@ -884,7 +928,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req := toolReq()
 			req.Model.Caps.EagerToolInputStreaming = false
 
-			tools := decode(t, buildBody(t, req))["tools"].([]any)
+			tools := decodeBody(t, buildBody(t, req))["tools"].([]any)
 			assert.NotContains(t, tools[0].(map[string]any), "eager_input_streaming")
 		})
 
@@ -893,7 +937,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req.Cache = llm.CachePolicy{Enabled: true}
 			req.Model.Caps.CacheControlOnTools = false
 
-			m := decode(t, buildBody(t, req))
+			m := decodeBody(t, buildBody(t, req))
 			tools := m["tools"].([]any)
 			assert.NotContains(t, tools[0].(map[string]any), "cache_control")
 			// the system breakpoint still lands
@@ -907,7 +951,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req.Model.Caps.SupportsStrictTools = true
 			req.Tools[0].Parameters = schema
 
-			tool := decode(t, buildBody(t, req))["tools"].([]any)[0].(map[string]any)
+			tool := decodeBody(t, buildBody(t, req))["tools"].([]any)[0].(map[string]any)
 			assert.Equal(t, true, tool["strict"])
 			// the rewrite makes every property required and closes the object
 			input := tool["input_schema"].(map[string]any)
@@ -921,7 +965,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req.Model.Caps.SupportsStrictTools = true
 			req.Tools[0].Parameters = json.RawMessage(`{"type":"object","properties":{}}`)
 
-			tool := decode(t, buildBody(t, req))["tools"].([]any)[0].(map[string]any)
+			tool := decodeBody(t, buildBody(t, req))["tools"].([]any)[0].(map[string]any)
 			assert.Equal(t, true, tool["strict"])
 			input := tool["input_schema"].(map[string]any)
 			assert.Equal(t, []any{}, input["required"])
@@ -930,7 +974,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 
 		t.Run("strict_flag_absent_without_capability", func(t *testing.T) {
 			// the default caps leave SupportsStrictTools off and schemas untouched
-			tool := decode(t, buildBody(t, toolReq()))["tools"].([]any)[0].(map[string]any)
+			tool := decodeBody(t, buildBody(t, toolReq()))["tools"].([]any)[0].(map[string]any)
 			assert.NotContains(t, tool, "strict")
 		})
 
@@ -940,7 +984,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req.Tools = append(req.Tools, llm.ToolSchema{Name: "read2", Deferred: true})
 
 			var immediate, deferred map[string]any
-			for _, tool := range decode(t, buildBody(t, req))["tools"].([]any) {
+			for _, tool := range decodeBody(t, buildBody(t, req))["tools"].([]any) {
 				switch m := tool.(map[string]any); m["name"] {
 				case "read":
 					immediate = m
@@ -957,7 +1001,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req.Model.Caps.ToolReferences = true
 			req.Tools[0].Deferred = true // the only tool, so nothing to reference later
 
-			tool := decode(t, buildBody(t, req))["tools"].([]any)[0].(map[string]any)
+			tool := decodeBody(t, buildBody(t, req))["tools"].([]any)[0].(map[string]any)
 			assert.NotContains(t, tool, "defer_loading")
 		})
 
@@ -965,7 +1009,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 			req := toolReq()
 			req.Tools[0].Deferred = true // capable flag off, so nothing is offered deferred
 
-			tool := decode(t, buildBody(t, req))["tools"].([]any)[0].(map[string]any)
+			tool := decodeBody(t, buildBody(t, req))["tools"].([]any)[0].(map[string]any)
 			assert.NotContains(t, tool, "defer_loading")
 		})
 
@@ -1006,9 +1050,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 				AddedToolNames: []string{"read2"},
 			})
 
-			msgs, err := anthropicMessages(llm.Prepare(req), req.Model.Caps,
-				anthropicDeferredNames(req.Tools, req.Model.Caps))
-			require.NoError(t, err)
+			msgs := anthropicMessagesFor(t, req)
 			require.Len(t, msgs, 2) // the assistant call, then the user result turn
 			order := make([]string, 0, len(msgs[1].Content))
 			for _, b := range msgs[1].Content {
@@ -1033,7 +1075,7 @@ func TestBuildAnthropicBody(t *testing.T) {
 
 			body, err := buildAnthropicBody(req)
 			require.NoError(t, err)
-			msgs := decode(t, body)["messages"].([]any)
+			msgs := decodeBody(t, body)["messages"].([]any)
 			block := msgs[0].(map[string]any)["content"].([]any)[0].(map[string]any)
 			assert.Equal(t, map[string]any{}, block["input"])
 		})
@@ -1052,20 +1094,20 @@ func TestAnthropicHeaders(t *testing.T) {
 	}
 
 	t.Run("interleaved_by_default", func(t *testing.T) {
-		headers := anthropicHeaders(baseReq())
+		headers := anthropicHeadersFor(t, baseReq())
 		assert.Equal(t, betaInterleavedThinking, headers["anthropic-beta"])
 	})
 
 	t.Run("absent_on_adaptive_models", func(t *testing.T) {
 		req := baseReq()
 		req.Model.Caps.ForceAdaptiveThinking = true
-		assert.NotContains(t, anthropicHeaders(req), "anthropic-beta")
+		assert.NotContains(t, anthropicHeadersFor(t, req), "anthropic-beta")
 	})
 
 	t.Run("absent_on_non_reasoning_models", func(t *testing.T) {
 		req := baseReq()
 		req.Model.Caps.Reasoning = false
-		assert.NotContains(t, anthropicHeaders(req), "anthropic-beta")
+		assert.NotContains(t, anthropicHeadersFor(t, req), "anthropic-beta")
 	})
 
 	t.Run("fine_grained_only_without_eager_streaming", func(t *testing.T) {
@@ -1073,25 +1115,25 @@ func TestAnthropicHeaders(t *testing.T) {
 		req.Tools = []llm.ToolSchema{{Name: "read"}}
 		req.Model.Caps.EagerToolInputStreaming = false
 		assert.Equal(t, betaFineGrainedTools+","+betaInterleavedThinking,
-			anthropicHeaders(req)["anthropic-beta"])
+			anthropicHeadersFor(t, req)["anthropic-beta"])
 	})
 
 	t.Run("fine_grained_needs_tools", func(t *testing.T) {
 		req := baseReq()
 		req.Model.Caps.EagerToolInputStreaming = false
-		assert.Equal(t, betaInterleavedThinking, anthropicHeaders(req)["anthropic-beta"])
+		assert.Equal(t, betaInterleavedThinking, anthropicHeadersFor(t, req)["anthropic-beta"])
 	})
 
 	t.Run("model_declared_beta_is_overridden", func(t *testing.T) {
 		req := baseReq()
 		req.Model.Headers = map[string]string{"anthropic-beta": "stale"}
-		assert.Equal(t, betaInterleavedThinking, anthropicHeaders(req)["anthropic-beta"])
+		assert.Equal(t, betaInterleavedThinking, anthropicHeadersFor(t, req)["anthropic-beta"])
 	})
 
 	t.Run("model_headers_are_not_mutated", func(t *testing.T) {
 		req := baseReq()
 		req.Model.Headers = map[string]string{"X-Org": "acme"}
-		headers := anthropicHeaders(req)
+		headers := anthropicHeadersFor(t, req)
 		assert.Equal(t, "acme", headers["X-Org"])
 		assert.NotContains(t, req.Model.Headers, "anthropic-beta")
 	})
@@ -1100,7 +1142,7 @@ func TestAnthropicHeaders(t *testing.T) {
 		req := baseReq()
 		req.Model.Headers = map[string]string{"X-Org": "acme"}
 		req.Headers = map[string]string{"X-Org": "tenant", "anthropic-beta": "mine"}
-		headers := anthropicHeaders(req)
+		headers := anthropicHeadersFor(t, req)
 
 		assert.Equal(t, "tenant", headers["X-Org"])
 		assert.Equal(t, "mine", headers["anthropic-beta"]) // the caller owns the override
@@ -1111,7 +1153,7 @@ func TestAnthropicHeaders(t *testing.T) {
 		req.Model.Headers = map[string]string{"X-Org": "acme"}
 		req.Headers = map[string]string{"X-Extra": "1"}
 
-		headers := anthropicHeaders(req)
+		headers := anthropicHeadersFor(t, req)
 		assert.Equal(t, "1", headers["X-Extra"])
 		assert.Equal(t, map[string]string{"X-Org": "acme"}, req.Model.Headers)
 		assert.Equal(t, map[string]string{"X-Extra": "1"}, req.Headers)
@@ -1127,6 +1169,207 @@ func TestAnthropicHeaders(t *testing.T) {
 		require.NotEmpty(t, events)
 		assert.Equal(t, betaInterleavedThinking, req.Header.Get("anthropic-beta"))
 	})
+}
+
+func TestAnthropicMidConversation(t *testing.T) {
+	t.Parallel()
+
+	baseReq := func() llm.Request {
+		return llm.Request{
+			Model:  anthropicModel(func(c *llm.Capabilities) { c.SupportsMidConvoSystemMessages = true }),
+			System: llm.BlockList{llm.TextBlock{Text: "be terse"}},
+			Messages: []llm.Message{
+				llm.Text(llm.RoleUser, "q"),
+				{Role: llm.RoleAssistant, Content: llm.BlockList{llm.TextBlock{Text: "a"}}, Effort: "high"},
+				llm.Text(llm.RoleUser, "next"),
+			},
+			MaxTokens: 16000,
+			// the zero level is unset, so the off-shape assertions pin it explicitly
+			Reasoning: llm.ReasoningConfig{Level: llm.LevelMedium},
+		}
+	}
+	messages := func(t *testing.T, body []byte) []map[string]any {
+		t.Helper()
+		decoded := decodeBody(t, body)["messages"].([]any)
+		out := make([]map[string]any, len(decoded))
+		for i, raw := range decoded {
+			out[i] = raw.(map[string]any)
+		}
+		return out
+	}
+
+	t.Run("fallbacks_ride_the_request", func(t *testing.T) {
+		req := baseReq()
+		req.Model.Caps.FallbackModels = []string{"claude-haiku-5-5"}
+
+		body, err := buildAnthropicBody(req)
+		require.NoError(t, err)
+		assert.Equal(t, []any{map[string]any{"model": "claude-haiku-5-5"}}, decodeBody(t, body)["fallbacks"])
+		assert.Contains(t, anthropicHeadersFor(t, req)["anthropic-beta"], betaServerFallback)
+	})
+
+	t.Run("fallbacks_omitted_when_empty", func(t *testing.T) {
+		// anthropic rejects the field for a model with no permitted targets
+		req := baseReq()
+		body, err := buildAnthropicBody(req)
+		require.NoError(t, err)
+		assert.NotContains(t, string(body), "fallbacks")
+		assert.NotContains(t, anthropicHeadersFor(t, req)["anthropic-beta"], betaServerFallback)
+	})
+
+	t.Run("effort_markers_shape", func(t *testing.T) {
+		req := baseReq()
+		req.Model.Caps.SupportsMidConvoEffort = true
+		temp := 0.7
+		req.Temperature = &temp
+
+		body, err := buildAnthropicBody(req)
+		require.NoError(t, err)
+		m := decodeBody(t, body)
+		// the top level effort stays fixed and cached, the level rides the markers
+		assert.Equal(t, map[string]any{"effort": "low"}, m["output_config"])
+		assert.Equal(t, map[string]any{"type": "adaptive", "display": "summarized",
+			"block_binding": map[string]any{"prefix_mismatch_behavior": "drop_block"}}, m["thinking"])
+		assert.NotContains(t, m, "temperature") // effort mode never sends it
+		assert.Equal(t, []any{
+			map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "q"}}},
+			// the earlier reply's marker, kept where the request that produced it put it
+			map[string]any{"role": "system", "content": []any{}, "output_config": map[string]any{"effort": "high"}},
+			map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "a"}}},
+			map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "next"}}},
+			map[string]any{"role": "system", "content": []any{}, "output_config": map[string]any{"effort": "medium"}},
+		}, m["messages"])
+		betas := anthropicHeadersFor(t, req)["anthropic-beta"]
+		assert.Contains(t, betas, betaMidConvoOutputConfig)
+		assert.Contains(t, betas, betaThinkingBinding)
+		assert.NotContains(t, betas, betaInterleavedThinking) // built into the adaptive shape
+	})
+
+	t.Run("effort_markers_off_without_thinking", func(t *testing.T) {
+		// the API rejects an effort change while thinking is off, and unset sends nothing
+		for name, level := range map[string]llm.Level{"off": llm.LevelOff, "unset": llm.LevelUnset} {
+			t.Run(name, func(t *testing.T) {
+				req := baseReq()
+				req.Model.Caps.SupportsMidConvoEffort = true
+				req.Reasoning.Level = level
+
+				body, err := buildAnthropicBody(req)
+				require.NoError(t, err)
+				assert.NotContains(t, string(body), "output_config")
+				for _, m := range messages(t, body) {
+					assert.NotEqual(t, roleSystem, m["role"])
+				}
+				assert.NotContains(t, anthropicHeadersFor(t, req)["anthropic-beta"], betaMidConvoOutputConfig)
+			})
+		}
+	})
+
+	t.Run("effort_markers_need_the_knob", func(t *testing.T) {
+		// a recorded effort on a reply is inert unless the model replays markers
+		body, err := buildAnthropicBody(baseReq())
+		require.NoError(t, err)
+		assert.Len(t, messages(t, body), 3)
+		assert.NotContains(t, string(body), "output_config")
+	})
+
+	t.Run("stream_reports_the_effort", func(t *testing.T) {
+		// the reply records the level it ran at, so the next request replays its marker
+		srv, _ := sseServer(t, "anthropic/text.sse")
+		p := newAnthropicTestProvider(t, srv.URL)
+		req := baseReq()
+		req.Model.Caps.SupportsMidConvoEffort = true
+
+		s, err := p.Stream(t.Context(), req)
+		require.NoError(t, err)
+		events := collect(t, s)
+		require.Equal(t, llm.EventMessageStart, events[0].Type)
+		assert.Equal(t, "medium", events[0].Meta.Effort)
+		var acc llm.Accumulator
+		for _, ev := range events {
+			acc.Add(ev)
+		}
+		assert.Equal(t, "medium", acc.Message().Effort)
+	})
+
+	t.Run("tool_additions_ride_system_message", func(t *testing.T) {
+		req := baseReq()
+		req.Model.Caps.SupportsMidConvoToolChanges = true
+		req.Tools = []llm.ToolSchema{{Name: "read"}, {Name: "deep", Deferred: true}}
+		req.Messages = []llm.Message{
+			llm.Text(llm.RoleUser, "find tools"),
+			{Role: llm.RoleAssistant, Content: llm.BlockList{
+				llm.ToolCallBlock{ID: "call_1", Name: "read", Input: json.RawMessage(`{}`)}}},
+			{Role: llm.RoleUser, Content: llm.BlockList{
+				llm.ToolResultBlock{CallID: "call_1", ToolName: "read",
+					Content: llm.BlockList{llm.TextBlock{Text: "found"}}, AddedToolNames: []string{"deep"}}}},
+			llm.Text(llm.RoleUser, "and also"),
+			{Role: llm.RoleAssistant, Content: llm.BlockList{llm.TextBlock{Text: "a"}}},
+		}
+
+		body, err := buildAnthropicBody(req)
+		require.NoError(t, err)
+		m := decodeBody(t, body)
+		// the definition stays deferred in the top level list; no reference rides the result
+		tools := m["tools"].([]any)
+		assert.NotContains(t, tools[0], "defer_loading")
+		assert.Equal(t, true, tools[1].(map[string]any)["defer_loading"])
+		msgs := messages(t, body)
+		require.Len(t, msgs, 5)
+		result := msgs[2]["content"].([]any)
+		assert.Equal(t, "tool_result", result[0].(map[string]any)["type"])
+		assert.Equal(t, "and also", result[1].(map[string]any)["text"]) // the user run merged
+		// the additions follow the whole user run, since a content-carrying system
+		// message must precede an assistant turn and never a user one
+		assert.Equal(t, roleSystem, msgs[3]["role"])
+		assert.Equal(t, []any{map[string]any{"type": "tool_addition",
+			"tool": map[string]any{"type": "tool_reference", "name": "deep"}}}, msgs[3]["content"])
+		assert.Equal(t, roleAssistant, msgs[4]["role"])
+		assert.Contains(t, anthropicHeadersFor(t, req)["anthropic-beta"], betaInlineTools)
+		assert.NotContains(t, anthropicHeadersFor(t, req)["anthropic-beta"], betaTools2025)
+	})
+
+	t.Run("tool_additions_need_system_messages", func(t *testing.T) {
+		// the knob without its prerequisite leaves the reference protocol alone
+		req := baseReq()
+		req.Model.Caps.SupportsMidConvoSystemMessages = false
+		req.Model.Caps.SupportsMidConvoToolChanges = true
+		req.Tools = []llm.ToolSchema{{Name: "read"}, {Name: "deep", Deferred: true}}
+		req.Messages = []llm.Message{
+			{Role: llm.RoleAssistant, Content: llm.BlockList{
+				llm.ToolCallBlock{ID: "call_1", Name: "read", Input: json.RawMessage(`{}`)}}},
+			{Role: llm.RoleUser, Content: llm.BlockList{
+				llm.ToolResultBlock{CallID: "call_1", Content: llm.BlockList{llm.TextBlock{Text: "found"}},
+					AddedToolNames: []string{"deep"}}}},
+		}
+		body, err := buildAnthropicBody(req)
+		require.NoError(t, err)
+		assert.NotContains(t, string(body), "tool_addition")
+		assert.Len(t, messages(t, body), 2)
+		assert.NotContains(t, anthropicHeadersFor(t, req)["anthropic-beta"], betaInlineTools)
+	})
+
+	t.Run("cache_marker_skips_deferred_tools", func(t *testing.T) {
+		// a deferred definition cannot carry cache_control, so the last immediate
+		// tool takes the breakpoint
+		req := baseReq()
+		req.Tools = []llm.ToolSchema{{Name: "read"}, {Name: "deep", Deferred: true}}
+		req.Model.Caps.ToolReferences = true
+		req.Cache = llm.CachePolicy{Enabled: true, KeepLast: 1}
+
+		body, err := buildAnthropicBody(req)
+		require.NoError(t, err)
+		tools := decodeBody(t, body)["tools"].([]any)
+		assert.NotNil(t, tools[0].(map[string]any)["cache_control"])
+		assert.NotContains(t, tools[1], "cache_control")
+	})
+}
+
+// decodeBody decodes a request body.
+func decodeBody(t *testing.T, body []byte) map[string]any {
+	t.Helper()
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(body, &m))
+	return m
 }
 
 func TestAnthropicEmptySignatureReplay(t *testing.T) {
@@ -1332,6 +1575,29 @@ func TestAnthropicProviderCountTokens(t *testing.T) {
 	assert.NotContains(t, sent, "stream")
 	assert.NotContains(t, sent, "max_tokens")
 	assert.NotContains(t, sent, "top_p")
+
+	// effort markers ride output_config on messages, which the count also rejects
+	srv, req = jsonServer(t, "anthropic/count_tokens.json")
+	p = newAnthropicTestProvider(t, srv.URL)
+	_, err = p.CountTokens(t.Context(), llm.Request{
+		Model: anthropicModel(func(c *llm.Capabilities) {
+			c.SupportsMidConvoEffort = true
+			c.SupportsMidConvoSystemMessages = true
+			c.ForceAdaptiveThinking = true
+		}),
+		Messages: []llm.Message{
+			llm.Text(llm.RoleUser, "q"),
+			{Role: llm.RoleAssistant, Content: llm.BlockList{llm.TextBlock{Text: "a"}}, Effort: "high"},
+			llm.Text(llm.RoleUser, "next"),
+		},
+		Reasoning: llm.ReasoningConfig{Level: llm.LevelMedium},
+	})
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(req.Body, &sent))
+	assert.NotContains(t, sent, "output_config")
+	for _, raw := range sent["messages"].([]any) {
+		assert.NotContains(t, raw.(map[string]any), "output_config")
+	}
 }
 
 func TestCompactionSummaryReachesTheModel(t *testing.T) {
@@ -1340,8 +1606,7 @@ func TestCompactionSummaryReachesTheModel(t *testing.T) {
 	summary := llm.Text(llm.RoleUser, "The conversation history before this point was compacted:\n<summary>\nthe goal\n</summary>")
 	req := llm.Request{Model: anthropicModel(nil), Messages: []llm.Message{summary, llm.Text(llm.RoleUser, "next")}}
 
-	msgs, err := anthropicMessages(req, req.Model.Caps, nil)
-	require.NoError(t, err)
+	msgs := anthropicMessagesFor(t, req)
 
 	var sb strings.Builder
 	for _, m := range msgs {
@@ -1497,7 +1762,8 @@ func TestAnthropicStreamFinish(t *testing.T) {
 		t.Helper()
 
 		return newAnthropicStream(t.Context(),
-			&http.Response{Body: io.NopCloser(strings.NewReader(""))}, "anthropic", nil)
+			&http.Response{Body: io.NopCloser(strings.NewReader(""))},
+			antMsgOptions{}, "anthropic", nil)
 	}
 
 	t.Run("terminal_frame_is_clean", func(t *testing.T) {
@@ -1533,7 +1799,8 @@ func TestAnthropicStreamFinish(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		s := newAnthropicStream(ctx,
-			&http.Response{Body: io.NopCloser(strings.NewReader(""))}, "anthropic", nil)
+			&http.Response{Body: io.NopCloser(strings.NewReader(""))},
+			antMsgOptions{}, "anthropic", nil)
 
 		events := s.finish(io.EOF)
 		done := events[len(events)-1]

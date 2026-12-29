@@ -56,7 +56,11 @@ type Capabilities struct {
 	RequiresAssistantAfterToolResult bool
 	RequiresUserOpener               bool // first request message must be a user turn
 	RequiresUserTail                 bool // last request message must not carry only tool results
+	RequiresNonNullAssistantContent  bool // tool-call-only assistant replay sends "" not omitted content
+	RequiresToolsWithToolHistory     bool // "tools": [] once the history carries tool calls or results
 	SupportsMidConvoSystemMessages   bool // system messages may follow the opening turn
+	SupportsMidConvoEffort           bool // anthropic effort markers in the conversation, needs mid-convo system
+	SupportsMidConvoToolChanges      bool // anthropic tool_addition blocks on system messages, needs mid-convo system
 	EagerToolInputStreaming          bool
 	CacheControlOnTools              bool
 	ToolReferences                   bool
@@ -66,13 +70,19 @@ type Capabilities struct {
 	ZaiToolStream                    bool
 	SessionAffinity                  bool // send session-affinity headers
 
-	SessionAffinityFormat string                     // header format when SessionAffinity is set
-	DeferredTools         string                     // deferred tool serialization mode
-	ThinkingBudgetField   string                     // request key capping reasoning tokens, empty disables
-	ChatTemplateKwargs    map[string]json.RawMessage // chat_template_kwargs additions
-	ChatTemplateArgs      map[string]json.RawMessage // baseten chat_template_args additions
-	OpenRouterRouting     json.RawMessage            // verbatim openrouter provider routing
-	VercelGatewayRouting  json.RawMessage            // {only,order} gateway routing for vercel ai gateway
+	SessionAffinityFormat string // header format when SessionAffinity is set
+	DeferredTools         string // deferred tool serialization mode
+	ThinkingBudgetField   string // request key capping reasoning tokens, empty disables
+	// PromptCacheKeyMode decides when prompt_cache_key rides a cached request with a
+	// session. The zero defers to SupportsExplicitPromptCache.
+	PromptCacheKeyMode PromptCacheKeyMode
+	// FallbackModels are the anthropic server-side refusal fallback targets, at most
+	// three sent.
+	FallbackModels       []string
+	ChatTemplateKwargs   map[string]json.RawMessage // chat_template_kwargs additions
+	ChatTemplateArgs     map[string]json.RawMessage // baseten chat_template_args additions
+	OpenRouterRouting    json.RawMessage            // verbatim openrouter provider routing
+	VercelGatewayRouting json.RawMessage            // {only,order} gateway routing for vercel ai gateway
 }
 
 // openRouterAffinityFormat is the compat session-affinity header format value.
@@ -90,6 +100,54 @@ const AffinityOpenCode = openCodeAffinityFormat
 
 // ValueNone is the effort spelling that disables adaptive thinking.
 const ValueNone = valueNone
+
+// PromptCacheKeyMode is when the openai prompt_cache_key rides a request with
+// caching active and a session id.
+type PromptCacheKeyMode uint8
+
+const (
+	PromptCacheKeyAuto     PromptCacheKeyMode = iota // SupportsExplicitPromptCache decides
+	PromptCacheKeyEnabled                            // whenever caching is active
+	PromptCacheKeyDisabled                           // never
+)
+
+var promptCacheKeyModeNames = enumNames[PromptCacheKeyMode]{
+	PromptCacheKeyAuto:     "auto",
+	PromptCacheKeyEnabled:  "enabled",
+	PromptCacheKeyDisabled: "disabled",
+}
+
+// String returns the configuration name of the mode.
+func (m PromptCacheKeyMode) String() string { return promptCacheKeyModeNames.name(m) }
+
+// MarshalText encodes the mode as its configuration name.
+func (m PromptCacheKeyMode) MarshalText() ([]byte, error) {
+	return promptCacheKeyModeNames.marshalText(m)
+}
+
+// UnmarshalText decodes the configuration name.
+func (m *PromptCacheKeyMode) UnmarshalText(data []byte) error {
+	return promptCacheKeyModeNames.unmarshalText(data, m, "prompt cache key mode")
+}
+
+// ParsePromptCacheKeyMode resolves a configured name to its mode, false when unknown.
+func ParsePromptCacheKeyMode(s string) (PromptCacheKeyMode, bool) {
+	return promptCacheKeyModeNames.lookup(s)
+}
+
+// PromptCacheKeyWanted reports whether prompt_cache_key rides a cached request.
+func (c Capabilities) PromptCacheKeyWanted() bool {
+	switch c.PromptCacheKeyMode {
+	case PromptCacheKeyEnabled:
+		return true
+	case PromptCacheKeyDisabled:
+		return false
+	}
+	return c.SupportsExplicitPromptCache
+}
+
+// MaxFallbackModels is the API's cap on fallback targets per request.
+const MaxFallbackModels = 3
 
 // Shared provider and wire-value literals reused across providers. Single
 // definitions keep goconst quiet and make a rename one-line.

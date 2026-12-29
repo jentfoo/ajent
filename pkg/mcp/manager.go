@@ -322,7 +322,7 @@ func (m *Manager) dial(ctx context.Context, name string, s *server, disc int) er
 	s.reopenKeep = nil
 	s.failures = 0
 	s.mu.Unlock()
-	m.register(s, c, defs, keep) // register never fails, it logs and continues; its swap drops any stale list
+	m.register(s, c, defs, keep) // register never fails, it logs and continues. Its swap drops any stale list
 	// a disconnect or removal that landed while we installed still wins: tear the
 	// fresh registration back out rather than leaving tools live against it
 	if err := m.preempted(name, s, disc); err != nil {

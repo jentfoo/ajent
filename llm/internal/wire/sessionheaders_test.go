@@ -116,8 +116,8 @@ func TestSessionAffinityHeaders(t *testing.T) {
 	})
 
 	t.Run("anthropic_opencode_header", func(t *testing.T) {
-		// opencode serves Claude models on anthropic-messages and reads the same
-		// name there, so the format outranks the dialect's own
+		// opencode reads the same header on anthropic-messages, so the format
+		// outranks the dialect's own
 		srv, got := sseServer(t, "anthropic/text.sse")
 		p := newAnthropicTestProvider(t, srv.URL)
 		m := anthropicModel(func(c *llm.Capabilities) { c.SessionAffinity = true; c.SessionAffinityFormat = llm.AffinityOpenCode })

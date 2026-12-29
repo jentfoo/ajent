@@ -32,6 +32,9 @@ func fullFile() File {
 					ExtraBody:         map[string]json.RawMessage{"eb": json.RawMessage(`[1]`)},
 					OpenRouterRouting: json.RawMessage(`{"only":["a"]}`),
 					RetainDefault:     retainPtr(llm.RetainAll),
+					AllowedFallbackModels: []FallbackModel{
+						{Provider: "anthropic", Model: "m2", Cost: json.RawMessage(`{"input":1}`)},
+					},
 				},
 				Models: []ModelConfig{{
 					ID: "m1", Aliases: []string{"writer"},
@@ -75,6 +78,8 @@ func TestClone(t *testing.T) {
 		clone.Providers["local"].Compat.ThinkTags[0] = "edited"
 		clone.Providers["local"].Compat.ExtraBody["eb"][0] = 'x'
 		clone.Providers["local"].Compat.OpenRouterRouting[0] = 'x'
+		clone.Providers["local"].Compat.AllowedFallbackModels[0].Model = "edited"
+		clone.Providers["local"].Compat.AllowedFallbackModels[0].Cost[0] = 'x'
 		clone.Providers["local"].ModelOverrides["m1"].Headers["X-Ov"] = "edited"
 
 		src := f.Providers["local"]
@@ -85,6 +90,8 @@ func TestClone(t *testing.T) {
 		assert.Equal(t, []string{"<think>", "</think>"}, src.Compat.ThinkTags)
 		assert.JSONEq(t, `[1]`, string(src.Compat.ExtraBody["eb"]))
 		assert.JSONEq(t, `{"only":["a"]}`, string(src.Compat.OpenRouterRouting))
+		assert.Equal(t, FallbackModel{Provider: "anthropic", Model: "m2", Cost: json.RawMessage(`{"input":1}`)},
+			src.Compat.AllowedFallbackModels[0])
 		assert.Equal(t, "1", src.ModelOverrides["m1"].Headers["X-Ov"])
 	})
 

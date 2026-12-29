@@ -148,26 +148,31 @@ func mistralTools(tools []llm.ToolSchema, strict bool) []compatTool {
 	return out
 }
 
-// mistralMessages flattens the content model onto Mistral's message shapes.
-// Unless the model accepts system messages mid-conversation, which Mistral
-// rejects by default, every system message folds into the leading one.
+// mistralMessages flattens the content model onto Mistral's message shapes. The
+// prompt and any leading system messages render as one leading system message. A
+// later one survives only on a model that accepts it, since Prepare folds the rest.
 func mistralMessages(req llm.Request, caps llm.Capabilities) ([]mistralMessage, error) {
 	ids := newMistralCallIDs()
-	var out []mistralMessage
-	var system []string
-	addSystem := func(text string) {
-		switch {
-		case strings.TrimSpace(text) == "":
-		case caps.SupportsMidConvoSystemMessages:
-			out = append(out, mistralMessage{Role: roleSystem, Content: text})
-		default:
-			system = append(system, text)
-		}
+	var lead []string
+	if text := llm.BlocksText(req.System); strings.TrimSpace(text) != "" {
+		lead = append(lead, text)
 	}
-	addSystem(llm.BlocksText(req.System))
-	for _, m := range req.Messages {
+	msgs := req.Messages
+	for len(msgs) > 0 && msgs[0].Role == llm.RoleSystem {
+		if text := llm.BlocksText(msgs[0].Content); strings.TrimSpace(text) != "" {
+			lead = append(lead, text)
+		}
+		msgs = msgs[1:]
+	}
+	out := make([]mistralMessage, 0, len(msgs)+1)
+	if len(lead) > 0 {
+		out = append(out, mistralMessage{Role: roleSystem, Content: strings.Join(lead, "\n")})
+	}
+	for _, m := range msgs {
 		if m.Role == llm.RoleSystem {
-			addSystem(llm.BlocksText(m.Content))
+			if text := llm.BlocksText(m.Content); strings.TrimSpace(text) != "" {
+				out = append(out, mistralMessage{Role: roleSystem, Content: text})
+			}
 			continue
 		}
 		converted, err := mistralMessageFor(m, caps, ids)
@@ -175,9 +180,6 @@ func mistralMessages(req llm.Request, caps llm.Capabilities) ([]mistralMessage, 
 			return nil, err
 		}
 		out = append(out, converted...)
-	}
-	if len(system) > 0 {
-		out = append([]mistralMessage{{Role: roleSystem, Content: strings.Join(system, "\n\n")}}, out...)
 	}
 	return out, nil
 }
@@ -304,9 +306,10 @@ func mistralPlainContent(chunks []mistralContentChunk) (string, bool) {
 	return strings.Join(texts, "\n"), true
 }
 
-// mistralCallIDs rewrites tool call ids onto the form Mistral validates for
-// the life of one request, so a call and its result keep the same wire id
-// whatever the transcript recorded.
+// mistralCallIDs pairs each tool call with its result under one wire id for the
+// life of one request, whatever the transcript recorded. Prepare already put a
+// foreign id in Mistral's nine-character form, but two sources can land on the
+// same one, so the first to claim a form keeps it and the next derives another.
 type mistralCallIDs struct {
 	wire  map[string]string // source id -> wire id
 	owner map[string]string // wire id -> the source id that claimed it
@@ -483,7 +486,7 @@ func (s *mistralStream) decodeDelta(c mistralChoi) []llm.Event {
 	st.stopRaw = c.FinishReason
 	st.sawFinish = true
 	if c.FinishReason == mistralFinishError {
-		// a failed generation keeps what streamed; Mistral reports transient
+		// a failed generation keeps what streamed. Mistral reports transient
 		// server failures this way, so the turn retries
 		err := &llm.APIError{Provider: s.name, Retryable: true,
 			Message: fmt.Sprintf("generation failed (finish_reason %q)", c.FinishReason)}

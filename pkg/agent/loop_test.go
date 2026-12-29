@@ -158,9 +158,11 @@ type mapSet struct {
 func (s *mapSet) Get(name string) (Tool, bool) { t, ok := s.tools[name]; return t, ok }
 
 func (s *mapSet) Schemas() []llm.ToolSchema {
-	out := make([]llm.ToolSchema, 0, len(s.tools))
-	for _, t := range s.tools {
-		out = append(out, t.Schema())
+	names := bulk.MapKeysSlice(s.tools)
+	slices.Sort(names)
+	out := make([]llm.ToolSchema, 0, len(names))
+	for _, name := range names {
+		out = append(out, s.tools[name].Schema())
 	}
 	return out
 }
@@ -282,8 +284,9 @@ func TestLoopAddedToolNames(t *testing.T) {
 	assert.True(t, reqs[1].Tools[idx].Deferred)
 }
 
-// recordingSet wraps a ToolSet and counts every live read against every
-// Snapshot, so a test can show the loop reached the set only through snapshots.
+// recordingSet counts live reads and Snapshots separately, so a test can show
+// the loop reached the set only through snapshots, beside the one turn-start
+// mirror read.
 type recordingSet struct {
 	ToolSet
 	live  atomic.Int32
@@ -296,8 +299,8 @@ func (r *recordingSet) Names() []string               { r.live.Add(1); return r.
 func (r *recordingSet) MustSerialize([]ToolCall) bool { r.live.Add(1); return false }
 func (r *recordingSet) Snapshot() ToolSet             { r.snaps.Add(1); return r.ToolSet.Snapshot() }
 
-// reshapeTool runs a hook inside Execute, standing in for a registry reshape
-// landing between a step's read and the next one.
+// reshapeTool runs a hook inside Execute, standing in for a mid-turn
+// registry reshape.
 type reshapeTool struct {
 	stubTool
 	after func()
@@ -321,8 +324,8 @@ func TestLoopOptions(t *testing.T) {
 	t.Parallel()
 
 	// every read a step makes goes through Snapshot: the handlers, the header
-	// paint and the serial verdict per step, plus the transcript mirror at turn
-	// start, never a live read
+	// paint and the serial verdict per step. Only the transcript mirror at turn
+	// start reads the live set, once.
 	t.Run("snapshot_per_step", func(t *testing.T) {
 		set := &mapSet{tools: map[string]Tool{"bash": &stubTool{name: "bash", result: "ok", parallel: true}}}
 		rec := &recordingSet{ToolSet: set}
@@ -336,8 +339,8 @@ func TestLoopOptions(t *testing.T) {
 
 		require.NoError(t, a.Prompt(t.Context(), Input{Text: "x"}))
 
-		assert.Zero(t, rec.live.Load())
-		assert.Equal(t, int32(3), rec.snaps.Load()) // the mirror plus one per step
+		assert.Equal(t, int32(1), rec.live.Load())  // the turn-start mirror, nothing else
+		assert.Equal(t, int32(2), rec.snaps.Load()) // one per step
 		reqs := p.Requests()
 		require.Len(t, reqs, 2)
 		for _, req := range reqs {
@@ -368,8 +371,8 @@ func TestLoopOptions(t *testing.T) {
 		assert.Equal(t, []string{"deep", "search"}, advertisedNames(reqs[1]))
 	})
 
-	// a tool the live set loses after a step's read still answers that step
-	// through its captured handler, since the model was shown it when it called
+	// a tool the live set loses still answers its step through the captured
+	// handler, since the model was shown it when it called
 	t.Run("unregistered_still_executes", func(t *testing.T) {
 		set := &mapSet{tools: map[string]Tool{}}
 		set.tools["search"] = &reshapeTool{stubTool: stubTool{name: "search", result: "found"},

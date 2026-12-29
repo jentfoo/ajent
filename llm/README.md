@@ -2,7 +2,7 @@
 
 `github.com/jentfoo/ajent/llm` is the provider layer of the [ajent](../README.md) coding agent, cut out as a nested Go module so another harness can use it without dragging the CLI's dependency tree along. One root package plus the subpackages you will touch:
 
-* **`llm`** - one streaming interface over the three wire dialects (anthropic-messages, openai-responses, openai-completions) with vendor profiles on top: the content model, the event stream, request normalisation (`Prepare`) and scripted fakes.
+* **`llm`** - one streaming interface over the four wire dialects (anthropic-messages, openai-responses, openai-completions, mistral-conversations) with vendor profiles on top: the content model, the event stream, request normalisation (`Prepare`) and scripted fakes.
 * **`llm/config`** - the models-file schema, the same JSON ajent's own `models.json` uses. Build a `config.File` in memory or decode one from disk and hand it to `registry`.
 * **`llm/registry`** - configuration resolution: builds a catalogue from a `config.File`, resolves models, discovers and caches provider model lists, and binds one client per model.
 * **`llm/tokens`** - the message token estimator and the calibrator that corrects estimates against the counts providers report.
@@ -374,7 +374,7 @@ if !report.Empty() {
 }
 ```
 
-`Report.Has(kind)` answers one question, and the `Changes` slice drives diagnostics. The `ChangeKind` constants name every edit the pass can make: a leading system lift, an image downgrade, orphan repair, placeholders, and the synthetic user turns injected for template servers. Two of those are gated on a capability rather than a dialect: `RequiresUserOpener` leads an assistant-first history with one synthetic user turn, and `RequiresUserTail` closes a history ending on tool results with one. Template-rendering servers need both (qwen-class chat templates and llama.cpp raise on such histories), and both are declared per compat model.
+`Report.Has(kind)` answers one question, and the `Changes` slice drives diagnostics. The `ChangeKind` constants name every edit the pass can make: a leading system lift, the fold of later system messages into the leading prompt, an image downgrade, orphan repair, placeholders, and the synthetic user turns injected for template servers. Three of those are gated on a capability rather than a dialect: `SupportsMidConvoSystemMessages` keeps later system messages in place where the default folds them, `RequiresUserOpener` leads an assistant-first history with one synthetic user turn, and `RequiresUserTail` closes a history ending on tool results with one. Template-rendering servers need the last two (qwen-class chat templates and llama.cpp raise on such histories), and all three are declared per compat model.
 
 The fixed text the pass may add: `Continue.` as the user opener or tail, `I have processed the tool results.` as the assistant bridge, `No result provided` as the synthetic error result, `(no tool output)` or `(see attached image)` padding an empty result, `Attached image(s) from tool result:` leading images split out of a result, and `(image omitted: model does not support images)` for an image the model cannot read.
 

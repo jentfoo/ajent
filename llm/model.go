@@ -60,8 +60,9 @@ func (m Model) Clone() Model {
 	c.ChatTemplateArgs = cloneRawMap(c.ChatTemplateArgs)
 	c.OpenRouterRouting = slices.Clone(c.OpenRouterRouting)
 	c.VercelGatewayRouting = slices.Clone(c.VercelGatewayRouting)
-	// LevelMap values are pointers; copy the targets so an in-place effort edit
-	// stays local, not just a map insertion
+	c.FallbackModels = slices.Clone(c.FallbackModels)
+	// the LevelMap values are pointers, so copy the targets to keep an in-place
+	// edit local, not just a map insertion
 	c.LevelMap = maps.Clone(c.LevelMap)
 	for k, v := range c.LevelMap {
 		if v == nil {

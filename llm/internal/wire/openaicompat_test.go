@@ -1238,6 +1238,95 @@ func TestBuildCompatBody(t *testing.T) {
 		assert.Contains(t, string(body), `"tools":[]`)
 	})
 
+	t.Run("tools_empty_with_tool_history", func(t *testing.T) {
+		// a proxy may reject a dropped tools key once the history carries tool calls
+		req := baseReq()
+		req.Model.Caps.RequiresToolsWithToolHistory = true
+		req.Messages = []llm.Message{
+			{Role: llm.RoleAssistant, Content: llm.BlockList{
+				llm.ToolCallBlock{ID: "c1", Name: "read", Input: json.RawMessage(`{}`)}}},
+			{Role: llm.RoleUser, Content: llm.BlockList{
+				llm.ToolResultBlock{CallID: "c1", Content: llm.BlockList{llm.TextBlock{Text: "a"}}}}},
+		}
+
+		body, err := buildCompatBody(req, compatProfile{})
+		require.NoError(t, err)
+		assert.Contains(t, string(body), `"tools":[]`)
+
+		req.Messages = append(req.Messages, llm.Text(llm.RoleUser, "thanks"))
+		body, err = buildCompatBody(req, compatProfile{})
+		require.NoError(t, err)
+		assert.Contains(t, string(body), `"tools":[]`) // still history, still the key
+
+		req.Model.Caps.RequiresToolsWithToolHistory = false
+		body, err = buildCompatBody(req, compatProfile{})
+		require.NoError(t, err)
+		assert.NotContains(t, string(body), `"tools"`)
+	})
+
+	t.Run("tools_empty_needs_history", func(t *testing.T) {
+		req := baseReq() // a plain turn offers nothing and has no tool history
+		req.Model.Caps.RequiresToolsWithToolHistory = true
+
+		body, err := buildCompatBody(req, compatProfile{})
+		require.NoError(t, err)
+		assert.NotContains(t, string(body), `"tools"`)
+	})
+
+	t.Run("assistant_content_empty_string", func(t *testing.T) {
+		// a tool-call-only replay omits content by default, which some proxies reject
+		msgs := func() []llm.Message {
+			return []llm.Message{
+				{Role: llm.RoleAssistant, Content: llm.BlockList{
+					llm.ToolCallBlock{ID: "c1", Name: "read", Input: json.RawMessage(`{}`)}}},
+				{Role: llm.RoleUser, Content: llm.BlockList{
+					llm.ToolResultBlock{CallID: "c1", Content: llm.BlockList{llm.TextBlock{Text: "a"}}}}},
+			}
+		}
+		assistant := func(t *testing.T, body []byte) map[string]any {
+			t.Helper()
+			for _, raw := range decode(t, body)["messages"].([]any) {
+				if mm := raw.(map[string]any); mm["role"] == "assistant" {
+					return mm
+				}
+			}
+			t.Fatal("no assistant message")
+			return nil
+		}
+
+		req := baseReq()
+		req.Messages = msgs()
+		body, err := buildCompatBody(req, compatProfile{})
+		require.NoError(t, err)
+		assert.NotContains(t, assistant(t, body), "content")
+		assert.NotContains(t, string(body), `"content":null`) // omitted, never null
+
+		req.Model.Caps.RequiresNonNullAssistantContent = true
+		body, err = buildCompatBody(req, compatProfile{})
+		require.NoError(t, err)
+		assert.Empty(t, assistant(t, body)["content"])
+		assert.Contains(t, string(body), `"content":"","role":"assistant"`)
+	})
+
+	t.Run("prompt_cache_key_mode_decides", func(t *testing.T) {
+		cached := func(t *testing.T, mode llm.PromptCacheKeyMode, capable bool) bool {
+			t.Helper()
+			req := baseReq()
+			req.SessionID = t.Name()
+			req.Cache = llm.CachePolicy{Enabled: true}
+			req.Model.Caps.PromptCacheKeyMode = mode
+			req.Model.Caps.SupportsExplicitPromptCache = capable
+			body, err := buildCompatBody(req, compatProfile{})
+			require.NoError(t, err)
+			return strings.Contains(string(body), `"prompt_cache_key"`)
+		}
+		// enabled sends without the flavor default, disabled drops it despite the default
+		assert.True(t, cached(t, llm.PromptCacheKeyEnabled, false))
+		assert.False(t, cached(t, llm.PromptCacheKeyDisabled, true))
+		assert.False(t, cached(t, llm.PromptCacheKeyAuto, false))
+		assert.True(t, cached(t, llm.PromptCacheKeyAuto, true))
+	})
+
 	t.Run("unset_level_writes_no_directive", func(t *testing.T) {
 		req := baseReq()
 		req.Reasoning.Level = llm.LevelUnset

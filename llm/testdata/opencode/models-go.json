@@ -3,684 +3,108 @@
   "data": [
     {
       "id": "grok-4.7",
-      "object": "model",
-      "created": 1798501785,
-      "owned_by": "opencode",
       "name": "Grok 4.7",
-      "canonical_id": "xai/grok-4.7",
       "type": "chat",
-      "description": "xAI's frontier model for long-running agents, coding, knowledge work, and visual projects",
-      "family": "grok",
-      "open_weights": false,
-      "knowledge": "2026-05",
-      "release_date": "2026-09-21",
-      "last_updated": "2026-09-21",
-      "modalities": {
-        "input": [
-          "text",
-          "image/jpeg",
-          "image/png",
-          "image/webp"
-        ],
-        "output": [
-          "text"
-        ]
-      },
-      "capabilities": {
-        "tools": {
-          "supported": true
-        },
-        "reasoning": {
-          "supported": true,
-          "effort": [
-            "low",
-            "medium",
-            "high",
-            "xhigh"
-          ]
-        },
-        "structured_output": true,
-        "temperature": true,
-        "top_p": true,
-        "top_k": true,
-        "system_updates": true,
-        "effort_updates": false
-      },
-      "limit": {
-        "context": 500000,
-        "output": 500000
-      },
-      "cost": {
-        "text": {
-          "input": {
-            "price": 2,
-            "cache": {
-              "read": 0.5
-            },
-            "overrides": [
-              {
-                "when": {
-                  "context": {
-                    "gt": 200000
-                  }
-                },
-                "price": 4,
-                "cache": {
-                  "read": 1
-                }
-              }
-            ]
-          },
-          "output": {
-            "price": 6,
-            "overrides": [
-              {
-                "when": {
-                  "context": {
-                    "gt": 200000
-                  }
-                },
-                "price": 12
-              }
-            ]
-          }
-        }
-      },
+      "owned_by": "xai",
       "api": {
         "responses": {
           "base_url": "https://opencode.ai/inference/go/openai/v1",
-          "sdk": {
-            "aisdk": "@ai-sdk/openai",
-            "opencodeai": "@opencode/ai/providers/openai/responses"
-          },
-          "capabilities": {
-            "system_updates": true,
-            "tools": {
-              "choice": [
-                "auto",
-                "none",
-                "required",
-                "tool"
-              ],
-              "updates": [],
-              "async": false
-            }
-          }
+          "sdk": { "aisdk": "@ai-sdk/openai" },
+          "capabilities": { "system_updates": true, "tools": { "updates": [] } }
         }
       },
       "recommended_api": "responses",
-      "go": {
-        "monthly_usage": {
-          "go": 15,
-          "go-plus": 60,
-          "go-teams": 20
-        },
-        "training": false,
-        "zdr": false,
-        "limited_regions": true,
-        "featured": false
-      }
+      "capabilities": {
+        "tools": { "supported": true },
+        "reasoning": { "supported": true, "effort": ["low", "medium", "high", "xhigh"] },
+        "system_updates": true,
+        "effort_updates": false
+      },
+      "modalities": { "input": ["text", "image/jpeg", "image/png"], "output": ["text"] },
+      "limit": { "context": 500000, "output": 500000 },
+      "cost": { "input": 1.5, "output": 7.5, "cache_read": 0.15 }
     },
     {
       "id": "claude-haiku-5-5",
-      "object": "model",
-      "created": 1798501785,
-      "owned_by": "opencode",
       "name": "Claude Haiku 5.5",
-      "canonical_id": "anthropic/claude-haiku-5-5",
       "type": "chat",
-      "description": "Fast Claude model for responsive assistance, classification, and lightweight agents",
-      "family": "claude-haiku",
-      "open_weights": false,
-      "knowledge": "2026-06",
-      "release_date": "2026-10-07",
-      "last_updated": "2026-10-07",
-      "modalities": {
-        "input": [
-          "text",
-          "image/jpeg",
-          "image/png",
-          "image/gif",
-          "image/webp",
-          "application/pdf"
-        ],
-        "output": [
-          "text"
-        ]
-      },
-      "capabilities": {
-        "tools": {
-          "supported": true
-        },
-        "reasoning": {
-          "supported": true,
-          "default": {
-            "type": "effort",
-            "value": "medium"
-          },
-          "toggle": true,
-          "effort": [
-            "low",
-            "medium",
-            "high",
-            "xhigh",
-            "max"
-          ]
-        },
-        "structured_output": true,
-        "temperature": false,
-        "top_p": false,
-        "top_k": false,
-        "system_updates": true,
-        "effort_updates": true
-      },
-      "limit": {
-        "context": 1000000,
-        "output": 128000
-      },
-      "cost": {
-        "text": {
-          "input": {
-            "price": 0.1,
-            "cache": {
-              "read": 0.01,
-              "write": 0.125
-            },
-            "overrides": [
-              {
-                "when": {
-                  "context": {
-                    "gt": 100000
-                  }
-                },
-                "price": 0.5,
-                "cache": {
-                  "read": 0.05,
-                  "write": 0.625
-                }
-              }
-            ]
-          },
-          "output": {
-            "price": 0.5,
-            "overrides": [
-              {
-                "when": {
-                  "context": {
-                    "gt": 100000
-                  }
-                },
-                "price": 2.5
-              }
-            ]
-          }
-        }
-      },
+      "owned_by": "anthropic",
       "api": {
         "messages": {
           "base_url": "https://opencode.ai/inference/go/anthropic/v1",
-          "sdk": {
-            "aisdk": "@ai-sdk/anthropic",
-            "opencodeai": "@opencode/ai/providers/anthropic"
-          },
-          "capabilities": {
-            "system_updates": true,
-            "effort_updates": true,
-            "tools": {
-              "strict": true,
-              "choice": [
-                "auto",
-                "none",
-                "required",
-                "tool"
-              ],
-              "search": true,
-              "updates": [
-                "add",
-                "remove",
-                "replace"
-              ],
-              "async": true
-            }
-          }
+          "sdk": { "aisdk": "@ai-sdk/anthropic" },
+          "capabilities": { "system_updates": true, "effort_updates": true, "tools": { "strict": true, "updates": ["add", "remove", "replace"], "async": true } }
         }
       },
       "recommended_api": "messages",
-      "go": {
-        "monthly_usage": {
-          "go": 15,
-          "go-plus": 60,
-          "go-teams": 20
-        },
-        "training": false,
-        "zdr": false,
-        "limited_regions": false,
-        "featured": true
-      }
+      "capabilities": {
+        "tools": { "supported": true },
+        "reasoning": { "supported": true, "default": { "type": "effort", "value": "medium" }, "effort": ["low", "medium", "high", "xhigh", "max"] },
+        "system_updates": true,
+        "effort_updates": true
+      },
+      "modalities": { "input": ["text", "image/jpeg", "image/png", "application/pdf"], "output": ["text"] },
+      "limit": { "context": 1000000, "output": 128000 },
+      "cost": { "input": 1, "output": 5, "cache_read": 0.1 }
     },
     {
       "id": "minimax-m4",
-      "object": "model",
-      "created": 1798501785,
-      "owned_by": "opencode",
       "name": "MiniMax M4",
-      "canonical_id": "minimax/MiniMax-M4",
       "type": "chat",
-      "description": "MiniMax flagship natively multimodal model for long-horizon coding and agentic tasks",
-      "family": "minimax-m",
-      "open_weights": false,
-      "release_date": "2026-12-03",
-      "last_updated": "2026-12-03",
-      "modalities": {
-        "input": [
-          "text",
-          "image/jpeg",
-          "image/png",
-          "image/gif",
-          "image/webp",
-          "video/mp4",
-          "video/x-msvideo",
-          "video/quicktime",
-          "video/x-matroska"
-        ],
-        "output": [
-          "text"
-        ]
-      },
-      "capabilities": {
-        "tools": {
-          "supported": true
-        },
-        "reasoning": {
-          "supported": true,
-          "default": {
-            "type": "effort",
-            "value": "max"
-          },
-          "effort": [
-            "low",
-            "medium",
-            "high",
-            "xhigh",
-            "max"
-          ]
-        },
-        "cache": {
-          "implicit": {
-            "min_tokens": 512
-          }
-        },
-        "temperature": false,
-        "top_p": false,
-        "top_k": false,
-        "system_updates": false,
-        "effort_updates": false
-      },
-      "limit": {
-        "context": 1000000,
-        "output": 262144
-      },
-      "cost": {
-        "text": {
-          "input": {
-            "price": 0.8,
-            "cache": {
-              "read": 0.05
-            }
-          },
-          "output": {
-            "price": 3.1
-          }
-        }
-      },
+      "owned_by": "minimax",
       "api": {
         "chat-completions": {
           "base_url": "https://opencode.ai/inference/go/openai/v1",
-          "sdk": {
-            "aisdk": "@ai-sdk/openai-compatible",
-            "opencodeai": "@opencode/ai/providers/openai-compatible"
-          },
-          "compatibility": {
-            "reasoning_field": "reasoning_content"
-          },
-          "capabilities": {
-            "tools": {
-              "choice": [
-                "auto"
-              ],
-              "updates": [],
-              "async": false
-            }
-          }
+          "sdk": { "aisdk": "@ai-sdk/openai-compatible" },
+          "compatibility": { "reasoning_field": "reasoning_content" },
+          "capabilities": { "tools": { "choice": ["auto"], "updates": [] } }
         },
         "messages": {
           "base_url": "https://opencode.ai/inference/go/anthropic/v1",
-          "sdk": {
-            "aisdk": "@ai-sdk/anthropic",
-            "opencodeai": "@opencode/ai/providers/anthropic"
-          },
-          "capabilities": {
-            "system_updates": true,
-            "tools": {
-              "choice": [
-                "auto"
-              ],
-              "updates": [],
-              "async": false
-            }
-          }
+          "sdk": { "aisdk": "@ai-sdk/anthropic" },
+          "capabilities": { "system_updates": true, "tools": { "choice": ["auto"], "updates": [] } }
         }
       },
       "recommended_api": "chat-completions",
-      "go": {
-        "monthly_usage": {
-          "go": 15,
-          "go-plus": 60,
-          "go-teams": 20
-        },
-        "training": false,
-        "zdr": true,
-        "limited_regions": false,
-        "featured": false
-      }
-    },
-    {
-      "id": "deepseek-v4.1-flash",
-      "object": "model",
-      "created": 1798501785,
-      "owned_by": "opencode",
-      "name": "DeepSeek V4.1 Flash 1214",
-      "canonical_id": "deepseek/deepseek-v4.1-flash-1214",
-      "type": "chat",
-      "description": "December 14 update of DeepSeek V4.1 Flash with improved long-horizon agentic tasks, computer use, and project building",
-      "family": "deepseek-flash",
-      "open_weights": true,
-      "knowledge": "2025-05",
-      "release_date": "2026-12-14",
-      "last_updated": "2026-12-14",
-      "modalities": {
-        "input": [
-          "text",
-          "image/jpeg",
-          "image/png",
-          "image/gif",
-          "image/webp"
-        ],
-        "output": [
-          "text"
-        ]
-      },
       "capabilities": {
-        "tools": {
-          "supported": true
-        },
-        "reasoning": {
-          "supported": true,
-          "effort": [
-            "low",
-            "high",
-            "max"
-          ]
-        },
-        "structured_output": true,
-        "temperature": true,
-        "top_p": true,
-        "top_k": true,
-        "system_updates": true,
-        "effort_updates": false
-      },
-      "limit": {
-        "context": 1000000,
-        "output": 384000
-      },
-      "cost": {
-        "text": {
-          "input": {
-            "price": 0.15,
-            "cache": {
-              "read": 0.003
-            }
-          },
-          "output": {
-            "price": 0.6
-          }
-        },
-        "multipliers": [
-          {
-            "when": {
-              "utc_days": {
-                "in": [
-                  "mon",
-                  "tue",
-                  "wed",
-                  "thu",
-                  "fri"
-                ]
-              },
-              "any": [
-                {
-                  "all": [
-                    {
-                      "utc_hours": {
-                        "gte": "01:00"
-                      }
-                    },
-                    {
-                      "utc_hours": {
-                        "lt": "04:00"
-                      }
-                    }
-                  ]
-                },
-                {
-                  "all": [
-                    {
-                      "utc_hours": {
-                        "gte": "06:00"
-                      }
-                    },
-                    {
-                      "utc_hours": {
-                        "lt": "10:00"
-                      }
-                    }
-                  ]
-                }
-              ]
-            },
-            "factor": 2
-          }
-        ]
-      },
-      "api": {
-        "chat-completions": {
-          "base_url": "https://opencode.ai/inference/go/openai/v1",
-          "sdk": {
-            "aisdk": "@ai-sdk/openai-compatible",
-            "opencodeai": "@opencode/ai/providers/openai-compatible"
-          },
-          "compatibility": {
-            "reasoning_field": "reasoning_content"
-          },
-          "capabilities": {
-            "system_updates": true,
-            "tools": {
-              "choice": [
-                "auto",
-                "none",
-                "required",
-                "tool"
-              ],
-              "updates": [],
-              "async": false
-            }
-          }
-        }
-      },
-      "recommended_api": "chat-completions",
-      "go": {
-        "monthly_usage": {
-          "go": 100,
-          "go-plus": 200,
-          "go-teams": 105
-        },
-        "training": false,
-        "zdr": true,
-        "limited_regions": false,
-        "featured": true
-      }
-    },
-    {
-      "id": "gemini-4-argon",
-      "object": "model",
-      "created": 1798501785,
-      "owned_by": "opencode",
-      "name": "Gemini 4 Argon",
-      "canonical_id": "google/gemini-4-argon",
-      "type": "chat",
-      "description": "Google's flagship reasoning model for complex software engineering, deep math and science, and long-horizon autonomous agents",
-      "family": "gemini",
-      "open_weights": false,
-      "knowledge": "2026-03",
-      "release_date": "2026-10-13",
-      "last_updated": "2026-10-13",
-      "modalities": {
-        "input": [
-          "text",
-          "image/png",
-          "image/jpeg",
-          "image/webp",
-          "image/heic",
-          "image/heif",
-          "video/mp4",
-          "video/mpeg",
-          "video/mov",
-          "video/avi",
-          "video/x-flv",
-          "video/mpg",
-          "video/webm",
-          "video/wmv",
-          "video/3gpp",
-          "audio/wav",
-          "audio/mp3",
-          "audio/aiff",
-          "audio/aac",
-          "audio/ogg",
-          "audio/flac",
-          "audio/mpeg",
-          "audio/m4a",
-          "audio/l16",
-          "audio/opus",
-          "audio/alaw",
-          "audio/mulaw",
-          "audio/webm",
-          "application/pdf"
-        ],
-        "output": [
-          "text"
-        ]
-      },
-      "capabilities": {
-        "tools": {
-          "supported": true
-        },
-        "reasoning": {
-          "supported": true,
-          "effort": [
-            "low",
-            "medium",
-            "high"
-          ]
-        },
-        "cache": {
-          "implicit": true
-        },
-        "structured_output": true,
-        "temperature": false,
-        "top_p": false,
-        "top_k": false,
+        "tools": { "supported": true },
+        "reasoning": { "supported": true, "default": { "type": "effort", "value": "max" }, "effort": ["low", "medium", "high", "xhigh", "max"] },
+        "cache": { "implicit": { "min_tokens": 512 } },
         "system_updates": false,
         "effort_updates": false
       },
-      "limit": {
-        "context": 1048576,
-        "output": 65536
-      },
-      "cost": {
-        "text": {
-          "input": {
-            "price": 4,
-            "cache": {
-              "read": 0.2
-            }
-          },
-          "output": {
-            "price": 20
-          }
-        },
-        "audio": {
-          "input": {
-            "price": 4
-          }
-        }
-      },
+      "modalities": { "input": ["text", "image/jpeg", "image/png", "video/mp4"], "output": ["text"] },
+      "limit": { "context": 1000000, "output": 262144 },
+      "cost": { "input": 0.3, "output": 1.2, "cache_read": 0.03 }
+    },
+    {
+      "id": "gemini-4-argon",
+      "name": "Gemini 4 Argon",
+      "type": "chat",
+      "owned_by": "google",
       "api": {
         "generate-content": {
           "base_url": "https://opencode.ai/inference/go/google/v1beta",
-          "sdk": {
-            "aisdk": "@ai-sdk/google",
-            "opencodeai": "@opencode/ai/providers/google"
-          },
-          "capabilities": {
-            "tools": {
-              "choice": [
-                "auto",
-                "none",
-                "required",
-                "tool"
-              ],
-              "updates": [],
-              "async": false
-            }
-          }
+          "sdk": { "aisdk": "@ai-sdk/google" },
+          "capabilities": { "tools": { "updates": [] } }
         },
         "interactions": {
           "base_url": "https://opencode.ai/inference/go/google/v1beta",
-          "sdk": {
-            "aisdk": "@ai-sdk/google",
-            "opencodeai": "@opencode/ai/providers/google/interactions"
-          },
-          "capabilities": {
-            "system_updates": true,
-            "tools": {
-              "choice": [
-                "auto",
-                "none",
-                "required",
-                "tool"
-              ],
-              "updates": [
-                "add",
-                "remove",
-                "replace"
-              ],
-              "async": false
-            }
-          }
+          "sdk": { "aisdk": "@ai-sdk/google" },
+          "capabilities": { "system_updates": true, "tools": { "updates": ["add", "remove", "replace"] } }
         }
       },
       "recommended_api": "interactions",
-      "go": {
-        "monthly_usage": {
-          "go": 15,
-          "go-plus": 60,
-          "go-teams": 20
-        },
-        "training": false,
-        "zdr": false,
-        "limited_regions": false,
-        "featured": false
-      }
+      "capabilities": {
+        "tools": { "supported": true },
+        "reasoning": { "supported": true, "effort": ["low", "medium", "high"] },
+        "cache": { "implicit": true },
+        "system_updates": false,
+        "effort_updates": false
+      },
+      "modalities": { "input": ["text", "image/png", "image/heic", "video/mp4", "audio/mp3", "application/pdf"], "output": ["text"] },
+      "limit": { "context": 1048576, "output": 65536 },
+      "cost": { "input": 0.15, "output": 0.6, "cache_read": 0.015 }
     }
   ]
 }

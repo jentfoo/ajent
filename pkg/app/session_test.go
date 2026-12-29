@@ -77,8 +77,7 @@ func readEntriesRewind(t *testing.T, p string) []session.Entry {
 	return e
 }
 
-// corruptLine rewrites the line carrying id as garbage, the dropped-line shape:
-// Read skips it with a warning, and its children name a parent no read finds.
+// corruptLine rewrites the line carrying id as garbage, the dropped-line shape.
 func corruptLine(t *testing.T, path, id string) {
 	t.Helper()
 

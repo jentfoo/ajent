@@ -299,7 +299,7 @@ func headOfTokens(toks []string) (string, bool) {
 // command name, narrowed by one subcommand word when the head takes
 // subcommands, so a `go test` grant never covers `go run`. The verb is read past
 // the pre-verb flags subcommandHeads names for the head (git -C repo log keys as
-// git log); any other flag keeps the bare head, so the key widens only for forms
+// git log). Any other flag keeps the bare head, so the key widens only for forms
 // the analyser cannot read. The head and every word the walk interprets must be
 // verbatim: a quoted one, or an exec flag naming a command the head runs, names
 // no key at all, so the line offers no session memory. Empty when headOf

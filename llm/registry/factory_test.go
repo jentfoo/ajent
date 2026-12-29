@@ -202,8 +202,7 @@ func TestNewProviderModel(t *testing.T) {
 	})
 
 	t.Run("per_model_dialect_takes_its_baseline", func(t *testing.T) {
-		// a multi-dialect flavor owes a model on another of its dialects that
-		// dialect's defaults, not the provider default's quirks
+		// a model on another of the flavor's dialects takes that dialect's baseline
 		_, m, err := NewProvider("opencode", config.ProviderConfig{
 			APIKey: "k",
 			Models: []config.ModelConfig{{ID: "claude-opus-4-7", API: llm.DialectAnthropic,

@@ -61,8 +61,7 @@ func TestMistralDialectResolution(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, llm.DialectOpenAICompletions, proxied.Caps.Dialect)
 
-	// each adapter follows its model's dialect onto the wire: only the native
-	// one spells Mistral's assistant prefix flag
+	// each adapter follows its model's dialect onto the wire
 	providers := NewProviders(reg)
 	for _, tc := range []struct {
 		name     string
@@ -232,8 +231,7 @@ func TestOpenCodeDialectResolution(t *testing.T) {
 		assert.Equal(t, "https://opencode.ai/inference/openai/v1", kept.BaseURL)
 	})
 
-	// each dialect reaches its own endpoint, with the conversation header and
-	// the bearer key every protocol takes
+	// each dialect reaches its own endpoint with its conversation header
 	providers := NewProviders(reg)
 	for _, tc := range []struct {
 		name    string

@@ -208,6 +208,7 @@ func (r *Registry) rebuild(f config.File, cache map[string]config.CacheEntry, pr
 		}
 
 		var discovered []config.ModelConfig
+		var guessed []string // models taking the provider's endpoint in place of their own
 		if e, ok := cache[name]; ok {
 			discovered = e.Models
 		}
@@ -244,9 +245,7 @@ func (r *Registry) rebuild(f config.File, cache map[string]config.CacheEntry, pr
 			}
 			modelDialect, _ := modelEndpoint(ctx, mc)
 			if guessesEndpoint(def, cfg, mc) {
-				warnings = append(warnings, Warning{Kind: WarningEndpointFallback, Provider: name, Model: mc.ID,
-					Message: fmt.Sprintf("provider %s model %s: declares neither api nor baseUrl, using the provider's %s endpoint; "+
-						"declare both to use the model's own", name, mc.ID, modelDialect)})
+				guessed = append(guessed, mc.ID)
 			}
 			// detection refines the format further at adapter build, but no vendor
 			// detects to baseten, so config decides whether chatTemplateArgs is read
@@ -256,7 +255,17 @@ func (r *Registry) rebuild(f config.File, cache map[string]config.CacheEntry, pr
 				warnings = append(warnings, Warning{Kind: WarningCompat, Provider: name, Model: mc.ID,
 					Message: fmt.Sprintf("provider %s model %s: %s", name, mc.ID, w)})
 			}
+			for _, w := range midConvoNeedsWarnings(mergeCompat(cfg.Compat, mc.Compat)) {
+				warnings = append(warnings, Warning{Kind: WarningCompat, Provider: name, Model: mc.ID,
+					Message: fmt.Sprintf("provider %s model %s: %s", name, mc.ID, w)})
+			}
 			models = append(models, resolveModel(ctx, base, cfg.Compat, mc))
+		}
+		if len(guessed) > 0 {
+			// one warning per provider: every guessed model shares its endpoint and dialect
+			warnings = append(warnings, Warning{Kind: WarningEndpointFallback, Provider: name,
+				Message: fmt.Sprintf("provider %s: models %s declare neither api nor baseUrl, using the provider's %s endpoint; "+
+					"declare both to use a model's own", name, strings.Join(guessed, ", "), dialect)})
 		}
 	}
 

@@ -31,6 +31,20 @@ func compatWarnings(o *config.Compat, d llm.Dialect, think llm.ThinkingFormat) [
 			out = append(out, fmt.Sprintf("compat thinkingFormat %q is not supported, the provider default is used", *o.ThinkingFormat))
 		}
 	}
+	if o.PromptCacheKeyMode != nil {
+		if _, ok := llm.ParsePromptCacheKeyMode(*o.PromptCacheKeyMode); !ok {
+			out = append(out, fmt.Sprintf("compat promptCacheKeyMode %q is not supported, auto is used", *o.PromptCacheKeyMode))
+		}
+	}
+	// only named targets reach the wire, so the cap counts those
+	named := bulk.SliceFilter(func(f config.FallbackModel) bool { return f.Model != "" }, o.AllowedFallbackModels)
+	if len(named) > llm.MaxFallbackModels {
+		out = append(out, fmt.Sprintf("compat allowedFallbackModels lists %d models, anthropic accepts %d and the rest are not sent",
+			len(named), llm.MaxFallbackModels))
+	}
+	if len(named) < len(o.AllowedFallbackModels) {
+		out = append(out, "compat allowedFallbackModels has an entry without a model, which is skipped")
+	}
 	// under responses only max_completion_tokens does anything (see usesCompatBody),
 	// so any other value warns although the tag allows the dialect
 	if o.MaxTokensField != nil && d == llm.DialectOpenAIResponses && *o.MaxTokensField != llm.FieldMaxCompletion {
@@ -53,6 +67,28 @@ func compatWarnings(o *config.Compat, d llm.Dialect, think llm.ThinkingFormat) [
 		jsonName, _, _ := strings.Cut(f.Tag.Get("json"), ",") // a field's json name for the warning
 		if d == llm.DialectUnset || !slices.Contains(allowed, d.String()) {
 			out = append(out, fmt.Sprintf("compat field %q is ignored by dialect %s", jsonName, d))
+		}
+	}
+	return out
+}
+
+// midConvoNeedsWarnings names the knobs o turns on that need
+// supportsMidConvoSystemMessages. Call it on a model's merged block, so a
+// provider-level setting satisfies a model-level knob.
+func midConvoNeedsWarnings(o *config.Compat) []string {
+	if o == nil || orBool(false, o.SupportsMidConvoSystemMessages) {
+		return nil
+	}
+	var out []string
+	for _, knob := range []struct {
+		name string
+		set  *bool
+	}{
+		{"supportsMidConvoEffort", o.SupportsMidConvoEffort},
+		{"supportsMidConvoToolChanges", o.SupportsMidConvoToolChanges},
+	} {
+		if orBool(false, knob.set) {
+			out = append(out, fmt.Sprintf("compat %s needs supportsMidConvoSystemMessages, which the model does not set", knob.name))
 		}
 	}
 	return out

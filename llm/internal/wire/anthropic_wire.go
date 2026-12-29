@@ -15,6 +15,7 @@ const (
 	antTypeThinking   = "thinking"
 	antTypeRedacted   = "redacted_thinking"
 	antTypeToolRef    = "tool_reference" // references a defer_loading tool, in a user message
+	antTypeToolAdd    = "tool_addition"  // offers a deferred tool from a system message
 	antCacheEphemeral = "ephemeral"
 
 	// extended-thinking shape names the Messages API accepts
@@ -36,6 +37,12 @@ type antRequest struct {
 	Temperature  *float64         `json:"temperature,omitempty"`
 	Stream       bool             `json:"stream"`
 	Metadata     *antMetadata     `json:"metadata,omitempty"`
+	Fallbacks    []antFallback    `json:"fallbacks,omitempty"` // server-side refusal targets
+}
+
+// antFallback names one server-side refusal fallback model.
+type antFallback struct {
+	Model string `json:"model"`
 }
 
 type antMetadata struct {
@@ -46,10 +53,19 @@ type antMetadata struct {
 // adaptive mode the newest models require, or off. Display summarizes thinking so
 // it streams as text instead of being omitted (the API default).
 type antThinking struct {
-	Type         string `json:"type"`
-	BudgetTokens int    `json:"budget_tokens,omitempty"` // only for the enabled shape
-	Display      string `json:"display,omitempty"`
+	Type         string           `json:"type"`
+	BudgetTokens int              `json:"budget_tokens,omitempty"` // only for the enabled shape
+	Display      string           `json:"display,omitempty"`
+	BlockBinding *antBlockBinding `json:"block_binding,omitempty"` // effort markers ride adaptive thinking
 }
+
+// antBlockBinding sets how a preserved-thinking prefix mismatch resolves.
+type antBlockBinding struct {
+	PrefixMismatch string `json:"prefix_mismatch_behavior"`
+}
+
+// dropBlock is the prefix mismatch behavior that drops the invalid blocks.
+const dropBlock = "drop_block"
 
 // antOutputConfig carries the effort level adaptive thinking is driven by.
 type antOutputConfig struct {
@@ -79,8 +95,9 @@ type antCache struct {
 }
 
 type antMessage struct {
-	Role    string     `json:"role"`
-	Content []antBlock `json:"content"`
+	Role         string           `json:"role"`
+	Content      []antBlock       `json:"content"`
+	OutputConfig *antOutputConfig `json:"output_config,omitempty"` // effort marker on a system message
 }
 
 // antBlock is one content block. Only the fields for its type are set.
@@ -99,6 +116,15 @@ type antBlock struct {
 	IsError      bool            `json:"is_error,omitempty"`
 	Source       *antSource      `json:"source,omitempty"`
 	CacheControl *antCache       `json:"cache_control,omitempty"`
+	// Tool carries a tool_addition's reference to a deferred tool.
+	Tool *antToolChange `json:"tool,omitempty"`
+}
+
+// antToolChange names the tool a tool_addition block offers, by reference to a
+// deferred definition in the top level tools list.
+type antToolChange struct {
+	Type string `json:"type"`
+	Name string `json:"name,omitempty"`
 }
 
 // antSource carries inline image bytes.

@@ -64,6 +64,9 @@ func TestPrepareWithReportKinds(t *testing.T) {
 			[]Message{{Role: RoleSystem, Content: BlockList{TextBlock{Text: "sys"}}},
 				Text(RoleUser, "hi")},
 			[]wantChange{{kind: ChangeSystemLifted}}},
+		{"system_folded", reportAnthropic,
+			[]Message{Text(RoleUser, "hi"), Text(RoleSystem, "late"), Text(RoleSystem, "later")},
+			[]wantChange{{kind: ChangeSystemFolded}, {kind: ChangeSystemFolded}}},
 		{"image_downgraded", Model{Provider: "p", ID: "m1"},
 			[]Message{{Role: RoleUser, Content: BlockList{TextBlock{Text: "look"}, img}}},
 			[]wantChange{{kind: ChangeImageDowngraded, text: imageOmitted}}},
@@ -339,6 +342,11 @@ func TestPrepareWithReportClean(t *testing.T) {
 				{Role: RoleSystem, Content: BlockList{TextBlock{Text: "sys"}}},
 				{Role: RoleUser, Content: BlockList{TextBlock{Text: "look"}, ImageBlock{
 					MediaType: "image/png", Data: []byte{1}}}},
+			},
+			"later_system_message": {
+				Text(RoleUser, "hi"),
+				{Role: RoleSystem, Content: BlockList{TextBlock{Text: "late"}}},
+				Text(RoleUser, "more"),
 			},
 			"thinking_only_assistant": stamped(m, []Message{{Role: RoleAssistant,
 				Content: BlockList{ThinkingBlock{Text: "hmm"}}}}),

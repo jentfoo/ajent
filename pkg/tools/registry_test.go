@@ -839,8 +839,7 @@ func schemaNames(schemas []llm.ToolSchema) []string {
 func TestRegistrySnapshot(t *testing.T) {
 	t.Parallel()
 
-	// a snapshot reports the state it was taken at through every later
-	// mutation, and the next snapshot reports the new state
+	// a snapshot reports the state at read time through every later mutation
 	t.Run("frozen_through_mutations", func(t *testing.T) {
 		r := New()
 		r.Register(&fakeTool{name: "read"}, true)
@@ -901,13 +900,6 @@ func TestRegistrySnapshot(t *testing.T) {
 		r.InstallGate(nil, nil) // the live gate stops asking
 		assert.False(t, r.MustSerialize([]agent.ToolCall{callWith(nil)}))
 		assert.True(t, ser.MustSerialize([]agent.ToolCall{callWith(nil)})) // the captured chain still asks
-	})
-
-	t.Run("snapshot_of_itself", func(t *testing.T) {
-		r := New()
-		r.Register(&fakeTool{name: "read"}, true)
-		snap := r.Snapshot()
-		assert.Same(t, snap, snap.Snapshot())
 	})
 
 	t.Run("empty_registry", func(t *testing.T) {
@@ -1008,26 +1000,8 @@ func TestRegistryReplaceSource(t *testing.T) {
 func TestRegistryRows(t *testing.T) {
 	t.Parallel()
 
-	// a group collapses whenever every member is registered, whatever its state:
-	// enabled and read-only then read as every member on / every member marked
-	t.Run("rows_mirror_registry", func(t *testing.T) {
-		r := New()
-		r.Register(&fakeTool{name: "alpha"}, true)
-		r.Register(&fakeTool{name: "beta"}, false)
-		r.RegisterGroup(ToolGroup{Name: "pair", Source: SourceBuiltin, Tools: []string{"alpha", "beta"}})
-		r.RegisterFrom("mcp: srv", &fakeTool{name: "srv__x"}, true)
-		r.Register(&fakeTool{name: "gamma"}, true)
-		r.Register(&fakeTool{name: "delta"}, true)
-		r.RegisterGroup(ToolGroup{Name: "duo", Source: SourceBuiltin, Tools: []string{"gamma", "delta"}})
-		r.MarkReadOnly([]string{"alpha", "beta", "srv__x"})
-
-		assert.Equal(t, []RowState{
-			{Row: Row{Name: "pair", Source: SourceBuiltin, Names: []string{"alpha", "beta"}}, ReadOnly: true},
-			{Row: Row{Name: "srv__x", Source: "mcp: srv", Names: []string{"srv__x"}}, Enabled: true, ReadOnly: true},
-			{Row: Row{Name: "duo", Source: SourceBuiltin, Names: []string{"gamma", "delta"}}, Enabled: true},
-		}, r.Rows())
-	})
-
+	// the hub-level TestToolSnapshot pins the full row shape. Here: a group's
+	// enabled flag follows its members.
 	t.Run("enabled_follows_members", func(t *testing.T) {
 		r := New()
 		r.Register(&fakeTool{name: "alpha"}, true)

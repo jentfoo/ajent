@@ -319,9 +319,7 @@ func TestCompactRecompaction(t *testing.T) {
 		assert.Nil(t, res)
 	})
 
-	// the newest checkpoint is the one resolver for the merge too: damaged, the
-	// summariser folds the whole unreduced span with nothing merged rather than
-	// the older summary a separate backwards scan used to find
+	// a damaged newest checkpoint folds the whole unreduced span, merging nothing
 	t.Run("damaged_newest_merges_nothing", func(t *testing.T) {
 		branch := toolBranch(t, 8, 400)
 		branch = append(branch, compactEntry("comp", "an earlier checkpoint", "a7"))

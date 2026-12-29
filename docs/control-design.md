@@ -28,8 +28,8 @@ dialog. Three run shapes reach this surface.
   picker.
 - A one-shot (`-p`, positional or piped prompt) serves the same way when `control.oneshot`
   is set. There is no keyboard behind its socket, so the seat grants nothing: every seat
-  verb and a seat-claiming attach refuse in place, and the instance lives only for its
-  single turn.
+  verb refuses in place except a steering submit and interrupt (the one-shot's stop), and
+  a seat-claiming attach refuses too. The instance lives only for its single turn.
 
 Per-instance sockets are what detached sharing needs (see `session-design.md`): a second
 starter never probes or refuses, both bind, and each instance removes only paths bearing

@@ -22,9 +22,10 @@ type turnSteerer interface {
 	Interrupt()
 }
 
-// oneshotControl is a one-shot run's control socket: observers watch the turn
-// and submit steers it, while every other seat verb refuses. A nil receiver
-// means no socket serves, so wireAgent, start and close are nil-safe.
+// oneshotControl is a one-shot run's control socket: observers watch the turn,
+// submit steers it and interrupt aborts it, while every other seat verb refuses.
+// A nil receiver means no socket serves, so wireAgent, start and close are
+// nil-safe.
 type oneshotControl struct {
 	srv *controlServer
 	ag  turnSteerer // wired once the run's agent exists, before start()
@@ -85,7 +86,7 @@ func (c *oneshotControl) submitLine(line, queueID, origin string) error {
 	return nil
 }
 
-// interrupt aborts the running turn; the drained turn ends the run, so a
+// interrupt aborts the running turn. The drained turn ends the run, so a
 // one-shot's interrupt is its stop. False reports nothing was running.
 func (c *oneshotControl) interrupt() bool {
 	if c.ag == nil || !c.ag.Running() {

@@ -132,7 +132,8 @@ type ModelOverride struct {
 //
 // The dialect tag lists which dialects read a field. Absent means every dialect
 // honours it, which is where ajent's own extensions sit. The registry reports
-// any set field whose dialect does not include the model's resolved dialect.
+// any set field whose dialect does not include the model's resolved dialect, and
+// any knob turned on without the supportsMidConvoSystemMessages it needs.
 type Compat struct {
 	ThinkingFormat *string `json:"thinkingFormat,omitempty"`
 	// MaxTokensField also selects the chat-completions fallback on a responses model
@@ -179,9 +180,18 @@ type Compat struct {
 	// is the boolean alias for "thinking_token_budget".
 	ThinkingTokenBudgetField *string `json:"thinkingTokenBudgetField,omitempty" dialect:"openai-completions"`
 	ZaiToolStream            *bool   `json:"zaiToolStream,omitempty" dialect:"openai-completions"`
-	// SupportsMidConvoSystemMessages keeps later system messages in place; unset,
-	// a dialect that folds them merges each into the leading system message.
-	SupportsMidConvoSystemMessages *bool `json:"supportsMidConvoSystemMessages,omitempty" dialect:"mistral-conversations"`
+	// RequiresNonNullAssistantContent sends "" instead of omitted content on a
+	// replayed assistant message carrying only tool calls.
+	RequiresNonNullAssistantContent *bool `json:"requiresNonNullAssistantContent,omitempty" dialect:"openai-completions"`
+	// RequiresToolsWithToolHistory sends "tools": [] when the history carries tool
+	// calls or results and the request offers no tools.
+	RequiresToolsWithToolHistory *bool `json:"requiresToolsWithToolHistory,omitempty" dialect:"openai-completions"`
+	// SupportsMidConvoSystemMessages keeps later system messages in place. Unset,
+	// Prepare folds each into the leading system prompt.
+	SupportsMidConvoSystemMessages *bool `json:"supportsMidConvoSystemMessages,omitempty" dialect:"anthropic-messages,openai-completions,openai-responses,mistral-conversations"`
+	// PromptCacheKeyMode is auto, enabled or disabled. An unknown value warns and
+	// keeps auto.
+	PromptCacheKeyMode *string `json:"promptCacheKeyMode,omitempty" dialect:"openai-completions,openai-responses"`
 
 	ForceAdaptiveThinking       *bool `json:"forceAdaptiveThinking,omitempty" dialect:"anthropic-messages"`
 	AllowEmptySignature         *bool `json:"allowEmptySignature,omitempty" dialect:"anthropic-messages"`
@@ -189,6 +199,17 @@ type Compat struct {
 	SupportsToolReferences      *bool `json:"supportsToolReferences,omitempty" dialect:"anthropic-messages"`
 	SupportsCacheControlOnTools *bool `json:"supportsCacheControlOnTools,omitempty" dialect:"anthropic-messages"`
 	EagerToolInputStreaming     *bool `json:"supportsEagerToolInputStreaming,omitempty" dialect:"anthropic-messages"`
+	// SupportsMidConvoEffort sends effort changes as in-conversation markers, so a
+	// level change keeps the prompt cache. Needs supportsMidConvoSystemMessages.
+	SupportsMidConvoEffort *bool `json:"supportsMidConvoEffort,omitempty" dialect:"anthropic-messages"`
+	// SupportsMidConvoToolChanges offers tools a result loaded as tool_addition
+	// blocks on a system message, instead of references inside the result. Needs
+	// supportsMidConvoSystemMessages.
+	SupportsMidConvoToolChanges *bool `json:"supportsMidConvoToolChanges,omitempty" dialect:"anthropic-messages"`
+	// AllowedFallbackModels are the server-side refusal fallback targets, at most
+	// three sent. Empty omits the field, which Anthropic requires for a model
+	// with none.
+	AllowedFallbackModels []FallbackModel `json:"allowedFallbackModels,omitempty" dialect:"anthropic-messages"`
 
 	SupportsAdditionalTools *bool `json:"supportsAdditionalTools,omitempty" dialect:"openai-responses"`
 	SupportsToolSearch      *bool `json:"supportsToolSearch,omitempty" dialect:"openai-responses"`
@@ -203,4 +224,13 @@ type Compat struct {
 	VercelGatewayRouting       json.RawMessage            `json:"vercelGatewayRouting,omitempty"`
 
 	ExtraBody map[string]json.RawMessage `json:"extraBody,omitempty"`
+}
+
+// FallbackModel is one anthropic server-side refusal fallback target as a models
+// file spells it. Only Model reaches the wire. Provider and Cost are carried so
+// a drop-in file loads without a warning, and are otherwise unread.
+type FallbackModel struct {
+	Provider string          `json:"provider,omitempty"`
+	Model    string          `json:"model"`
+	Cost     json.RawMessage `json:"cost,omitempty"`
 }

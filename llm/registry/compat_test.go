@@ -143,17 +143,86 @@ func TestCompatWarnings(t *testing.T) {
 	})
 
 	t.Run("mistral_knobs_scope_to_their_dialect", func(t *testing.T) {
-		// supportsMidConvoSystemMessages folds only on mistral today; the strict
-		// knob reaches it beside the two openai dialects
-		c := &config.Compat{SupportsMidConvoSystemMessages: ptr(true), SupportsStrictMode: ptr(true)}
-		assert.Empty(t, compatWarnings(c, llm.DialectMistralConversations, llm.ThinkingNone))
-		w := compatWarnings(c, llm.DialectOpenAICompletions, llm.ThinkingNone)
+		// supportsMidConvoSystemMessages folds on every dialect
+		system := &config.Compat{SupportsMidConvoSystemMessages: ptr(true)}
+		for _, d := range []llm.Dialect{llm.DialectMistralConversations, llm.DialectOpenAICompletions,
+			llm.DialectOpenAIResponses, llm.DialectAnthropic} {
+			assert.Empty(t, compatWarnings(system, d, llm.ThinkingNone), d.String())
+		}
+		// the strict knob reaches mistral beside the two openai dialects
+		strict := &config.Compat{SupportsStrictMode: ptr(true)}
+		assert.Empty(t, compatWarnings(strict, llm.DialectMistralConversations, llm.ThinkingNone))
+		w := compatWarnings(strict, llm.DialectAnthropic, llm.ThinkingNone)
 		require.Len(t, w, 1)
-		assert.Contains(t, w[0], `"supportsMidConvoSystemMessages" is ignored by dialect openai-completions`)
-		w = compatWarnings(c, llm.DialectAnthropic, llm.ThinkingNone)
-		require.Len(t, w, 2) // struct order: the strict knob first
 		assert.Contains(t, w[0], `"supportsStrictMode" is ignored by dialect anthropic-messages`)
-		assert.Contains(t, w[1], `"supportsMidConvoSystemMessages" is ignored by dialect anthropic-messages`)
+
+		// struct order
+		c := &config.Compat{SupportsMidConvoEffort: ptr(true), SupportsMidConvoToolChanges: ptr(true),
+			PromptCacheKeyMode: ptr("disabled"), RequiresToolsWithToolHistory: ptr(true),
+			RequiresNonNullAssistantContent: ptr(true),
+			AllowedFallbackModels:           []config.FallbackModel{{Model: "a"}}}
+		w = compatWarnings(c, llm.DialectMistralConversations, llm.ThinkingNone)
+		require.Len(t, w, 6)
+		assert.Contains(t, w[0], `"requiresNonNullAssistantContent" is ignored by dialect mistral-conversations`)
+		assert.Contains(t, w[1], `"requiresToolsWithToolHistory" is ignored by dialect mistral-conversations`)
+		assert.Contains(t, w[2], `"promptCacheKeyMode" is ignored by dialect mistral-conversations`)
+		assert.Contains(t, w[3], `"supportsMidConvoEffort" is ignored by dialect mistral-conversations`)
+		assert.Contains(t, w[4], `"supportsMidConvoToolChanges" is ignored by dialect mistral-conversations`)
+		assert.Contains(t, w[5], `"allowedFallbackModels" is ignored by dialect mistral-conversations`)
+		// each dialect accepts the block that names it
+		assert.Empty(t, compatWarnings(&config.Compat{RequiresNonNullAssistantContent: ptr(true),
+			RequiresToolsWithToolHistory: ptr(true),
+			PromptCacheKeyMode:           ptr("disabled")},
+			llm.DialectOpenAICompletions, llm.ThinkingNone))
+		assert.Empty(t, compatWarnings(&config.Compat{PromptCacheKeyMode: ptr("auto")},
+			llm.DialectOpenAIResponses, llm.ThinkingNone))
+		assert.Empty(t, compatWarnings(&config.Compat{SupportsMidConvoEffort: ptr(true),
+			SupportsMidConvoToolChanges: ptr(true),
+			AllowedFallbackModels:       []config.FallbackModel{{Model: "a"}}},
+			llm.DialectAnthropic, llm.ThinkingNone))
+	})
+
+	t.Run("unknown_prompt_cache_key_mode", func(t *testing.T) {
+		w := compatWarnings(&config.Compat{PromptCacheKeyMode: ptr("sometimes")}, llm.DialectOpenAICompletions, llm.ThinkingNone)
+		require.Len(t, w, 1)
+		assert.Contains(t, w[0], `promptCacheKeyMode "sometimes" is not supported, auto is used`)
+	})
+
+	t.Run("fallbacks_over_cap_or_unnamed", func(t *testing.T) {
+		// only named targets reach the wire, so three named and one blank is under the cap
+		c := &config.Compat{AllowedFallbackModels: []config.FallbackModel{
+			{Model: "a"}, {Model: "b"}, {Model: "c"}, {},
+		}}
+		w := compatWarnings(c, llm.DialectAnthropic, llm.ThinkingNone)
+		require.Len(t, w, 1)
+		assert.Contains(t, w[0], "allowedFallbackModels has an entry without a model")
+
+		c = &config.Compat{AllowedFallbackModels: []config.FallbackModel{
+			{Model: "a"}, {Model: "b"}, {Model: "c"}, {Model: "d"}, {},
+		}}
+		w = compatWarnings(c, llm.DialectAnthropic, llm.ThinkingNone)
+		require.Len(t, w, 2)
+		assert.Contains(t, w[0], "allowedFallbackModels lists 4 models, anthropic accepts 3")
+		assert.Contains(t, w[1], "allowedFallbackModels has an entry without a model")
+		assert.Empty(t, compatWarnings(&config.Compat{AllowedFallbackModels: []config.FallbackModel{{Model: "a"}}},
+			llm.DialectAnthropic, llm.ThinkingNone))
+	})
+
+	t.Run("mid_convo_knobs_need_system_messages", func(t *testing.T) {
+		// the two anthropic knobs ride system messages the model must accept in place
+		base := &config.Compat{SupportsMidConvoSystemMessages: ptr(true)}
+		model := &config.Compat{SupportsMidConvoEffort: ptr(true),
+			SupportsMidConvoToolChanges: ptr(true)}
+		assert.Empty(t, midConvoNeedsWarnings(mergeCompat(base, model))) // the provider layer satisfies it
+		w := midConvoNeedsWarnings(model)
+		require.Len(t, w, 2)
+		assert.Contains(t, w[0], "supportsMidConvoEffort needs supportsMidConvoSystemMessages")
+		assert.Contains(t, w[1], "supportsMidConvoToolChanges needs supportsMidConvoSystemMessages")
+		// a provider-level yes does not survive a model-level no
+		w = midConvoNeedsWarnings(mergeCompat(base, mergeCompat(model,
+			&config.Compat{SupportsMidConvoSystemMessages: ptr(false)})))
+		require.Len(t, w, 2)
+		assert.Nil(t, midConvoNeedsWarnings(nil))
 	})
 
 	t.Run("args_outside_baseten_warn", func(t *testing.T) {

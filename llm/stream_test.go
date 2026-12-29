@@ -194,6 +194,19 @@ func TestAccumulatorAdd(t *testing.T) {
 		assert.Nil(t, zero.Origin) // a zero model leaves Origin nil
 	})
 
+	t.Run("message_carries_the_effort", func(t *testing.T) {
+		// a dialect that replays effort changes reads it off the reply
+		var a Accumulator
+		a.Add(Event{Type: EventMessageStart, Meta: &StreamMeta{Model: "m1", Effort: "high"}})
+		a.Add(Event{Type: EventTextStart, Index: 0})
+		a.Add(Event{Type: EventTextEnd, Index: 0, Block: TextBlock{Text: "done"}})
+		assert.Equal(t, "high", a.Message().Effort)
+
+		var plain Accumulator
+		plain.Add(Event{Type: EventMessageStart, Meta: &StreamMeta{Model: "m1"}})
+		assert.Empty(t, plain.Message().Effort)
+	})
+
 	t.Run("delta_for_unopened_index_ignored", func(t *testing.T) {
 		var a Accumulator
 		a.Add(Event{Type: EventTextDelta, Index: 9, Text: "orphan"})

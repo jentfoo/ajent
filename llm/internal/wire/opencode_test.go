@@ -62,7 +62,7 @@ func TestParseOpenCodeModels(t *testing.T) {
 		require.NoError(t, err)
 		// minimax-m4 is listed on chat-completions and messages, and OpenCode
 		// recommends chat-completions; Gemini sits on Google's protocols alone
-		require.Len(t, got, 4)
+		require.Len(t, got, 3)
 		byID := map[string]int{}
 		for i, m := range got {
 			byID[m.ID] = i

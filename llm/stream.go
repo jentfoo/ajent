@@ -199,14 +199,14 @@ func (p *partialBlock) build() Block {
 // this list as the order the model emitted the calls in.
 func (a *Accumulator) Message() Message {
 	if a.settled() {
-		return Message{Role: RoleAssistant, Content: a.blocks, Stop: a.stop}
+		return Message{Role: RoleAssistant, Content: a.blocks, Stop: a.stop, Effort: a.meta.Effort}
 	}
 	items := a.assemble()
 	content := make(BlockList, len(items))
 	for i, it := range items {
 		content[i] = it.block
 	}
-	return Message{Role: RoleAssistant, Content: content, Stop: a.stop}
+	return Message{Role: RoleAssistant, Content: content, Stop: a.stop, Effort: a.meta.Effort}
 }
 
 // MessageFor returns Message with Origin stamped from m, so a fresh response

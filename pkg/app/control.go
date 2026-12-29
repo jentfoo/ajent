@@ -162,7 +162,7 @@ type controlRegistry = ctl.Instance
 // controlModes names the run shapes one serving socket can belong to.
 type controlModes struct {
 	serve   bool // serve mode: the socket is the only front end
-	oneshot bool // one-shot run: observers only, mutating verbs refuse
+	oneshot bool // one-shot run: observers plus submit/interrupt, other writes refuse
 }
 
 // startControl binds the session's control socket and starts serving it,

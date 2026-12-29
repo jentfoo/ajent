@@ -130,11 +130,12 @@ func TestWarningSites(t *testing.T) {
 		},
 		{
 			name: "endpoint_fallback",
+			// every guessed model shares one warning, naming them in declaration order
 			file: config.File{Providers: map[string]config.ProviderConfig{
-				"opencode": {Models: models("claude-opus-4-7")}}},
-			kind: WarningEndpointFallback, provider: "opencode", model: "claude-opus-4-7",
-			message: "provider opencode model claude-opus-4-7: declares neither api nor baseUrl, using the " +
-				"provider's openai-completions endpoint; declare both to use the model's own",
+				"opencode": {Models: models("claude-opus-4-7", "gpt-5.5")}}},
+			kind: WarningEndpointFallback, provider: "opencode",
+			message: "provider opencode: models claude-opus-4-7, gpt-5.5 declare neither api nor baseUrl, using the " +
+				"provider's openai-completions endpoint; declare both to use a model's own",
 		},
 	}
 	for _, tc := range tests {

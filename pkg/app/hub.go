@@ -143,8 +143,8 @@ type sessionHub struct {
 	stager    *command.Stager
 	barrier   barrierModeCycler // permission gate, a cycler when wired
 	initCtl   *initController
-	helpCtl   *helpController                          // /help docs answers Esc can stop; nil without docs
-	rewindTo  func(head, cause string) (string, error) // rewind/fork to an entry; ends a plan first
+	helpCtl   *helpController                          // /help docs answers Esc can stop, nil without docs
+	rewindTo  func(head, cause string) (string, error) // rewind/fork to an entry, ends a plan first
 	tools     *tools.Registry                          // registry the tool rows mirror
 	// console is the wired command console the settings, model and tool
 	// methods apply through, the same implementations the keyboard's slash
@@ -706,7 +706,9 @@ func (s interruptStop) String() string {
 
 // Interrupt stops active work in priority order: a running turn (its queued
 // prompts recover to the editor), an /init survey, a /help answer, then a
-// staged shell command. It names what was stopped. Safe from any goroutine.
+// staged shell command. A front end owning the turn outside the hub, as a
+// one-shot's control does, answers for the turn itself first. It names what
+// was stopped. Safe from any goroutine.
 func (h *sessionHub) Interrupt() interruptStop {
 	if abort := h.turnAbortOf(); abort != nil {
 		if abort() {

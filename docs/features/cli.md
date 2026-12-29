@@ -214,11 +214,11 @@ true}` in config.json (or export `AJENT_CONTROL_ONESHOT=true`). The run then
 binds the same per-instance unix socket interactive serving uses, publishes its
 discovery record until the turn ends, streams every event to observers, and
 answers snapshots. A controller may also submit prompt lines that steer the
-running turn, which is enough for a web UI to join an unattended run mid-flight.
+running turn, which is enough for a web UI to join an unattended run mid-flight,
+and abort the turn with `interrupt`, which ends the run the way Ctrl+C would.
 The seat never grants and nothing else is served: there is no keyboard to share
-and no prompt after this turn, so interrupt, mode and setting changes all refuse
-with an `unavailable` error. The socket closes when the run does, exit event
-first.
+and no prompt after this turn, so mode and setting changes refuse with an
+`unavailable` error. The socket closes when the run does, exit event first.
 
 ### Exit codes
 

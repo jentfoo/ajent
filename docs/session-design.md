@@ -430,9 +430,9 @@ half of that (rebuilt state and setting overrides, no replay), so a headless run
 resumes the same way without a front end. A failed transcript read during that
 rebuild surfaces as a resume warning in every front end instead of resuming
 silently empty. A chain that stops before its root is reported the same way,
-on resume, rewind, fork and compaction alike: every context build goes through
-`BranchInfo`, so a truncated history never reads as the whole one. Later turns
-still fork from the writer's intact head.
+on resume, rewind, fork and compaction alike: every state build that becomes
+the user's context goes through `BranchInfo`, so a truncated history never
+reads as the whole one. Later turns still fork from the writer's intact head.
 The rebuilt model is pushed back out to the registry and the status line, so
 both name the model the session runs rather than the config default.
 

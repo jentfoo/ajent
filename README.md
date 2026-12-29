@@ -87,7 +87,7 @@ On a vision-capable model you can bring pictures into the conversation three way
 
 ### Providers
 
-Providers, and the models they serve, are configured in `~/.ajent/models.json`, not in `config.json`. A provider is one endpoint speaking one wire dialect. The two dialects are `anthropic-messages` and the OpenAI family (`openai-responses` or `openai-completions`). A gateway serving both at once is simply two providers.
+Providers, and the models they serve, are configured in `~/.ajent/models.json`, not in `config.json`. A provider is one endpoint speaking one wire dialect: `anthropic-messages`, the OpenAI family (`openai-responses` or `openai-completions`), or `mistral-conversations`. A gateway serving two at once is simply two providers.
 
 ```jsonc
 {
@@ -107,12 +107,12 @@ Providers, and the models they serve, are configured in `~/.ajent/models.json`, 
 Per provider you can set:
 
 * `baseUrl` - the endpoint. Omitted means the flavor's own default, so a bare `"anthropic"` or `"zai"` entry needs nothing else.
-* `flavor` - selects discovery and quirk defaults. The built-in flavors are `anthropic`, `openai`, `zai`, `zai-coding-cn`, `openrouter`, `deepseek`, `together`, `xai`, `groq`, `mistral`, `moonshotai`, `moonshotai-cn`, `kimi`, `google`, `cerebras`, `nvidia`, `huggingface`, `minimax`, `minimax-cn`, `baseten`, `ant-ling`, `fireworks`, `qwen-token-plan`, `qwen-token-plan-cn`, `xiaomi`, `xiaomi-token-plan-cn`, `xiaomi-token-plan-sgp`, `xiaomi-token-plan-ams`, `lmstudio`, `llamacpp` and `generic`. Defaults to the provider key, so an OpenAI-compatible proxy in front of a known server can say `{"flavor": "lmstudio"}` and still get the right behavior.
+* `flavor` - selects discovery and quirk defaults, from the built-in list in [models.md](docs/features/models.md#flavors). Defaults to the provider key, so an OpenAI-compatible proxy in front of a known server can say `{"flavor": "lmstudio"}` and still get the right behavior.
 * `apiKeyEnv` / `apiKey` - where to read the secret. Resolution order is the configured env var, then a literal key, then the dialect's conventional variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, etc.).
 * `headers` - extra request headers
 * `timeouts` - connect / TLS / header / idle / total bounds as Go durations, and an explicit `"0s"` disables a bound. Split these because one client timeout would clamp the body read, which is exactly what must be allowed to take minutes.
 * `retry` - attempts and backoff (`base`, `max`, `jitter`), honoring `Retry-After` but capping it at 60s.
-* `discover` - whether this provider's models are fetched from the server. On by default for every flavor with a known model list (anthropic, openai, zai, openrouter, deepseek, together, xai, groq, mistral, moonshotai, google, cerebras, nvidia, huggingface, baseten, lm-studio, llama.cpp and the token-plan flavors), and any other OpenAI-compatible endpoint can opt in with `"discover": true`, which asks its `/v1/models`.
+* `discover` - whether this provider's models are fetched from the server. On by default for every flavor with a known model list; the `opencode` flavors and any other OpenAI-compatible endpoint opt in with `"discover": true`, which asks its `/v1/models`. The per-flavor default is listed in [models.md](docs/features/models.md#providers).
 * `models` - your declared list for this provider. It is always visible and discovery fills gaps in it, but never adds to it unless you set `discoverAdd`.
 * `discoverAdd` - lets a declared list also surface entries the server returned: `"loaded"` adds only what the endpoint reports resident right now (llama.cpp's `/props`, LM Studio's load state, a router's status), and `"all"` adds everything it listed. Useful for lazy-loading proxies like llama-swap, where an entry that is not loaded yet still serves a turn.
 
@@ -224,7 +224,7 @@ The top-level blocks:
   * `subagent.model` / `maxConcurrent` / `maxPollWait` / `maxSteps` - subagent specific configuration allows you to set a different model, as well as control concurrency and expected speed for running on local hardware.
   * `images.block` - when true, no image block reaches the model: pastes, `@file.png` references and tool images all become an `Image reading is disabled.` text note. Off by default, and `/settings` can flip it for the session, while `AJENT_IMAGES_BLOCK=true` sets it for a single run.
   * `control.enabled` - turn on the local control socket (see Control socket below). Off by default, restart to change it.
-  * `control.oneshot` - give one-shot (`-p`, piped) runs a control socket too: discovery records, observers and mid-turn steering from submit while the turn runs. Off by default.
+  * `control.oneshot` - give one-shot (`-p`, piped) runs a control socket too: discovery records, observers, mid-turn steering from submit and the interrupt that stops the run while the turn runs. Off by default.
   * `ui.render`, `ui.theme` - paint mode (`auto`, `inline`, `alt`, `plain`) and palette.
   * `ui.color` - color depth: `auto` (default), `none`, `basic`, `256` or `true`. `auto` reads `TERM` and `COLORTERM`. Any other value names the depth outright. That is the way out if your terminal is classified badly, since `256` turns on syntax highlighting where detection was too conservative and `none` turns color off entirely. `AJENT_UI_COLOR=none` sets it for a single run.
   * `ui.keymap` - which keys submit the prompt and which insert a newline. Defaults to `submit: ["enter"]` and `newline: ["ctrl+j", "alt+enter"]`. To make Enter insert a newline and Alt+Enter send, set `keymap: { "submit": ["alt+enter"], "newline": ["enter"] }`. An invalid keymap warns and falls back to the defaults at startup.

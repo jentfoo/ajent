@@ -673,8 +673,7 @@ func (h *holdNameTool) Name() string {
 func TestToolSnapshot(t *testing.T) {
 	t.Parallel()
 
-	// a registered group collapses whatever its members' state, enabled and
-	// read-only reading as every member on / every member marked
+	// a registered group collapses whatever its members' state
 	t.Run("rows_mirror_registry", func(t *testing.T) {
 		reg := tools.New()
 		reg.Register(&stubTool{name: "alpha"}, true)
@@ -693,8 +692,7 @@ func TestToolSnapshot(t *testing.T) {
 		}, toolSnapshot(reg))
 	})
 
-	// one registry hold backs every field: a mutation landing between two reads
-	// inside it waits for the read, so no row splits from its state
+	// one hold backs every field read, so no row splits from its state
 	t.Run("one_hold_under_mutation", func(t *testing.T) {
 		reg := tools.New()
 		tool := &holdNameTool{stubTool: stubTool{name: "alpha"},

@@ -52,7 +52,7 @@ user visible updates the matching file. One fact lives in exactly one file.
 | Document | Package(s) / scope | What it contains |
 |---|---|---|
 | `agent-loop-design.md` | `pkg/agent` | The turn loop (prompt → stream → tool-call → repeat), single-owner `State`, the event sink front ends adapt onto, interruption as a first-class operation. Reference for how tools, sessions and compaction build on it. |
-| `providers-design.md` | `llm` (+ ajent's loader in `pkg/config`) | One streaming interface over five vendors: the content model, event stream, normalisation pass (`Prepare`), capabilities vs special cases, discovery, retry. Rules for wire structs and what must never leak upward. The consumer-facing contract is `llm/README.md`. |
+| `providers-design.md` | `llm` (+ ajent's loader in `pkg/config`) | One streaming interface over four wire dialects: the content model, event stream, normalisation pass (`Prepare`), capabilities vs special cases, discovery, retry. Rules for wire structs and what must never leak upward. The consumer-facing contract is `llm/README.md`. |
 | `tools-design.md` | `pkg/tools` (+ `pkg/agent.Tool`) | The `Tool` interface and registry, built-in tools (incl. the four read-only git readers on go-git), and shared infra: path policy, read tracking, output limits, the guard chain. |
 | `session-design.md` | `pkg/session`, CLI resume | Append-only JSONL transcript as source of truth with an entry/parent tree, branching, rewind/fork, resume (`--resume`, `--continue`, `--session <name>`) and named sessions, deletion (`--delete`, `--delete-old` via `DeleteSession`/`DeleteOldSessions`). Schema and replay rules. |
 | `compaction-design.md` | `pkg/compact` (+ session) | Verbatim-band + checkpoint model: keep the most recent steps verbatim, fold everything older into one structured summary recorded on a compaction entry and replayed. Free structural reduction shapes only the summariser's transcript. Uses `prompt-design.md` summaries. |
@@ -101,7 +101,7 @@ Invariants worth memorising:
 
 ### Providers (`llm`)
 
-One streaming interface over five vendors (three ride one compat shim). Differences that
+One streaming interface over four wire dialects (three ride one compat shim). Differences that
 can't be normalised are declared as `Capabilities`, never leaked upward. A single
 normalisation pass means what is counted is what is sent.
 

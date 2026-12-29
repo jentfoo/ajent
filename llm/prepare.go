@@ -37,8 +37,9 @@ const toolImageLead = "Attached image(s) from tool result:"
 
 // Prepare returns req with its messages normalized for the target model: a
 // leading system prompt lifted into System where the dialect carries it as a
-// field, images downgraded, leaked inline reasoning split back into thinking
-// blocks, foreign reasoning degraded to text or dropped, retention applied,
+// field, later system messages folded into the leading prompt unless the model
+// keeps them in place, images downgraded, leaked inline reasoning split back into
+// thinking blocks, foreign reasoning degraded to text or dropped, retention applied,
 // tool-call ids made legal and reused ones disambiguated, unanswered calls
 // answered and results no call answers dropped, malformed tool-call inputs
 // replaced with {}, assistant-first histories led by a user opener when the
@@ -85,6 +86,7 @@ func prepare(req Request, rec *Report) Request {
 	req.Messages = derefMessages(req.Messages)
 
 	req = liftSystem(req, caps, rec)
+	req = foldSystem(req, caps, rec)
 	msgs := downgradeImages(req.Messages, caps, rec)
 	msgs = splitInlineThinking(msgs, caps, rec)
 	msgs = normalizeContent(msgs, req.Reasoning.Retain, caps, target, rec)
@@ -259,6 +261,46 @@ func liftSystem(req Request, caps Capabilities, rec *Report) Request {
 	}
 	req.System = slices.Concat(req.System, lifted)
 	req.Messages = req.Messages[n:]
+	return req
+}
+
+// foldSystem merges every system message past the head into the leading system
+// prompt on a model without supportsMidConvoSystemMessages: into the last leading
+// system message when one leads, since every builder emits System before the
+// messages, otherwise into System itself. A second pass finds nothing to fold.
+func foldSystem(req Request, caps Capabilities, rec *Report) Request {
+	if caps.SupportsMidConvoSystemMessages || len(req.Messages) == 0 {
+		return req
+	}
+	var head int
+	for head < len(req.Messages) && req.Messages[head].Role == RoleSystem {
+		head++
+	}
+	msgs := req.Messages
+	var folded BlockList
+	var out []Message // rebuilt once the first fold lands
+	for i := head; i < len(msgs); i++ {
+		if msgs[i].Role != RoleSystem {
+			if out != nil {
+				out = append(out, msgs[i])
+			}
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(msgs[:i])
+		}
+		folded = append(folded, msgs[i].Content...)
+		reportAdd(rec, Change{Kind: ChangeSystemFolded})
+	}
+	if out == nil {
+		return req
+	}
+	if head == 0 {
+		req.System = slices.Concat(req.System, folded)
+	} else {
+		out[head-1] = withContent(out[head-1], slices.Concat(out[head-1].Content, folded))
+	}
+	req.Messages = out
 	return req
 }
 
@@ -830,8 +872,9 @@ func trHasText(content BlockList) bool {
 // turn when the target requires it, since qwen-class chat templates scan for a
 // user query and raise when none precedes the first assistant message. Only the
 // head matters: transcripts never hold system messages, the compat builders
-// emit theirs as the first wire message themselves, and liftSystem has already
-// moved a leading one into System on the dialects that carry it as a field.
+// emit theirs as the first wire message themselves, liftSystem has already
+// moved a leading one into System on the dialects that carry it as a field, and
+// foldSystem has merged every later one into the leading prompt.
 func repairUserOpener(msgs []Message, caps Capabilities, rec *Report) []Message {
 	if !caps.RequiresUserOpener || len(msgs) == 0 || msgs[0].Role == RoleUser {
 		return msgs
@@ -1240,7 +1283,8 @@ func normalizeIDPart(id string) string {
 // MistralCallID returns id in the nine-character alphanumeric form Mistral
 // validates tool call ids against: the id's own alphanumerics when they already
 // fit, else a digest of the whole id. Deterministic, so every replay of a turn
-// rewrites its ids the same way.
+// rewrites its ids the same way. Two sources may land on one form, which the
+// mistral builder resolves per request as it pairs calls with results.
 func MistralCallID(id string) string {
 	alnum := mistralIDRunes(id)
 	if len(alnum) == mistralCallIDLen {

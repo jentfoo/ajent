@@ -158,10 +158,10 @@ func seatLabel(holder string) string {
 	return `"` + holder + `"`
 }
 
-// oneshotRefusal is the error every write except a steering submit answers on
-// a one-shot.
+// oneshotRefusal is the error every write except a steering submit or an
+// interrupt answers on a one-shot.
 func oneshotRefusal() *ctl.Error {
-	return ctl.Errf(ctl.CodeUnavailable, "one-shot run: only submit steering is served")
+	return ctl.Errf(ctl.CodeUnavailable, "one-shot run: only submit steering and interrupt are served")
 }
 
 // seatRefusal reports whether c may mutate, else the error every write method

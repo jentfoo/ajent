@@ -421,8 +421,8 @@ func TestControlSettings(t *testing.T) {
 		assert.NotContains(t, settingEntries(t, rig), keyPermissionMode)
 	})
 
-	// the row read copies the live fields under the state lane, so a model.set
-	// landing on another goroutine never races it
+	// the row read copies live fields under the state lane, race-clean against
+	// a concurrent model.set
 	t.Run("get_races_model_set", func(t *testing.T) {
 		// alternating keys: SetModel lands nothing for the already-active model
 		params := []string{`{"model":"beta"}`, `{"model":"alpha"}`}

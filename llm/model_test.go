@@ -76,7 +76,7 @@ func TestModelFeatures(t *testing.T) {
 	}
 }
 
-// fullModel carries a value in every map and slice Clone must copy.
+// fullModel carries a value in every map, slice and pointer Clone must copy.
 func fullModel() Model {
 	return Model{
 		Provider: "p", ID: "m1", Name: "M1",
@@ -92,6 +92,7 @@ func fullModel() Model {
 			ChatTemplateArgs:     map[string]json.RawMessage{"arg": json.RawMessage(`"x"`)},
 			OpenRouterRouting:    json.RawMessage(`{"only":["a"]}`),
 			VercelGatewayRouting: json.RawMessage(`{"order":["b"]}`),
+			FallbackModels:       []string{"m2"},
 		},
 	}
 }
@@ -112,6 +113,7 @@ func TestModelClone(t *testing.T) {
 		assert.Nil(t, c.Caps.ChatTemplateArgs)
 		assert.Nil(t, c.Caps.OpenRouterRouting)
 		assert.Nil(t, c.Caps.VercelGatewayRouting)
+		assert.Nil(t, c.Caps.FallbackModels)
 	})
 
 	t.Run("maps_and_slices_are_independent", func(t *testing.T) {
@@ -128,6 +130,7 @@ func TestModelClone(t *testing.T) {
 		c.Caps.ChatTemplateArgs["arg"] = json.RawMessage(`"y"`)
 		c.Caps.OpenRouterRouting[0] = '[' // a byte-level edit stays local too
 		c.Caps.VercelGatewayRouting[0] = '['
+		c.Caps.FallbackModels[0] = "edited"
 
 		want := fullModel()
 		assert.Equal(t, "one", want.Aliases[0])
@@ -140,6 +143,7 @@ func TestModelClone(t *testing.T) {
 		assert.Equal(t, `"x"`, string(want.Caps.ChatTemplateArgs["arg"]))
 		assert.Equal(t, want.Caps.OpenRouterRouting, m.Caps.OpenRouterRouting)
 		assert.Equal(t, want.Caps.VercelGatewayRouting, m.Caps.VercelGatewayRouting)
+		assert.Equal(t, want.Caps.FallbackModels, m.Caps.FallbackModels)
 	})
 
 	t.Run("clone_of_clone_is_stable", func(t *testing.T) {

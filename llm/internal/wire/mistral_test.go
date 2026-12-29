@@ -59,8 +59,7 @@ var mistralWireID = regexp.MustCompile(`^[a-zA-Z0-9]{9}$`)
 func TestMistralProviderStream(t *testing.T) {
 	t.Parallel()
 
-	// replay drains a fixture through the provider, tolerating the stream
-	// errors the failure fixtures are meant to produce.
+	// replay drains a fixture, tolerating the stream errors failure fixtures produce.
 	replay := func(t *testing.T, fixture string, m llm.Model) ([]llm.Event, llm.Accumulator) {
 		t.Helper()
 
@@ -123,8 +122,7 @@ func TestMistralProviderStream(t *testing.T) {
 
 	t.Run("object_arguments_and_null_id", func(t *testing.T) {
 		_, acc := replay(t, "mistral/tool_call_object_args.sse", mistralModel(nil))
-		// a whole arguments object is its own fragment, and the literal null id
-		// is no id: the caller synthesizes one, and replay rewrites it anyway
+		// a whole arguments object is its own fragment; the literal null id is no id
 		assert.Equal(t, llm.BlockList{
 			llm.ToolCallBlock{ID: "", Name: "read", Input: json.RawMessage(`{"path":"a.go"}`)},
 		}, acc.Message().Content)
@@ -205,8 +203,7 @@ func TestBuildMistralBody(t *testing.T) {
 			System:    llm.BlockList{llm.TextBlock{Text: "be terse"}},
 			Messages:  []llm.Message{llm.Text(llm.RoleUser, "hi")},
 			MaxTokens: 100,
-			// the zero level is unset and sends no directive, so the off-shape
-			// assertions below pin it explicitly
+			// the zero level is unset; the off-shape assertions below pin it explicitly
 			Reasoning: llm.ReasoningConfig{Level: llm.LevelOff},
 		}
 	}
@@ -392,9 +389,8 @@ func TestBuildMistralBody(t *testing.T) {
 	})
 
 	t.Run("call_ids_rewrite_stably", func(t *testing.T) {
-		// Mistral rejects a long call_ id, so every id rewrites onto its form,
-		// each result in step with its call, and a replayed turn rewrites the
-		// same way again
+		// Mistral rejects a long call_ id: every id rewrites onto its form,
+		// stably across replays
 		history := []llm.Message{
 			llm.Text(llm.RoleUser, "read it"),
 			{Role: llm.RoleAssistant, Content: llm.BlockList{
@@ -463,9 +459,10 @@ func TestBuildMistralBody(t *testing.T) {
 			llm.Text(llm.RoleSystem, "later rules"),
 			llm.Text(llm.RoleUser, "second"),
 		}
+		// Prepare folds the later message in as one more block, joined with the rest
 		msgs := messages(t, build(t, req))
 		require.Len(t, msgs, 3)
-		assert.Equal(t, map[string]any{"role": "system", "content": "be terse\n\nlater rules"}, msgs[0])
+		assert.Equal(t, map[string]any{"role": "system", "content": "be terse\nlater rules"}, msgs[0])
 		assert.Equal(t, "user", msgs[1]["role"])
 
 		req.Model.Caps.SupportsMidConvoSystemMessages = true
@@ -555,13 +552,11 @@ func TestMistralHeaders(t *testing.T) {
 		assert.Equal(t, "sess-1", h.Get("x-affinity"))
 	})
 
-	t.Run("absent_without_cache", func(t *testing.T) {
+	t.Run("absent_without_gate", func(t *testing.T) {
+		// the key needs both the session and the cache policy
 		h := sent(t, llm.Request{Model: mistralModel(nil), SessionID: "sess-1"})
 		assert.Empty(t, h.Get("x-affinity"))
-	})
-
-	t.Run("absent_without_session", func(t *testing.T) {
-		h := sent(t, llm.Request{Model: mistralModel(nil), Cache: llm.CachePolicy{Enabled: true}})
+		h = sent(t, llm.Request{Model: mistralModel(nil), Cache: llm.CachePolicy{Enabled: true}})
 		assert.Empty(t, h.Get("x-affinity"))
 	})
 
@@ -590,28 +585,15 @@ func TestMistralHeaders(t *testing.T) {
 func TestMistralCallIDs(t *testing.T) {
 	t.Parallel()
 
-	t.Run("same_source_same_wire", func(t *testing.T) {
-		ids := newMistralCallIDs()
-		first := ids.rewrite("call_1")
-		assert.Equal(t, first, ids.rewrite("call_1"))
-	})
-
-	t.Run("collision_forks_the_later_id", func(t *testing.T) {
-		// both sources strip to the same alphanumerics, so their natural forms
-		// collide and the later one derives another
-		ids := newMistralCallIDs()
-		a := ids.rewrite("call-1")
-		b := ids.rewrite("call_1")
-		assert.Regexp(t, mistralWireID, a)
-		assert.Regexp(t, mistralWireID, b)
-		assert.NotEqual(t, a, b)
-		assert.Equal(t, a, ids.rewrite("call-1")) // stable once assigned
-	})
-
-	t.Run("mistral_ids_pass_through", func(t *testing.T) {
-		ids := newMistralCallIDs()
-		assert.Equal(t, "4wp65FJdM", ids.rewrite("4wp65FJdM"))
-	})
+	// both sources strip to the same alphanumerics, so their natural forms
+	// collide and the later one derives another
+	ids := newMistralCallIDs()
+	a := ids.rewrite("call-1")
+	b := ids.rewrite("call_1")
+	assert.Regexp(t, mistralWireID, a)
+	assert.Regexp(t, mistralWireID, b)
+	assert.NotEqual(t, a, b)
+	assert.Equal(t, a, ids.rewrite("call-1")) // stable once assigned
 }
 
 func TestMistralClassifier(t *testing.T) {

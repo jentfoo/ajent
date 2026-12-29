@@ -244,9 +244,9 @@ programs or terminals can join it, and allows `--serve`, which implies it
 whatever config says.
 
 `oneshot` gives one-shot runs (`-p`, positional or piped prompts) that socket
-while their turn runs, serving observers plus mid-turn steering from submit.
-Only a one-shot reads it, at startup, so each
-run picks up an edit on its own.
+while their turn runs, serving observers plus the two turn verbs: submit steers
+mid-turn and interrupt aborts it, which ends the run. Only a one-shot reads it,
+at startup, so each run picks up an edit on its own.
 
 ## Update check
 

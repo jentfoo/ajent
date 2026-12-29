@@ -169,7 +169,7 @@ func isGitBranchReadOnly(args []string) bool {
 }
 
 // git tag flags that print only. Creating (-a/-s/-u/-m/-F or a bare name),
-// deletion (-d) and force replacement (-f) write; -v/--verify hands the tag to
+// deletion (-d) and force replacement (-f) write. -v/--verify hands the tag to
 // gpg.program, so it is no more read-only than verify-tag.
 var (
 	gitTagShortRead = "lni"

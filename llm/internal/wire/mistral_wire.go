@@ -26,7 +26,7 @@ type mistralRequest struct {
 }
 
 // mistralMessage is one message on the wire. Content is a string or a chunk
-// list; prefix rides on assistant messages only.
+// list. Prefix rides on assistant messages only.
 type mistralMessage struct {
 	Role       string            `json:"role"`
 	Content    any               `json:"content,omitempty"`
@@ -80,9 +80,18 @@ type mistralErrFrame struct {
 	Error   *compatErrObj   `json:"error"`
 }
 
-// isError reports a body carrying an error rather than content.
+// isError reports a body carrying an error rather than content. A field spelled
+// as the JSON null is an absent value, as on a final choices-empty chunk.
 func (f mistralErrFrame) isError() bool {
-	return f.Error != nil || f.Message != nil || f.Detail != nil
+	if f.Error != nil {
+		return true
+	}
+	for _, raw := range []json.RawMessage{f.Message, f.Detail} {
+		if len(raw) > 0 && string(raw) != jsonNull {
+			return true
+		}
+	}
+	return false
 }
 
 // code returns the vendor code: Mistral's digits, else its error type.
@@ -159,7 +168,7 @@ func (c *mistralContent) UnmarshalJSON(data []byte) error {
 }
 
 // mistralToolDelta is one tool_calls entry of a delta. Arguments arrive as
-// JSON fragments in a string, or whole as an object; Index defaults to zero.
+// JSON fragments in a string, or whole as an object. Index defaults to zero.
 type mistralToolDelta struct {
 	ID       string          `json:"id"`
 	Index    int             `json:"index"`

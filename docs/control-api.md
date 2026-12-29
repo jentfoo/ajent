@@ -11,11 +11,11 @@ Design rationale (why one routing path, one seat, one event order) lives in
 
 A session serves its socket when `control.enabled` is set or `--serve` runs it. A one-shot
 (`-p`, piped stdio) serves too when `control.oneshot` is set, as a reduced instance: its
-discovery record marks it (`oneshot` below), submit steers the running turn, and every other
-seat verb answers `unavailable`. The seat never grants because a one-shot has no keyboard to
-share and no prompt source after its single turn. Serve mode implies the socket regardless of
-config: without it there is no prompt source at all. See the README's control socket section
-for the operator-side setup.
+discovery record marks it (`oneshot` below), submit steers the running turn, interrupt
+aborts it (ending the run), and every other seat verb answers `unavailable`. The seat never
+grants because a one-shot has no keyboard to share and no prompt source after its single
+turn. Serve mode implies the socket regardless of config: without it there is no prompt
+source at all. See the README's control socket section for the operator-side setup.
 
 ## Transport and framing
 
@@ -84,7 +84,7 @@ you are not offered, and payload fields rather than erroring on them.
 |---|---|
 | `unknown-method` | no such method |
 | `bad-request` | malformed or invalid params (empty submit line, empty rewind head, out-of-range dialog index, two answer shapes at once) |
-| `unavailable` | valid now-refused call: a dialog holds input, a turn owns the loop, the queue cannot take an item, no gate exists for `mode.set`, the session is shutting down, or a one-shot refuses a non-steering write |
+| `unavailable` | valid now-refused call: a dialog holds input, a turn owns the loop, the queue cannot take an item, no gate exists for `mode.set`, the session is shutting down, or a one-shot refuses a write other than steering or interrupt |
 | `seat-held` | another controller owns the seat, with `Error.Holder` naming it |
 | `observer` | write from a connection without the seat, with `Error.Holder` naming its holder when one holds it |
 | `not-found` | unknown target (rewind head entry id, interaction id, model or settings key) |
@@ -141,7 +141,7 @@ so picking costs one directory read and never dials. Fields are additive only.
 | `token` | writer token, whose tail names this instance's two files |
 | `socket` | absolute socket path to dial |
 | `seatHeld` | whether some controller holds the control seat right now |
-| `oneshot` | a one-shot run: it serves observers plus submit steering until its single turn ends, then it is gone |
+| `oneshot` | a one-shot run: the reduced seat surface described at the top, gone once its single turn ends |
 
 Liveness is judged without connecting: a record is collected only when it is at least a
 minute old and signal 0 on its recorded pid proves no such process. A reused pid reads as
@@ -221,8 +221,8 @@ Params and results with their wire keys:
   gate: while a dialog holds the editor this refuses. Errors: `bad-request` on an empty or
   whitespace-only line, `unavailable` while a dialog holds input,
   `busy` when the prompt queue is full.
-  A one-shot serves steering only: prompt lines steer the running turn, anything else
-  refuses with `unavailable`, and so does a submit once the turn has drained.
+  A one-shot serves submit as steering only: prompt lines steer the running turn, anything
+  else refuses with `unavailable`, and so does a submit once the turn has drained.
   `pendingId` is your own correlation for the pending row. Omit it and the session mints one,
   which you then learn only from `queued` events, so pass your own if you track submissions.
   It becomes the row's id in `queued` and `queue.dropped`, and rides the committed message
@@ -233,6 +233,8 @@ Params and results with their wire keys:
   `/help` answer, then a staged shell command) in that priority order, covers the between-turns
   drain window, and clears queued prompts as `queue.dropped` with cause `interrupt`. `{stopped}`
   names what it stopped (`turn`, `survey`, `help`, `shell`) and is empty when nothing ran.
+  On a one-shot an interrupt ends the run: `{stopped}` reads `turn` and the run exits once
+  the aborted turn drains, so there is no between-turns window to cover.
 - **`mode.cycle`** `{back}` steps the permission mode like Shift+Tab, backwards when `back`,
   re-evaluating open approval dialogs under the new mode. `{mode}` names the mode now in
   effect and the same change announces as a `permission` event. An empty result means no gate

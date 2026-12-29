@@ -69,10 +69,12 @@ type Event struct {
 	Err     error       // EventDone when the turn failed, EventToolCallEnd for a failed call
 }
 
-// StreamMeta is what the provider reports before any content.
+// StreamMeta is what the provider reports before any content. Effort is the level
+// the request ran at, set by adapters whose dialect replays it in the conversation.
 type StreamMeta struct {
 	Model     string
 	RequestID string
+	Effort    string
 }
 
 // StopReason is why a response ended.

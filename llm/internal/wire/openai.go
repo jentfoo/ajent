@@ -116,7 +116,7 @@ func buildResponsesBody(req llm.Request) ([]byte, error) {
 	// replay rides the encrypted payload, never server-side state. The key is
 	// first-class on this dialect so it is always accepted
 	body.Store = ptrOf(false)
-	if req.Cache.Enabled && req.SessionID != "" && caps.SupportsExplicitPromptCache {
+	if req.Cache.Enabled && req.SessionID != "" && caps.PromptCacheKeyWanted() {
 		body.PromptCacheKey = clampPromptCacheKey(req.SessionID)
 	}
 	// configured extra keys win over our own, like the compat dialect

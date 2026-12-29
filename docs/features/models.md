@@ -62,10 +62,10 @@ The loader is deliberately lenient:
 ## Providers
 
 One provider entry is one endpoint, and its `api` value names which request
-style ajent speaks to it: `anthropic-messages`, `openai-responses` or
-`openai-completions`. A gateway serving two of those at once is simply two
-providers. An unrecognized `api` disables just that provider with a warning
-naming the valid choices.
+style ajent speaks to it: `anthropic-messages`, `openai-responses`,
+`openai-completions` or `mistral-conversations`. A gateway serving two of those
+at once is simply two providers. An unrecognized `api` disables just that
+provider with a warning naming the valid choices.
 
 Per provider you can set:
 
@@ -77,7 +77,7 @@ Per provider you can set:
 | `headers` | extra request headers |
 | `timeouts` | connect / TLS / header / idle / total bounds as durations. Durations take a Go string ("90s") or a bare number of seconds. An explicit `"0s"` disables a bound, which is how you wait out a just-in-time model load (lmstudio's defaults already release header and idle, llamacpp its idle) |
 | `retry` | transport retry policy for requests outside a chat turn (compaction, `/help`, permission checks): `attempts`, `base`, `max`, `jitter`, `maxRetryAfter` (base and max are durations like timeouts). Honors a server's `Retry-After` but caps the wait at `maxRetryAfter` (one minute by default), so an agent never sleeps silently instead of failing. Chat turns retry through `agent.turnRetries` instead |
-| `discover` | whether this provider's models are fetched from the server. On by default for every flavor with a known model list (below), and any other OpenAI-compatible endpoint opts in with `"discover": true`, which asks its `/v1/models` |
+| `discover` | whether this provider's models are fetched from the server. On by default for every flavor with a known model list (below). The `opencode` flavors and any other OpenAI-compatible endpoint opt in with `"discover": true`, which asks its `/v1/models` |
 | `discoverAdd` | what discovery may add to a declared list: `"loaded"` adds only entries the endpoint reports resident right now, and `"all"` adds everything it listed. Aimed at lazy-loading proxies like llama-swap, where an unloaded entry still serves a turn |
 | `routing` | openrouter only: upstream provider preference (`order`, `allowFallbacks`, `dataCollection`, `only`, `ignore`, `sort`, `max_price`, ...). Both ajent's camelCase and OpenRouter's own snake_case spellings load unchanged |
 | `compat` | quirk defaults applied to every model under the provider. Same fields as a model's own compat block (below) |
@@ -88,12 +88,17 @@ Per provider you can set:
 ### Flavors
 
 The built-in flavors: `anthropic`, `openai`, `zai`, `zai-coding-cn`,
-`openrouter`, `deepseek`, `together`, `xai`, `groq`, `mistral`, `moonshotai`,
-`moonshotai-cn`, `kimi`, `google`, `cerebras`, `nvidia`, `huggingface`,
-`minimax`, `minimax-cn`, `baseten`, `ant-ling`, `fireworks`, `qwen-token-plan`,
-`qwen-token-plan-cn`, `xiaomi`, `xiaomi-token-plan-cn`,
-`xiaomi-token-plan-sgp`, `xiaomi-token-plan-ams`, `lmstudio`, `llamacpp` and
-`generic`.
+`openrouter`, `vercel-ai-gateway`, `deepseek`, `together`, `xai`, `groq`,
+`mistral`, `moonshotai`, `moonshotai-cn`, `kimi`, `opencode`, `opencode-go`,
+`google`, `cerebras`, `nvidia`, `huggingface`, `minimax`, `minimax-cn`,
+`baseten`, `ant-ling`, `fireworks`, `qwen-token-plan`, `qwen-token-plan-cn`,
+`xiaomi`, `xiaomi-token-plan-cn`, `xiaomi-token-plan-sgp`,
+`xiaomi-token-plan-ams`, `lmstudio`, `llamacpp` and `generic`.
+
+Discovery is on by default for every flavor with a known model list: all of
+the above except `kimi`, `minimax`, `minimax-cn`, `fireworks`, `opencode` and
+`opencode-go`, which have no list or only an opt-in one, and `generic`, which
+is opt-in everywhere.
 
 A flavor only picks defaults, never the protocol. That is what lets an
 OpenAI-compatible proxy in front of a known server borrow it: say
@@ -103,8 +108,38 @@ catalogue flavors each carry their real endpoint and conventional env var, so
 regional variants (`-cn`, token-plan regions) are reachable in models.json even
 though the first-run wizard does not list them.
 
+The `mistral` flavor speaks Mistral's native `mistral-conversations` style:
+reasoning as an effort level (or `prompt_mode` for Magistral, via
+`"thinkingFormat": "mistral"`). Two compat knobs tune it:
+`supportsStrictMode` opts strict tools in (off by default, since a strict tool
+call can stall Mistral Large 4 for minutes), and `supportsMidConvoSystemMessages`
+lets later system messages stay in place (see Compat knobs). A proxy in front of
+Mistral that only speaks plain OpenAI keeps working with
+`"api": "openai-completions"` on the provider.
+
 The anthropic-protocol flavors (`kimi`, `minimax`, `fireworks`)
 offer no model list, so their wizard row asks for one id instead.
+
+The `vercel-ai-gateway` flavor routes every vendor Vercel's gateway serves
+over its OpenAI-compatible endpoint, keyed by `AI_GATEWAY_API_KEY`. Discovery
+reads the gateway's list and keeps the chat models that take tools: ids are
+`provider/model` slugs (so `/model anthropic/claude-sonnet-4.5` reaches one),
+and each model's reasoning flag, window, output cap and image input come from
+the list. `compat.vercelGatewayRouting` (`{only, order}`) names the upstream
+providers a request may route to.
+
+The `opencode` and `opencode-go` flavors cover OpenCode Zen and OpenCode Go,
+both keyed by `OPENCODE_API_KEY`. OpenCode serves each model on its own
+protocol endpoint, so a model entry carries both `api` and `baseUrl`: Claude
+models on `anthropic-messages` (the base without its `/v1`), OpenAI models on
+`openai-responses`, the rest on `openai-completions`. A model on another style
+than the provider's takes that style's own defaults (thinking replay and cache
+breakpoints on anthropic). Discovery is opt-in (`"discover": true`) because
+the list is long, and the first-run wizard probes it once and writes the
+opt-in: the probe fills each model's `api` and `baseUrl` from the server's own
+list, in the protocol OpenCode recommends, and skips models served only on a
+protocol ajent cannot speak (Gemini). A model naming neither warns, since the
+provider's chat-completions endpoint then stands in for its own.
 
 ## Model declarations
 
@@ -139,8 +174,8 @@ Per model you can set:
 | `contextWindow` / `maxTokens` | input window and output cap in tokens. Discovery fills these when unset, so you typically declare them only to pin something discovery got wrong. A zero window leaves the context bar without a denominator and auto-compaction never fires |
 | `contextReserve` | tokens held back from the window for the response: a fraction below 1 (default 0.2) or an absolute count at 1 or more, clamped to 90% of the window |
 | `compactThreshold` | where automatic compaction fires for this model: a fraction of the window (or an absolute token count). Overrides `compaction.threshold`, which is otherwise the default. A `0` here counts as leaving it out, not as off |
-| `api` / `baseUrl` | per-model request-style and endpoint override, so one provider entry can serve two styles |
-| `compat` | capability overrides for this model: thinking format, tokenizer, cache-control encoding, parallel tools, temperature, images, and so on. Every field is optional, so an override turns one quirk on without restating the others. A set field the resolved request style does not use warns |
+| `api` / `baseUrl` | per-model request-style and endpoint override, so one provider entry can serve two styles. OpenCode models should carry both, see Flavors |
+| `compat` | capability overrides for this model: thinking format, tokenizer, cache-control encoding, parallel tools, temperature, images, and so on. Every field is optional, so an override turns one quirk on without restating the others. A set field the resolved request style does not use warns. The request-shape switches are listed under Compat knobs |
 | `thinkingLevelMap` / `thinkingBudgets` | how ajent's reasoning levels map onto this provider's effort values and token budgets (below) |
 | `headers` | per-request headers, merged over the provider's |
 | `samplingParams` | opaque additions folded into the request body |
@@ -175,6 +210,24 @@ declaration instead (with or without `discoverAdd`, a declared entry always
 beats its discovered twin). Overrides naming ids discovery has not reported yet
 are kept, not warned about.
 
+### Compat knobs
+
+Most compat fields describe what an endpoint accepts. A smaller set switches a
+request shape on or off for the proxies and gateways that need it. Each is a
+`compat` key, set on the provider or on one model, and off unless stated. One
+that names a request style ajent did not use for that model warns and does
+nothing.
+
+| Knob | Request style | What it does |
+|---|---|---|
+| `supportsMidConvoSystemMessages` | all | Keeps a system message sent after the first turn where it is. Without it ajent folds every later system message into the leading system prompt, so the model still reads it. Models that reject mid-conversation system messages (Mistral, most Claude models) need nothing set |
+| `promptCacheKeyMode` | openai-completions, openai-responses | `auto` (the default) sends `prompt_cache_key` on api.openai.com and wherever `supportsExplicitPromptCacheMode` opts in. `enabled` sends it whenever caching is active, for a proxy that routes on it. `disabled` never sends it, for a proxy that refuses the key |
+| `requiresToolsWithToolHistory` | openai-completions | Sends `"tools": []` once the history carries tool calls or results and the request offers no tools. Needed by older LiteLLM proxies in front of Anthropic, which reject the missing key |
+| `requiresNonNullAssistantContent` | openai-completions | Sends `""` rather than no content when replaying an assistant message that only called tools, which some proxies require |
+| `supportsMidConvoEffort` | anthropic-messages | Sends reasoning level changes inside the conversation instead of at the top level, so changing the level keeps the prompt cache. Needs `supportsMidConvoSystemMessages` |
+| `supportsMidConvoToolChanges` | anthropic-messages | Offers tools a tool result loaded as `tool_addition` blocks on a system message, instead of references inside the result. Needs `supportsMidConvoSystemMessages` |
+| `allowedFallbackModels` | anthropic-messages | Up to three models Anthropic may retry a refused request on, each `{ "model": "..." }` (`provider` and `cost` are accepted and ignored). An empty list omits the field, which Anthropic requires for a model with no permitted targets |
+
 ## Discovery
 
 Discovery runs in the background and never blocks startup or fails the run:
@@ -197,6 +250,11 @@ Endpoint behavior worth knowing:
   hosted model's reasoning flag comes from
 - the `generic` flavor discovers only through the OpenAI list, and only when it
   opted in
+- the Vercel AI Gateway list is filtered to chat models that take tools, and
+  its ids are `provider/model` slugs
+- OpenCode's list names the protocol endpoint each model is served on, so an
+  opted-in probe fills a per-model `api` and `baseUrl` rather than one style
+  for the whole provider
 
 At startup ajent refreshes every provider quietly: models discovery adds show
 up as one notice (`discovered N more models`). The active pointer survives a

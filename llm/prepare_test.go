@@ -1546,6 +1546,98 @@ func TestLiftSystem(t *testing.T) {
 	})
 }
 
+func TestFoldSystem(t *testing.T) {
+	t.Parallel()
+
+	anthropic := Model{Provider: "p", ID: "m", Caps: Capabilities{Dialect: DialectAnthropic}}
+	responses := Model{Provider: "openai", ID: "gpt-5", Caps: Capabilities{
+		Dialect: DialectOpenAIResponses, SystemAsRole: true,
+	}}
+	later := []Message{
+		Text(RoleUser, "first"),
+		{Role: RoleSystem, Content: BlockList{TextBlock{Text: "rule a"}, TextBlock{Text: "rule b"}}},
+		Text(RoleAssistant, "reply"),
+		Text(RoleSystem, "rule c"),
+		Text(RoleUser, "second"),
+	}
+
+	t.Run("mid_conversation_folds_into_system", func(t *testing.T) {
+		req := Request{Model: anthropic, System: BlockList{TextBlock{Text: "be terse"}}, Messages: later}
+		out := foldSystem(req, anthropic.Caps, nil)
+		// existing System blocks, then the folded blocks in reading order
+		assert.Equal(t, BlockList{
+			TextBlock{Text: "be terse"}, TextBlock{Text: "rule a"}, TextBlock{Text: "rule b"}, TextBlock{Text: "rule c"},
+		}, out.System)
+		assert.Equal(t, []Message{Text(RoleUser, "first"), Text(RoleAssistant, "reply"), Text(RoleUser, "second")}, out.Messages)
+	})
+
+	t.Run("folds_into_leading_system_message", func(t *testing.T) {
+		// folding into a leading system message would put a later rule ahead of it
+		req := Request{Model: responses, System: BlockList{TextBlock{Text: "be terse"}},
+			Messages: append([]Message{Text(RoleSystem, "head")}, later...)}
+		out := foldSystem(req, responses.Caps, nil)
+		assert.Equal(t, BlockList{TextBlock{Text: "be terse"}}, out.System)
+		assert.Equal(t, BlockList{TextBlock{Text: "head"}, TextBlock{Text: "rule a"},
+			TextBlock{Text: "rule b"}, TextBlock{Text: "rule c"}}, out.Messages[0].Content)
+		assert.Equal(t, []Message{Text(RoleUser, "first"), Text(RoleAssistant, "reply"), Text(RoleUser, "second")}, out.Messages[1:])
+	})
+
+	t.Run("no_head_folds_into_system", func(t *testing.T) {
+		out := foldSystem(Request{Model: responses, Messages: later}, responses.Caps, nil)
+		assert.Equal(t, BlockList{TextBlock{Text: "rule a"}, TextBlock{Text: "rule b"}, TextBlock{Text: "rule c"}}, out.System)
+		assert.Len(t, out.Messages, 3)
+	})
+
+	t.Run("leading_run_folds_into_last", func(t *testing.T) {
+		req := Request{Model: responses, Messages: []Message{
+			Text(RoleSystem, "one"), Text(RoleSystem, "two"), Text(RoleUser, "q"), Text(RoleSystem, "three"),
+		}}
+		out := foldSystem(req, responses.Caps, nil)
+		assert.Nil(t, out.System)
+		assert.Equal(t, Text(RoleSystem, "one"), out.Messages[0])
+		assert.Equal(t, BlockList{TextBlock{Text: "two"}, TextBlock{Text: "three"}}, out.Messages[1].Content)
+		assert.Equal(t, []Message{Text(RoleUser, "q")}, out.Messages[2:])
+	})
+
+	t.Run("supported_keeps_in_place", func(t *testing.T) {
+		m := anthropic
+		m.Caps.SupportsMidConvoSystemMessages = true
+		req := Request{Model: m, Messages: later}
+		assert.Equal(t, req, foldSystem(req, m.Caps, nil))
+	})
+
+	t.Run("nothing_to_fold_returns_req", func(t *testing.T) {
+		for name, req := range map[string]Request{
+			"no_messages":  {Model: anthropic, System: BlockList{TextBlock{Text: "s"}}},
+			"head_only":    {Model: anthropic, Messages: []Message{Text(RoleSystem, "s"), Text(RoleUser, "q")}},
+			"user_history": {Model: anthropic, Messages: []Message{Text(RoleUser, "q"), Text(RoleAssistant, "a")}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				assert.Equal(t, req, foldSystem(req, anthropic.Caps, nil))
+			})
+		}
+	})
+
+	t.Run("prepare_twice_is_idempotent", func(t *testing.T) {
+		for _, m := range []Model{anthropic, responses} {
+			once := Prepare(Request{Model: m, Messages: slices.Clone(later)})
+			twice := Prepare(once)
+			assert.Equal(t, once.System, twice.System)
+			assert.Equal(t, once.Messages, twice.Messages, m.Caps.Dialect.String())
+		}
+	})
+
+	t.Run("caller_arrays_untouched", func(t *testing.T) {
+		system := BlockList{TextBlock{Text: "be terse"}}
+		msgs := append([]Message{Text(RoleSystem, "head")}, later...)
+		out := foldSystem(Request{Model: responses, System: system, Messages: msgs}, responses.Caps, nil)
+		out.Messages[0].Content[1] = TextBlock{Text: "written through?"}
+		assert.Equal(t, BlockList{TextBlock{Text: "be terse"}}, system)
+		assert.Equal(t, Text(RoleSystem, "head"), msgs[0])
+		assert.Len(t, msgs[2].Content, 2) // the folded-away message is intact too
+	})
+}
+
 func TestToolResultPlaceholderLadder(t *testing.T) {
 	t.Parallel()
 

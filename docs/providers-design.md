@@ -5,20 +5,21 @@ when changing it.
 
 ## What it is
 
-One streaming interface over five vendors (anthropic, openai, openrouter,
-llama.cpp and lm-studio), so nothing above `llm` knows which one is
-answering. Differences that cannot be normalised (reasoning encoding, cache
-control, tokenizer availability) are declared as *capabilities* rather than
-leaking upward as special cases.
+One streaming interface over four wire dialects (anthropic-messages, the two
+OpenAI dialects, and mistral's native conversations API), with vendor profiles
+over chat-completions for everyone else, so nothing above `llm` knows which
+one is answering. Differences that cannot be normalised (reasoning encoding,
+cache control, tokenizer availability) are declared as *capabilities* rather
+than leaking upward as special cases.
 
 No provider SDKs. HTTP, JSON and SSE are stdlib, the only third-party imports
 are `go-analyze/bulk` for collection helpers and `golang.org/x/image` for image
-downscaling (`image.go`). Five vendors with one SDK each is five
-dependency trees and five event models to normalise anyway, and four of the five
-speak either OpenAI-compatible JSON or Anthropic Messages JSON over SSE. The
-cost of that decision is owning schema drift, which is why every wire struct
-decodes into named fields with the unknown ones ignored, and why there are
-recorded response fixtures per provider.
+downscaling (`image.go`). One SDK per vendor is one dependency tree and one
+event model to normalise each, and nearly every vendor already speaks one of
+two shapes, OpenAI-compatible JSON or Anthropic Messages JSON, over SSE. The
+cost of that decision is owning schema drift, which is why every wire
+struct decodes into named fields with the unknown ones ignored, and why there
+are recorded response fixtures per provider.
 
 ## Layers
 
@@ -34,7 +35,7 @@ The provider pipeline is four packages with one-way dependencies:
   `llm` for that vocabulary, never the reverse: the content model stays free
   of configuration types.
 - **`llm/internal/wire`** owns everything per-request against a dialect: the HTTP
-  client and SSE decoding, the three adapters, stream pumping, discovery probing
+  client and SSE decoding, the four adapters, stream pumping, discovery probing
   and adapter construction (`NewAdapter`). It imports `llm` and `llm/config`, and
   is internal: nothing outside the module imports it, so its surface is free to
   move.
@@ -49,11 +50,15 @@ spellings (`ValueNone`, `AffinityOpenRouter`, the `Field*` names) rather than
 duplicating literals. Helpers with no consumer use stay unexported where their
 single caller is.
 
-The package keeps a shared chat-completions dialect: three of the five providers
-are a thin profile over `openaicompat.go` plus a discovery parser, so adding a
-sixth of that shape is small and self-contained. The flavor catalogue leans on
-that: a hosted provider with an env-var key on one of the three dialects is one
-`flavorDefaults` entry away from support, and the setup wizard lists them all.
+The package keeps a shared chat-completions dialect: most flavors
+are a thin profile over `openaicompat.go` plus a discovery parser, so adding
+another of that shape is small and self-contained. The flavor catalogue leans on
+that: a hosted provider with an env-var key on one of the four dialects is one
+`flavorDefaults` entry away from support, and the setup wizard lists the
+flavors with a model list (the regional variants stay reachable in models.json).
+Mistral's native conversations dialect sits beside it as its own adapter
+(`mistral.go`): the same scalar keys, but its own message chunks, thinking items
+and id rules.
 
 A compat profile (decorators, delta hooks, classifier, endpoint path) resolves
 from the **same detection the capabilities use**, before falling back to the
@@ -182,15 +187,19 @@ sent:
   field rather than a role (anthropic today): the leading run of `RoleSystem`
   messages moves into `Request.System`, existing blocks first, then the run in
   list order. Without it such a builder silently drops the prompt of every
-  consumer that keeps it at the head of history. The lift covers the head only:
-  no consumer produces a mid-conversation system message, and concatenating one
-  into the top field is a reorder nobody has validated against a model. A
-  system message that still reaches the anthropic builder (mid conversation, or
-  `supportsSystemRole` set on an anthropic model, a knob the dialect cannot
-  honour) fails naming the index and pointing at `Request.System`. The two
-  openai dialects keep their bodies: there a system message is an input item
-  while `Request.System` is top-level `instructions`, so a lift would not be
+  consumer that keeps it at the head of history. The lift covers the head only.
+  The two openai dialects keep their bodies: there a system message is an input
+  item while `Request.System` is top-level `instructions`, so a lift would not be
   wire-neutral.
+- **System fold**, the lift's companion on every dialect: unless the model sets
+  `supportsMidConvoSystemMessages`, every `RoleSystem` message past the head
+  folds into the leading prompt, so a later instruction is read rather than
+  lost. The fold lands in `Request.System` when nothing leads, otherwise in the
+  last leading one, preserving order. On anthropic this turns a hard failure
+  into a repair, since the dialect has no slot for a mid-conversation system
+  message, and one that still reaches its builder (`supportsSystemRole` set, a
+  knob the dialect cannot honour) fails naming the index and pointing at
+  `Request.System`.
 - **Image downgrade** when the model cannot read images: an image becomes a text
   placeholder instead of failing the request. Consecutive placeholders collapse
   to one, and every role downgrades the same way, so a transcript-resumed
@@ -238,9 +247,9 @@ sent:
   `/init` survey) produces. A `RequiresUserOpener` pass after `repairTurns`
   leads such a request with one constant synthetic user turn. Head-of-list is
   the whole condition: transcripts never hold system messages, the compat
-  builders emit theirs as the first wire message themselves, and the lift has
+  builders emit theirs as the first wire message themselves, the lift has
   already moved a leading one into `System` on the dialects that carry it as a
-  field.
+  field, and the fold has merged every later one into the leading prompt.
 - **User tail**, the opener's mirror: the same servers also reject a history
   ending on tool results, the shape every mid-turn request produces. A
   `RequiresUserTail` pass runs last and closes it with the same constant user
@@ -382,6 +391,13 @@ config era for that reason: the vendor name alone would collapse two models onto
 whichever adapter was built first, and a models.json re-read that edited a
 credential must build a fresh adapter rather than keep serving the stale one.
 
+A flavor that serves several dialects natively (opencode) carries a baseline
+per dialect, and the model's resolved dialect picks its baseline, so a Claude
+model under it gets thinking replay and cache breakpoints rather than the
+chat-completions quirks. A flavor whose models each sit on their own endpoint
+warns rather than fails when an entry leaves the endpoint to the provider
+default.
+
 Detection returns a sparse `Compat` (a zero one when no vendor family matches)
 and never sets `Reasoning`. Family matching (provider key and base URL) is
 case-insensitive: the name and host are normalized once up front, so new
@@ -450,11 +466,12 @@ backend's own default, so only `Off` is an explicit off.
 **Thinking formats** decide how reasoning is encoded and parsed, carried as
 `Capabilities.Thinking`. The canonical values are eleven (`openai`,
 `openrouter`, `deepseek`, `together`, `baseten`, `zai`, `qwen`, `chat-template`,
-`qwen-chat-template`, `string-thinking`, `ant-ling`) plus `none`, with two ajent
-extensions: `anthropic` (the Messages budget shape) and `think-tags` (no request
-parameter, and reasoning is parsed back out of content with inline tags). Response
-parsing for the tag formats uses `ThinkOpen` / `ThinkClose`. An unknown value in
-configuration warns rather than defaulting silently.
+`qwen-chat-template`, `string-thinking`, `ant-ling`) plus `none`, with three ajent
+extensions: `anthropic` (the Messages budget shape), `think-tags` (no request
+parameter, and reasoning is parsed back out of content with inline tags) and
+`mistral` (the `prompt_mode` key, for models that take no effort level).
+Response parsing for the tag formats uses `ThinkOpen` / `ThinkClose`. An unknown
+value in configuration warns rather than defaulting silently.
 
 **Reasoning replay round-trips to its source field.** On chat-completions
 ingest, the first non-empty of `reasoning_content` → `reasoning` →
@@ -467,7 +484,10 @@ surviving non-blank thinking block joins with `"\n"` and is written back under
 `Capabilities.ReasoningField` when set, else the first block's own `Field`. That
 resolves the reasoning replay field, which detection can remap per vendor,
 reproducing a hardcoded remap through configuration. A compat-dialect block with
-a non-empty `Field` is replayable regardless of policy.
+a non-empty `Field` is replayable regardless of policy. Mistral is the
+exception by shape rather than rule: its thinking arrives as typed content
+items and replays as the same chunk, so the text itself is the token a block
+must carry.
 
 **Tool-result images split out on chat-completions.** When the model accepts
 images and its body is built by the shared chat-completions builder
@@ -558,7 +578,8 @@ keeps the later entry so `provider/id` still resolves, and bare-id resolution
 reports the pair as ambiguous.
 
 **The merge rule:** when a provider declares models, that list *is* the list for
-that provider. Discovery may fill fields the declaration left unset but never
+that provider. Discovery may fill fields the declaration left unset
+(per-model `api` and `baseUrl` included) and never
 adds or removes an entry, unless the provider opts into additions with
 `discoverAdd`. An addition is deliberately narrower than discovery's full
 result: "loaded" takes only what the server reports as serving right now and
@@ -601,7 +622,11 @@ reasoning support in its baseline (see Capabilities). The local endpoints report
 the context length the model was *loaded* with, which nothing else can know, and
 whether a model is serving right now, which `discoverAdd: "loaded"` keys off. A
 flavor's native endpoint is tried first and the standard chat-completions list
-backs it up. The discovery path resolves against the base URL, collapsing a
+backs it up. Two gateway lists ride that standard endpoint with their own
+parsers: the Vercel AI Gateway's (tool-capable chat models, `provider/model`
+slug ids) and OpenCode's, whose entries name the protocol each model is served
+on, so the parser records the recommended one ajent speaks as `api` and
+`baseUrl`. The discovery path resolves against the base URL, collapsing a
 `/v1` prefix the base already carries, while the native local endpoints anchor
 at the server root. Endpoint walking and response parsing are wire surface
 (`wire.ProbeFlavor`, `wire.ProbeAny`): the registry owns opt-in, freshness and
@@ -742,20 +767,29 @@ block that can carry one, skipping a trailing thinking-family block. The API
 allows four, and the code will not emit more. Models declaring
 `supportsLongCacheRetention` get the extended `ttl` tier.
 
-OpenAI and openrouter cache automatically and report it through
+OpenAI, openrouter and Mistral cache automatically and report it through
 `Usage.CacheRead`. With `CachePolicy` and a session id, models accepting it get
-`prompt_cache_key` (clamped to 64 chars) for cache routing: default on
-api.openai.com, `supportsExplicitPromptCacheMode` opts in elsewhere. Local
-providers reuse their own KV cache and need nothing sent, beyond llama.cpp's
-`cache_prompt` and `preserve_thinking`, which keeps the template from dropping
-reasoning on turns without tool calls.
+`prompt_cache_key` (clamped to 64 chars) for cache routing: the openai
+dialects through the `promptCacheKeyMode` tri-state whose default defers to
+the flavor, Mistral through its flavor's explicit-prompt-cache gate (the modes
+are documented in `docs/features/models.md`). Local providers reuse their own
+KV cache and need nothing sent, beyond llama.cpp's `cache_prompt` and
+`preserve_thinking`, which keeps the template from dropping reasoning on turns
+without tool calls.
 
 ## Provider notes
+
+Per-vendor behavior the shared layer cannot absorb. The knobs and their wire
+shapes are documented in the models-file reference (`docs/features/models.md`),
+so these notes hold only what each vendor forces on the adapter design.
 
 ### anthropic
 
 - System is a top-level field, not a message (`Prepare` lifts and enforces
-  this, see Normalization).
+  this, see Normalization). The API accepts a content-carrying system message
+  only after a user turn and before an assistant one, so when
+  `supportsMidConvoSystemMessages` keeps one mid-conversation, the builder
+  holds it until the user run it sits in has ended.
 - Tool results ride on **user** messages, never a tool role, and consecutive
   same-role messages must be merged.
 - Temperature must be dropped when thinking is enabled: silently, never an
@@ -778,6 +812,10 @@ reasoning on turns without tool calls.
   responses dialect: a reply cut off by the window is output-side truncation,
   not a refusal-class stop. It must not land on `StopIncomplete`, which the
   kernel reports as an error, since the reply may simply be complete.
+- `supportsMidConvoEffort` turns thinking adaptive: a fixed effort marker
+  would land before preserved thinking and invalidate it.
+- A `cache_control` marker never lands on a `defer_loading` tool definition: the
+  breakpoint meant for the last tool goes to the last immediate one instead.
 
 ### openai
 
@@ -811,6 +849,9 @@ reasoning on turns without tool calls.
   `tool_search_call`/`tool_search_output` pair with `defer_loading` tools when
   search is capable. Dedup is per request build, so a name loaded earlier in the
   same request is not re-emitted.
+- With `supportsMidConvoSystemMessages`, a mid-conversation system message
+  stays its own system/developer item (responses) or message (completions)
+  instead of folding into the leading prompt (see Normalization).
 
 ### openrouter
 
@@ -818,6 +859,30 @@ reasoning on turns without tool calls.
 - `reasoning_details` must be echoed back verbatim or a model routed to
   anthropic loses its signatures.
 - Pricing fields in the discovery response are dropped.
+
+### mistral
+
+- The native `mistral-conversations` dialect posts to `/v1/chat/completions`
+  with Mistral's own scalar keys and never `stream_options`: usage rides the
+  final chunk unasked.
+- GLM models send empty string deltas around thinking items. An empty delta
+  opens no block, so one thinking block replays as one chunk, the shape
+  Mistral accepts (it rejects thinking split by empty deltas).
+- Tool call ids are exactly nine alphanumerics, so every id on the wire, call
+  and result alike, goes through one per-request map: a fitting id passes
+  through, anything else hashes deterministically to one, so the pair stays
+  paired whatever the transcript recorded. A stream that spells an absent id
+  as the literal `null` reads as no id.
+- Mistral's prompt cache lives on individual inference pods, so the adapter
+  sends an `x-affinity` header with the session id under the same
+  explicit-prompt-cache gate that carries `prompt_cache_key`, never over a
+  value the model or request headers already carry.
+- Mistral models reject mid-conversation system messages, so the builder
+  renders the prompt and any leading system messages as one leading system
+  message (see Normalization).
+- A `finish_reason` of `error` ends the turn as an error with whatever
+  streamed kept. Errors read the flat `message`/`type`/`code` body, a bare
+  `detail`, or the OpenAI-nested shape a proxy wraps.
 
 ### llama.cpp
 
@@ -919,7 +984,9 @@ and `Recoverable` reports false because re-requesting cannot fix it.
 **14. A `Provider` is safe for concurrent `Stream` calls.** So are
 `registry.Client`'s methods and `Providers.ProviderFor`. A `Stream` itself is
 not safe for concurrent use: `Next` and `Err` belong to the draining
-goroutine, and `Close` is the only method safe from another.
+goroutine, and `Close` is the only method safe from another. A provider owns
+no conversation state across requests: each carries its whole history, so the
+only cross-request state is endpoint-refusal latches, which are atomic.
 
 ## Testing
 
@@ -937,7 +1004,8 @@ ordered against the read with no polling.
 `testdata/contract/` holds each dialect's encoding of the *same* logical
 exchange, and every scenario asserts the normalised outcome (accumulated text,
 thinking, tool name and decoded arguments, stop reason, input, output and
-reasoning tokens) is identical across anthropic, responses and chat-completions.
+reasoning tokens) is identical across anthropic, responses, chat-completions
+and mistral-conversations.
 
 Two things are deliberately **not** compared, because they differ by design and
 comparing them would encode a false contract: **event ordering** (anthropic
@@ -998,7 +1066,8 @@ Adding a provider that speaks chat-completions:
    handled there and need no flavor at all.
 2. If it still needs its own defaults, add a `Flavor` and an entry in
    `flavorDefaults`: base URL, dialect, key variable, capabilities. No models.
-   Share `chatCaps()` / `anthropicCaps()` unless the family genuinely diverges.
+   Share `chatCaps()` / `responsesCaps()` / `anthropicCaps()` unless the family
+   genuinely diverges.
 3. If it needs request fields nobody else sends, write a `decorate` hook. If it
    needs response fields nobody else reads, write an `extra` hook. Needing a
    third hook is the signal that the thing belongs in the shared layer.
@@ -1018,6 +1087,12 @@ account credentials, per-model gateways) stays configuration-only: no flavor,
 no wizard row, since `models.json` cannot express it.
 
 A genuinely new **dialect** is a new `Dialect`, a `*_wire.go`, an adapter
-implementing `Provider`, and a case in `factory.go`. It also adds a row to
-`contractDialects` and a `testdata/contract/<dir>` beside the others, and a dialect
-that is not in the parity matrix is not known to agree with the rest.
+implementing `Provider`, and a case in `NewAdapter` (`newprovider.go`). It also
+adds a row to `contractDialects` and a `testdata/contract/<dir>` beside the
+others, and a dialect that is not in the parity matrix is not known to agree
+with the rest. Reach for one only when a profile cannot carry the difference:
+request keys, delta fields and error shapes fit `decorate`, `extra` and
+`classify`, while a different message or delta shape, or an id rule that must
+hold on every replay, reaches the shared parser the way `mistral.go` does. Its
+stream reuses the compat region tracker (`compatState`) and tool accumulator
+rather than forking them.

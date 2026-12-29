@@ -87,6 +87,10 @@ func (c *Compat) clone() *Compat {
 	}
 	out := *c
 	out.ThinkTags = slices.Clone(c.ThinkTags)
+	out.AllowedFallbackModels = slices.Clone(c.AllowedFallbackModels)
+	for i, f := range out.AllowedFallbackModels {
+		out.AllowedFallbackModels[i].Cost = slices.Clone(f.Cost)
+	}
 	out.ChatTemplateKwargs = cloneRawMap(c.ChatTemplateKwargs)
 	out.ChatTemplateArgs = cloneRawMap(c.ChatTemplateArgs)
 	out.OpenRouterRouting = slices.Clone(c.OpenRouterRouting)

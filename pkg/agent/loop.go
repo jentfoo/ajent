@@ -179,10 +179,10 @@ func (a *Agent) runTurn(ctx context.Context, head Input, leads []Input) error {
 
 	sink := a.sink
 	// mirror the enabled set into state so the transcript records what this turn
-	// could call and resume can restore it. The loop reads the set only through
-	// snapshots, never live.
+	// could call and resume can restore it. The steps after resolve only through
+	// snapshots
 	if ts := a.opts.Tools; ts != nil {
-		a.state.Tools = ts.Snapshot().Names()
+		a.state.Tools = ts.Names()
 	} else {
 		a.state.Tools = nil
 	}
@@ -240,22 +240,19 @@ func (a *Agent) loopOptions(sink Sink, open *openBlocks, prog *toolProgress,
 		MaxConcurrency: runtime.NumCPU(),
 		Sleep:          a.retrySleep,
 	}
-	// step is the snapshot the current step resolves through. Tools sets it on the
-	// turn goroutine before the kernel calls Serialize or OnDispatch, so every read
-	// a step makes sees the one set its handlers came from.
+	// step is the snapshot the current step resolves through, set on the turn
+	// goroutine before the kernel calls Serialize or OnDispatch
 	var step ToolSet
 	if a.opts.Tools != nil {
 		// one snapshot per step: a reshape landing mid-turn (an MCP re-scan, /tools)
-		// never advertises a name this step cannot answer. A tool that leaves after
-		// the read still executes through its captured handler; the next step
-		// resolves the live set again.
+		// never advertises a name this step cannot answer, and a left tool still runs
 		opts.Tools = func(context.Context) []loop.Tool {
 			step = a.opts.Tools.Snapshot()
 			return LoopTools(step, sink, dones)
 		}
 		opts.OnDispatch = func(_ context.Context, s loop.Schedule) {
 			// every call that will race paints its header here, in message order and
-			// before any launch; serial calls paint at execution time inside the Handler
+			// before any launch. Serial calls paint at execution time inside the Handler
 			for i := 0; i < s.Len(); i++ {
 				if s.Concurrent(i) {
 					paintHeader(step, sink, s.Call(i), dones)

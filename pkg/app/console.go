@@ -362,7 +362,7 @@ func (c *uiConsole) reapplyResolved(key string) {
 // unresolvable default keeps the running model.
 func (c *uiConsole) reapplyModel() {
 	key := c.set.Settings().Model
-	if key == "" || key == c.st.Model.Key() {
+	if key == "" || key == c.Model().Key() {
 		return
 	}
 	m, err := c.reg.Resolve(key)
@@ -378,7 +378,7 @@ func (c *uiConsole) reapplyModel() {
 // reapplyReasoning rebuilds the live reasoning config from the resolved settings,
 // mirroring what a fresh start derives.
 func (c *uiConsole) reapplyReasoning() {
-	rc := reasoningFor(c.set.Settings().Reasoning, c.st.Model)
+	rc := reasoningFor(c.set.Settings().Reasoning, c.Model())
 	hide := c.set.Settings().Reasoning.Hide
 	c.queueState("reasoning", func() {
 		c.st.Reasoning = rc
@@ -425,7 +425,7 @@ func (c *uiConsole) applyCompactThreshold(value any) {
 func (c *uiConsole) SetModel(m llm.Model) {
 	// picking the already-active model is a no-op: nothing to rebase, record or
 	// announce, so a stray /model does not spam the history with an unchanged line.
-	if c.st != nil && m.Key() == c.st.Model.Key() {
+	if c.st != nil && m.Key() == c.Model().Key() {
 		return
 	}
 	c.queueState("model "+m.Key(), func() {

@@ -149,9 +149,9 @@ Nothing about
 a change is recorded until it applies. `/copy` reads through `SettledMessages`,
 the one read seam over that same state lane: the live transcript at rest, or
 the copy the last turn end settled while one streams, so a partial turn is
-never copied. Command handlers never hold the state pointer: `Model`,
-`Reasoning` and `Usage` are copies taken under the state lane, so a dialog
-reading them cannot race a control verb writing them.
+never copied. Command handlers never hold the state pointer: the copies are
+taken under the state lane, so a dialog reading them cannot race a control
+verb writing them.
 The permissions-mode row applies its parsed mode to the live barrier for this
 run only and records no `setting_change`, so every start uses the resolved
 config default.

@@ -672,9 +672,8 @@ Per turn the loop:
 
 1. Mirrors the enabled names into state from one snapshot, so the transcript
    records what the turn could call and a later resume can restore the same set.
-2. Takes one snapshot per step and builds the step's handlers from it, so the
-   kernel never advertises a name the step cannot answer (per-step resolution,
-   see `agent-loop-design.md`).
+2. Takes one snapshot per step and builds the step's handlers from it
+   (per-step resolution, see `agent-loop-design.md`).
 3. Dispatches tool calls: parallel when the model supports it and every call is
    `ModeParallel`, serial otherwise. Results are appended in call order.
 4. Runs each call through the guard chain and any asker inside `Execute`, and

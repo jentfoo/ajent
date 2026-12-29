@@ -40,7 +40,13 @@
             "forceAdaptiveThinking": true,
             "allowEmptySignature": true,
             "supportsStrictTools": true,
-            "supportsToolReferences": true
+            "supportsToolReferences": true,
+            "supportsMidConvoSystemMessages": true,
+            "supportsMidConvoEffort": true,
+            "supportsMidConvoToolChanges": true,
+            "allowedFallbackModels": [
+              { "provider": "anthropic", "model": "claude-sonnet-4-5", "cost": { "input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75 } }
+            ]
           }
         }
       ]
@@ -69,7 +75,11 @@
         "sessionAffinityFormat": "openai-nosession",
         "thinkingTokenBudgetField": "thinking_budget",
         "supportsThinkingTokenBudget": false,
-        "vercelGatewayRouting": { "only": ["fireworks"], "order": ["fireworks", "novita"] }
+        "vercelGatewayRouting": { "only": ["fireworks"], "order": ["fireworks", "novita"] },
+        "requiresNonNullAssistantContent": true,
+        "requiresToolsWithToolHistory": true,
+        "supportsMidConvoSystemMessages": true,
+        "promptCacheKeyMode": "enabled"
       },
       "models": [{ "id": "deepseek-v4-flash" }]
     },

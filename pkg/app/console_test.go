@@ -448,8 +448,7 @@ func TestUIConsoleStateReads(t *testing.T) {
 		assert.Equal(t, llm.LevelHigh, c.Reasoning().Level)
 	})
 
-	// a live drain keeps the write queued, so the read stays at the last landed
-	// value until the pump flushes it
+	// a live drain keeps the write queued until the pump flushes it
 	t.Run("queued_write_stays_unread", func(t *testing.T) {
 		before := c.Reasoning()
 		q.offer(agent.Input{Text: "run"}, "run", 0) // marks draining, like the pump

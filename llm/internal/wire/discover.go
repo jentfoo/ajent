@@ -87,7 +87,7 @@ type discoverySpec struct {
 
 var (
 	// the standard list relative to a base already ending in the API prefix, so
-	// /v1/models collapses onto /models; each parser reads what its gateway lists
+	// /v1/models collapses onto /models. Each parser reads what its gateway lists
 	openAIListSpec        = openAIList(parseOpenAIModels)
 	vercelGatewayListSpec = openAIList(parseVercelGatewayModels)
 	openCodeListSpec      = openAIList(parseOpenCodeModels)

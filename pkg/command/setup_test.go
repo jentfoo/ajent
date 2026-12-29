@@ -261,8 +261,8 @@ func TestProviderSetup(t *testing.T) {
 	})
 
 	t.Run("opencode_row_probes_and_opts_in", func(t *testing.T) {
-		// the flavor's list is opt-in, so the wizard's probe is the opt-in and
-		// the written entry keeps discovering on later starts
+		// the flavor's list is opt-in; the wizard's probe opts in, the entry keeps
+		// discovering on later starts
 		c := newFakeConsole(t)
 		probed := stubProbe(t, stub, nil)
 		st := stubFiles(t, config.ModelsFile{})
@@ -413,7 +413,6 @@ func TestProviderSetupChoices(t *testing.T) {
 
 	t.Run("hosted_rows_name_a_flavor", func(t *testing.T) {
 		// a row without a flavor fails the key prompt, so the menu cannot drift
-		// from the catalogue
 		for _, ch := range providerSetupChoices {
 			if ch.name == customProviderName {
 				continue

@@ -524,8 +524,7 @@ func TestMergeModels(t *testing.T) {
 func TestEnrichModel(t *testing.T) {
 	t.Parallel()
 
-	// the merge rule at the field level: discovery fills what a declaration left
-	// unset and never touches what it set
+	// discovery fills what a declaration left unset and never touches what it set
 	discovered := config.ModelConfig{
 		ID: "m", Name: "Discovered", API: llm.DialectOpenAIResponses, BaseURL: "https://h/openai/v1",
 		ContextWindow: ptr(200000),

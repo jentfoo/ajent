@@ -603,6 +603,25 @@ func TestBuildResponsesBody(t *testing.T) {
 		assert.NotContains(t, string(body), "prompt_cache_key")
 	})
 
+	t.Run("prompt_cache_key_mode_decides", func(t *testing.T) {
+		// the openai flavor defaults the key on, so the mode has to override both ways
+		cached := func(t *testing.T, mode llm.PromptCacheKeyMode, capable bool) bool {
+			t.Helper()
+			req := baseReq()
+			req.SessionID = t.Name()
+			req.Cache = llm.CachePolicy{Enabled: true}
+			req.Model.Caps.PromptCacheKeyMode = mode
+			req.Model.Caps.SupportsExplicitPromptCache = capable
+			body, err := buildResponsesBody(req)
+			require.NoError(t, err)
+			return strings.Contains(string(body), `"prompt_cache_key"`)
+		}
+		assert.False(t, cached(t, llm.PromptCacheKeyDisabled, true))
+		assert.True(t, cached(t, llm.PromptCacheKeyEnabled, false))
+		assert.True(t, cached(t, llm.PromptCacheKeyAuto, true))
+		assert.False(t, cached(t, llm.PromptCacheKeyAuto, false))
+	})
+
 	t.Run("assistant_text_uses_the_output_type", func(t *testing.T) {
 		req := baseReq()
 		req.Messages = []llm.Message{llm.Text(llm.RoleUser, "q"), llm.Text(llm.RoleAssistant, "a")}
@@ -830,7 +849,8 @@ func TestBuildResponsesBody(t *testing.T) {
 		assert.Equal(t, "(tool image omitted: model does not support images)", result["output"])
 	})
 
-	t.Run("mid_conversation_system_becomes_developer", func(t *testing.T) {
+	t.Run("mid_conversation_system_folds", func(t *testing.T) {
+		// without the opt-in, Prepare folds the instruction into the leading prompt
 		req := baseReq()
 		req.Messages = []llm.Message{
 			llm.Text(llm.RoleUser, "hi"),
@@ -840,6 +860,24 @@ func TestBuildResponsesBody(t *testing.T) {
 		body, err := buildResponsesBody(req)
 		require.NoError(t, err)
 
+		assert.Equal(t, "be terse\nstay on topic", decode(t, body)["instructions"])
+		input := decode(t, body)["input"].([]any)
+		require.Len(t, input, 1)
+		assert.Equal(t, "user", input[0].(map[string]any)["role"])
+	})
+
+	t.Run("mid_conversation_system_becomes_developer", func(t *testing.T) {
+		req := baseReq()
+		req.Model.Caps.SupportsMidConvoSystemMessages = true
+		req.Messages = []llm.Message{
+			llm.Text(llm.RoleUser, "hi"),
+			{Role: llm.RoleSystem, Content: llm.BlockList{llm.TextBlock{Text: "stay on topic"}}},
+		}
+
+		body, err := buildResponsesBody(req)
+		require.NoError(t, err)
+
+		assert.Equal(t, "be terse", decode(t, body)["instructions"])
 		input := decode(t, body)["input"].([]any)
 		sys := input[len(input)-1].(map[string]any)
 		assert.Equal(t, "message", sys["type"])

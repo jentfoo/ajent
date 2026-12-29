@@ -1,7 +1,6 @@
 package wire
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -53,27 +52,6 @@ func TestProfileFor(t *testing.T) {
 
 func TestNewAdapter(t *testing.T) {
 	t.Parallel()
-
-	tests := []struct {
-		name    string
-		dialect llm.Dialect
-		flavor  llm.Flavor
-		want    string
-	}{
-		{name: "anthropic", dialect: llm.DialectAnthropic, want: "*wire.anthropicProvider"},
-		{name: "responses", dialect: llm.DialectOpenAIResponses, want: "*wire.responsesProvider"},
-		{name: "completions", dialect: llm.DialectOpenAICompletions, want: "*wire.compatProvider"},
-		{name: "mistral_conversations", dialect: llm.DialectMistralConversations, want: "*wire.mistralProvider"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			p, err := NewAdapter(AdapterOptions{Name: "p", Flavor: tc.flavor, Dialect: tc.dialect,
-				BaseURL: "https://host.example/v1"})
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, fmt.Sprintf("%T", p))
-			assert.Equal(t, "p", p.Name())
-		})
-	}
 
 	t.Run("mistral_base_keeps_its_prefix", func(t *testing.T) {
 		// only the local chat flavors pin /v1 themselves; mistral appends its

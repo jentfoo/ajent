@@ -61,10 +61,10 @@ cumulative: each run seeds its result from the prior plan and recomputes over
 the region actually in context. A summary-only prior is first resolved to an
 explicit `FirstKeptEntryID`, because carrying it into a newer entry would re-cut
 at the new entry's own position and drop everything between the two.
-The summariser merges the newest checkpoint's summary, resolved the same way:
-if that checkpoint is damaged the whole unreduced span is folded with nothing
-merged, and no older summary is substituted, since it would describe a subset
-of that span.
+The summariser merges the newest checkpoint's summary, resolved to an explicit
+id like a summary-only prior: if that checkpoint is damaged the whole
+unreduced span is folded with nothing merged, and no older summary is
+substituted, since it would describe a subset of that span.
 Replaying those older plans is a session invariant, exercised through the one
 assembly function below.
 

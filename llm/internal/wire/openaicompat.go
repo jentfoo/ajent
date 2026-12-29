@@ -47,6 +47,13 @@ type compatProvider struct {
 // re-offered by a system tool message at each load point.
 const deferredToolsKimi = "kimi"
 
+// inPlaceToolAdditions reports whether tools a result loads are re-offered on a
+// system message at the load point, keeping the top level list the immediate
+// set. Kimi's protocol by name, the only spelling: the knob duplicates it.
+func inPlaceToolAdditions(caps llm.Capabilities) bool {
+	return caps.DeferredTools == deferredToolsKimi
+}
+
 // Name returns the provider name.
 func (p *compatProvider) Name() string { return p.profile.name }
 
@@ -202,7 +209,7 @@ func buildCompatBody(req llm.Request, profile compatProfile) ([]byte, error) {
 	if req.Temperature != nil && caps.Temperature {
 		body.Temperature = req.Temperature
 	}
-	loaded := kimiLoadedTools(req, caps)
+	loaded := inPlaceTools(req, caps)
 	if len(loaded) > 0 {
 		body.Tools = &loaded
 		if caps.ToolChoice {
@@ -214,9 +221,9 @@ func buildCompatBody(req llm.Request, profile compatProfile) ([]byte, error) {
 		if caps.ZaiToolStream {
 			body.ToolStream = ptrOf(true)
 		}
-	} else if len(req.Tools) > 0 && hasToolHistory(req.Messages) {
-		// every offered tool was loaded by a reference, so the key stays present with
-		// an empty list for endpoints that require it once tool calls exist
+	} else if hasToolHistory(req.Messages) && (len(req.Tools) > 0 || caps.RequiresToolsWithToolHistory) {
+		// endpoints needing the key once tool calls exist reject its absence, and
+		// requiresToolsWithToolHistory extends that to a request offering no tools
 		body.Tools = &[]compatTool{}
 	}
 	applyThinking(&body, req)
@@ -229,7 +236,7 @@ func buildCompatBody(req llm.Request, profile compatProfile) ([]byte, error) {
 	if profile.decorate != nil {
 		profile.decorate(&body, req)
 	}
-	if req.Cache.Enabled && req.SessionID != "" && caps.SupportsExplicitPromptCache {
+	if req.Cache.Enabled && req.SessionID != "" && caps.PromptCacheKeyWanted() {
 		body.PromptCacheKey = clampPromptCacheKey(req.SessionID)
 	}
 	// configured and per-request extra keys win over everything, including our
@@ -260,13 +267,13 @@ func applyVercelGateway(body *compatRequest, raw json.RawMessage) {
 	body.ProviderOptions = map[string]any{"gateway": g}
 }
 
-// kimiLoadedTools returns the top level tool list, dropping tools a result
-// loaded when kimi mode is on. Non-kimi models return it unchanged.
-func kimiLoadedTools(req llm.Request, caps llm.Capabilities) []compatTool {
-	if caps.DeferredTools != deferredToolsKimi {
+// inPlaceTools returns the top level tool list, dropping tools a result loaded
+// when additions ride in place. Other models return it unchanged.
+func inPlaceTools(req llm.Request, caps llm.Capabilities) []compatTool {
+	if !inPlaceToolAdditions(caps) {
 		return compatTools(req.Tools, caps.SupportsStrict)
 	}
-	deferred := bulk.SliceToSet(kimiLoadedNames(req.Messages))
+	deferred := bulk.SliceToSet(inPlaceLoadedNames(req.Messages))
 	tools := bulk.SliceFilter(func(t llm.ToolSchema) bool {
 		_, ok := deferred[t.Name]
 		return !ok
@@ -274,10 +281,10 @@ func kimiLoadedTools(req llm.Request, caps llm.Capabilities) []compatTool {
 	return compatTools(tools, caps.SupportsStrict)
 }
 
-// kimiLoadedNames returns every tool a result loaded in transcript order,
+// inPlaceLoadedNames returns every tool a result loaded in transcript order,
 // deduplicated. Names absent from the offered set are not filtered here, since
 // the load point builder skips them.
-func kimiLoadedNames(msgs []llm.Message) []string {
+func inPlaceLoadedNames(msgs []llm.Message) []string {
 	var out []string
 	seen := make(map[string]struct{})
 	for _, m := range msgs {
@@ -316,8 +323,8 @@ func compatMessages(req llm.Request, caps llm.Capabilities) ([]compatMessage, er
 	out := make([]compatMessage, 0, len(msgs)+1)
 	// whether reasoning is on for this turn, which gates the empty replay field
 	on := reasoningOn(req.Model, req.Reasoning.Level)
-	var byName map[string]llm.ToolSchema // kimi load-point lookup
-	if caps.DeferredTools == deferredToolsKimi {
+	var byName map[string]llm.ToolSchema // load-point lookup
+	if inPlaceToolAdditions(caps) {
 		byName = bulk.SliceToIndexBy(func(t llm.ToolSchema) string { return t.Name }, req.Tools)
 	}
 
@@ -335,7 +342,7 @@ func compatMessages(req llm.Request, caps llm.Capabilities) ([]compatMessage, er
 		}
 		out = append(out, converted...)
 		if byName != nil {
-			if load, ok := kimiLoadPoint(m, byName, caps); ok {
+			if load, ok := inPlaceLoadPoint(m, byName, caps); ok {
 				out = append(out, load)
 			}
 		}
@@ -343,10 +350,10 @@ func compatMessages(req llm.Request, caps llm.Capabilities) ([]compatMessage, er
 	return out, nil
 }
 
-// kimiLoadPoint renders the system message re-offering the tools a result batch
+// inPlaceLoadPoint renders the system message re-offering the tools a result batch
 // loaded, reported ok when at least one offered tool was loaded. The message
-// carries tools and no content, which is the shape Kimi accepts.
-func kimiLoadPoint(m llm.Message, byName map[string]llm.ToolSchema, caps llm.Capabilities) (compatMessage, bool) {
+// carries tools and no content, the shape Kimi accepts.
+func inPlaceLoadPoint(m llm.Message, byName map[string]llm.ToolSchema, caps llm.Capabilities) (compatMessage, bool) {
 	var tools []llm.ToolSchema
 	seen := make(map[string]struct{})
 	for _, b := range m.Content {
@@ -438,6 +445,10 @@ func compatMessageFor(m llm.Message, caps llm.Capabilities, on bool) ([]compatMe
 				msg.reasoningField = "reasoning_content"
 			}
 		}
+	}
+	// some proxies in front of anthropic reject omitted content on a tool-call-only replay
+	if msg.Content == nil && len(msg.ToolCalls) > 0 && caps.RequiresNonNullAssistantContent {
+		msg.Content = ""
 	}
 	// skip messages with neither content nor tool calls, which providers reject,
 	// unless a bridging assistant placeholder must be emitted as explicit empty text.

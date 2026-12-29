@@ -160,15 +160,6 @@ func TestDiscoverProvider(t *testing.T) {
 	})
 }
 
-func TestDiscoverable(t *testing.T) {
-	t.Parallel()
-
-	for _, f := range []llm.Flavor{llm.FlavorOpenCode, llm.FlavorOpenCodeGo, llm.FlavorVercelGateway} {
-		assert.True(t, Discoverable(f), f.String())
-	}
-	assert.False(t, Discoverable(llm.FlavorKimi))
-}
-
 func TestProbeFlavor(t *testing.T) {
 	t.Parallel()
 

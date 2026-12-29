@@ -209,8 +209,7 @@ func TestCompactorPlansFromLiveHeadAfterRewind(t *testing.T) {
 func TestCompactorWarnsBrokenChain(t *testing.T) {
 	t.Parallel()
 
-	// compacted as found, with one warning naming the break: the plan and the
-	// rebuild after it read the same chain
+	// compacted as found, with one warning naming the break
 	model := llm.Model{Provider: "test", ID: "m", ContextWindow: 8000, MaxOutput: 1000}
 	sp := &llm.ScriptedProvider{Turns: []llm.ScriptedTurn{
 		{Events: textStream(fullSummary)},

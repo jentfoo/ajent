@@ -55,6 +55,9 @@ type Message struct {
 	// provider. Values must be JSON-serialisable; decoding yields what
 	// encoding/json produces (numbers as float64).
 	Meta map[string]any `json:"meta,omitempty"`
+	// Effort is the provider effort a reply ran at. Set by adapters whose dialect
+	// replays effort changes in the conversation, read by those adapters alone.
+	Effort string `json:"effort,omitempty"`
 
 	// Origin is the model that produced this message, never serialized. Prepare
 	// treats a mismatching Origin as foreign history. Set it per message on

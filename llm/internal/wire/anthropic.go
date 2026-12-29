@@ -28,6 +28,14 @@ const (
 	betaFineGrainedTools = "fine-grained-tool-streaming-2025-05-14"
 	// betaTools2025 enables message tool references for defer_loading tools.
 	betaTools2025 = "tools-2025-05-19"
+	// betaInlineTools enables tool_addition blocks on system messages.
+	betaInlineTools = "inline-tools-2026-09-15"
+	// betaServerFallback enables the fallbacks request field.
+	betaServerFallback = "server-side-fallback-2026-07-01"
+	// betaMidConvoOutputConfig enables effort markers on system messages, and
+	// betaThinkingBinding adds the prefix mismatch behavior they rely on.
+	betaMidConvoOutputConfig = "mid-conversation-output-config-2026-07-01"
+	betaThinkingBinding      = "thinking-binding-controls-2026-08-01"
 	// maxCacheBreakpoints is the API limit on cache_control markers.
 	maxCacheBreakpoints = 4
 	// longCacheTTL is the extended retention tier, for models that offer it.
@@ -90,47 +98,72 @@ func (p *anthropicProvider) Name() string { return p.name }
 
 // Stream sends a request and returns its normalized event stream.
 func (p *anthropicProvider) Stream(ctx context.Context, req llm.Request) (llm.Stream, error) {
-	body, err := buildAnthropicBody(req)
+	body, opts, err := buildAnthropicRequest(req)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := p.client.do(ctx, httpReq{
-		method: http.MethodPost, path: "/v1/messages", body: body,
-		headers: anthropicHeaders(req), classify: anthropicClassifier(p.name),
+	resp, err := p.send(ctx, req, body, opts)
+	if err != nil {
+		return nil, err
+	}
+	return newAnthropicStream(ctx, resp, opts, p.name, p.client.log), nil
+}
+
+// send posts one Messages API request.
+func (p *anthropicProvider) send(ctx context.Context, req llm.Request, body antRequest, opts antMsgOptions) (*http.Response, error) {
+	betas := anthropicBetas(req, opts)
+	payload, err := marshalAnthropic(body, req)
+	if err != nil {
+		return nil, err
+	}
+	return p.client.do(ctx, httpReq{
+		method: http.MethodPost, path: "/v1/messages", body: payload,
+		headers: anthropicHeaders(req, betas), classify: anthropicClassifier(p.name),
 		retry: boundRetry(req.Retry),
 	})
-	if err != nil {
-		return nil, err
-	}
-	return newAnthropicStream(ctx, resp, p.name, p.client.log), nil
+}
+
+// marshalAnthropic renders a request body with the extra keys folded over it.
+func marshalAnthropic(body antRequest, req llm.Request) ([]byte, error) {
+	return marshalMerged(body, anthropicExtra(req))
 }
 
 // CountTokens returns the exact input token count from the provider. It costs a
 // network round trip per call, so callers use it on demand rather than per keystroke.
 func (p *anthropicProvider) CountTokens(ctx context.Context, req llm.Request) (int, error) {
-	body, err := buildAnthropicBody(req)
+	body, opts, err := buildAnthropicRequest(req)
 	if err != nil {
 		return 0, err
 	}
-	// count_tokens rejects the streaming, sampling and extra-body fields
-	var trimmed map[string]json.RawMessage
-	if err = json.Unmarshal(body, &trimmed); err != nil {
+	// the count is over the whole conversation. count_tokens rejects the streaming,
+	// sampling, effort and fallback fields: top level keys drop, and every effort
+	// marker loses its output_config
+	for i := range body.Messages {
+		body.Messages[i].OutputConfig = nil
+	}
+	body.OutputConfig, body.Fallbacks = nil, nil
+	payload, err := marshalAnthropic(body, req)
+	if err != nil {
 		return 0, err
 	}
-	for _, k := range []string{"stream", llm.FieldMaxTokens, "temperature", "output_config"} {
+	var trimmed map[string]json.RawMessage
+	if err = json.Unmarshal(payload, &trimmed); err != nil {
+		return 0, err
+	}
+	for _, k := range []string{"stream", llm.FieldMaxTokens, "temperature"} {
 		delete(trimmed, k)
 	}
 	for k := range anthropicExtra(req) {
 		delete(trimmed, k)
 	}
-	body, err = json.Marshal(trimmed)
+	counted, err := json.Marshal(trimmed)
 	if err != nil {
 		return 0, err
 	}
 
 	resp, err := p.client.do(ctx, httpReq{
-		method: http.MethodPost, path: "/v1/messages/count_tokens", body: body,
-		headers: anthropicHeaders(req), classify: anthropicClassifier(p.name),
+		method: http.MethodPost, path: "/v1/messages/count_tokens", body: counted,
+		headers: anthropicHeaders(req, anthropicBetas(req, opts)), classify: anthropicClassifier(p.name),
 	})
 	if err != nil {
 		return 0, err
@@ -144,21 +177,30 @@ func (p *anthropicProvider) CountTokens(ctx context.Context, req llm.Request) (i
 	return out.InputTokens, nil
 }
 
-// buildAnthropicBody marshals a request into a Messages API body. It is pure,
-// so request shape can be asserted without a server.
-func buildAnthropicBody(req llm.Request) ([]byte, error) {
+// antMsgOptions is what anthropicMessages reads beyond the messages.
+type antMsgOptions struct {
+	caps     llm.Capabilities
+	deferred map[string]struct{}
+	// effort is the active effort when markers ride the conversation, else empty
+	effort string
+	loaded map[string]bool // tool names a tool_addition already offered this request
+	native bool            // tool additions ride in place rather than as result references
+}
+
+// buildAnthropicRequest assembles the whole Messages API request for req. It is
+// pure: the extra body keys are layered over it by the caller.
+func buildAnthropicRequest(req llm.Request) (antRequest, antMsgOptions, error) {
 	req = llm.Prepare(req)
 	caps := req.Model.Caps
-	deferred := anthropicDeferredNames(req.Tools, caps)
-	msgs, err := anthropicMessages(req, caps, deferred)
-	if err != nil {
-		return nil, err
-	}
-
 	level := llm.EffectiveLevel(req.Model, req.Reasoning.Level)
 	// unset writes no thinking field at all, off still names its disabled marker
 	writeThinking := caps.Dialect == llm.DialectAnthropic && caps.Reasoning && level != llm.LevelUnset
 	on := writeThinking && level != llm.LevelOff
+	opts := anthropicOptions(req, level)
+	msgs, err := anthropicMessages(req.Messages, opts)
+	if err != nil {
+		return antRequest{}, antMsgOptions{}, err
+	}
 
 	maxTokens := req.MaxTokens
 	if maxTokens <= 0 {
@@ -167,7 +209,7 @@ func buildAnthropicBody(req llm.Request) ([]byte, error) {
 	// the thinking budget eats into max_tokens, so it is inflated to keep a full
 	// answer window. Adaptive models replace the budget with an effort instead.
 	var budget int
-	if on && !caps.ForceAdaptiveThinking {
+	if on && !caps.ForceAdaptiveThinking && opts.effort == "" {
 		// the ceiling is model-fixed, so budget_tokens never drifts mid-session
 		budget = thinkingBudget(caps, level, req.Reasoning.Budget, llm.MaxOutputFor(req.Model, 0))
 		maxTokens += budget
@@ -186,11 +228,20 @@ func buildAnthropicBody(req llm.Request) ([]byte, error) {
 		body.System = []antBlock{{Type: antTypeText, Text: llm.BlocksText(req.System)}}
 	}
 	if len(req.Tools) > 0 {
-		body.Tools = anthropicTools(req.Tools, caps, deferred)
+		body.Tools = anthropicTools(req.Tools, caps, opts.deferred)
 		body.ToolChoice = anthropicToolChoice(req.ToolChoice)
+	}
+	for _, name := range caps.FallbackModels {
+		body.Fallbacks = append(body.Fallbacks, antFallback{Model: name})
 	}
 
 	switch {
+	case opts.effort != "":
+		// markers set the level per reply, so the top level effort stays fixed and
+		// cached at low, which an organization effort cap cannot reject
+		body.Thinking = &antThinking{Type: antThinkAdaptive, Display: "summarized",
+			BlockBinding: &antBlockBinding{PrefixMismatch: dropBlock}}
+		body.OutputConfig = &antOutputConfig{Effort: "low"}
 	case on && caps.ForceAdaptiveThinking:
 		// display summarized keeps thinking text streaming on adaptive models
 		body.Thinking = &antThinking{Type: antThinkAdaptive, Display: "summarized"}
@@ -217,8 +268,7 @@ func buildAnthropicBody(req llm.Request) ([]byte, error) {
 	if req.Cache.Enabled && caps.PromptCache {
 		applyCacheBreakpoints(&body, req.Cache.KeepLast, caps.LongCache, caps.CacheControlOnTools)
 	}
-	// configured extra keys win over our own, like the openai dialects
-	return marshalMerged(body, anthropicExtra(req))
+	return body, opts, nil
 }
 
 // anthropicExtra returns the request's extra body keys over the model's.
@@ -269,26 +319,88 @@ func anthropicEffort(caps llm.Capabilities, l llm.Level) string {
 	}
 }
 
+// anthropicOptions resolves what message conversion reads beyond the messages.
+func anthropicOptions(req llm.Request, level llm.Level) antMsgOptions {
+	caps := req.Model.Caps
+	o := antMsgOptions{caps: caps, deferred: anthropicDeferredNames(req.Tools, caps),
+		native: nativeToolChanges(caps)}
+	// effort markers need thinking on: the API rejects an effort change while off
+	if caps.Dialect == llm.DialectAnthropic && caps.Reasoning && level != llm.LevelUnset &&
+		level != llm.LevelOff && caps.SupportsMidConvoEffort {
+		o.effort = anthropicEffort(caps, level)
+	}
+	if len(o.deferred) > 0 {
+		o.loaded = make(map[string]bool) // each deferred name is offered once per request
+	}
+	return o
+}
+
 // anthropicMessages converts the content model, collapsing to the user and
-// assistant roles the API accepts. A system role that still reaches it is
-// mid-conversation, since llm.Prepare lifts a leading one into System, and the
-// dialect has no slot for it, so the request fails rather than lose it.
-func anthropicMessages(req llm.Request, caps llm.Capabilities, deferred map[string]struct{}) ([]antMessage, error) {
-	msgs := req.Messages // already normalized by llm.Prepare
+// assistant roles the API accepts. A system role that still reaches it fails the
+// request: supportsSystemRole is a knob the dialect cannot honour, and Prepare
+// lifts a leading run and folds every later one unless the model keeps them.
+// Kept system messages, tool additions and effort markers wait for the user run
+// to end, since the API accepts a content-carrying system message only after a
+// user turn and before an assistant one.
+func anthropicMessages(msgs []llm.Message, o antMsgOptions) ([]antMessage, error) {
 	out := make([]antMessage, 0, len(msgs))
-	// loaded dedups reference materialization across the whole request so a name
-	// listed by two results is not offered twice.
-	loaded := make(map[string]bool)
+	// references ride inside results unless additions ride in place
+	refs := o.deferred
+	if o.native {
+		refs = nil
+	}
+	var additions []antBlock // tool_addition blocks from the user run so far
+	var pending []antMessage // system messages waiting for the user run to end
+	stage := func() {
+		if len(additions) > 0 {
+			pending = append(pending, antMessage{Role: roleSystem, Content: additions})
+			additions = nil
+		}
+	}
+	flush := func() {
+		stage()
+		out = append(out, pending...)
+		pending = nil
+	}
 
 	for i, m := range msgs {
 		if m.Role == llm.RoleSystem {
-			return nil, fmt.Errorf("llm: system message at index %d has no slot on the anthropic dialect; "+
-				"put the prompt in Request.System or at the head of Messages", i)
+			if !o.caps.SupportsMidConvoSystemMessages {
+				return nil, fmt.Errorf("llm: system message at index %d has no slot on the anthropic dialect; "+
+					"put the prompt in Request.System or at the head of Messages", i)
+			}
+			// a leading system message stays in place, a later one waits for the
+			// user run it sits in to end
+			blocks, err := anthropicBlocks(m.Content, o.caps, nil, nil)
+			if err != nil {
+				return nil, err
+			}
+			if len(blocks) == 0 {
+				continue
+			}
+			if len(out) == 0 && len(pending) == 0 {
+				out = append(out, antMessage{Role: roleSystem, Content: blocks})
+				continue
+			}
+			stage()
+			pending = append(pending, antMessage{Role: roleSystem, Content: blocks})
+			continue
 		}
-		blocks, err := anthropicBlocks(m.Content, caps, deferred, loaded)
+		if m.Role == llm.RoleAssistant {
+			flush()
+			if o.effort != "" && m.Effort != "" {
+				// the marker the reply ran under, where its request put it
+				out = append(out, antEffortMarker(m.Effort))
+			}
+		}
+		blocks, err := anthropicBlocks(m.Content, o.caps, refs, o.loaded)
 		if err != nil {
 			return nil, err
-		} else if len(blocks) == 0 {
+		}
+		if o.native {
+			additions = append(additions, toolAdditions(m, o)...)
+		}
+		if len(blocks) == 0 {
 			continue
 		}
 		role := roleAssistant
@@ -303,7 +415,43 @@ func anthropicMessages(req llm.Request, caps llm.Capabilities, deferred map[stri
 		}
 		out = append(out, antMessage{Role: role, Content: blocks})
 	}
+	flush()
+	if o.effort != "" {
+		out = append(out, antEffortMarker(o.effort)) // the level the reply to come runs at
+	}
 	return out, nil
+}
+
+// antEffortMarker is the effort-only system message: no content, the level for
+// every reply after it.
+func antEffortMarker(effort string) antMessage {
+	return antMessage{Role: roleSystem, Content: []antBlock{}, OutputConfig: &antOutputConfig{Effort: effort}}
+}
+
+// toolAdditions returns the tool_addition blocks for the deferred tools the
+// results in m load, each name at most once per request.
+func toolAdditions(m llm.Message, o antMsgOptions) []antBlock {
+	var out []antBlock
+	for _, b := range m.Content {
+		tr, ok := b.(llm.ToolResultBlock)
+		if !ok {
+			continue
+		}
+		for _, name := range tr.AddedToolNames {
+			if _, deferred := o.deferred[name]; !deferred || o.loaded[name] {
+				continue // not deferred this request, or already offered
+			}
+			o.loaded[name] = true
+			out = append(out, antBlock{Type: antTypeToolAdd, Tool: &antToolChange{Type: antTypeToolRef, Name: name}})
+		}
+	}
+	return out
+}
+
+// nativeToolChanges reports whether tool additions ride on system messages. It
+// needs a model that keeps later system messages in place.
+func nativeToolChanges(caps llm.Capabilities) bool {
+	return caps.SupportsMidConvoToolChanges && caps.SupportsMidConvoSystemMessages
 }
 
 // anthropicBlocks converts content blocks to their wire form. deferred names the
@@ -383,31 +531,46 @@ func anthropicBlocks(blocks llm.BlockList, caps llm.Capabilities, deferred map[s
 
 // anthropicHeaders returns the request headers: model headers with an
 // anthropic-beta value merged over them. It never mutates req.Model.Headers.
-func anthropicHeaders(req llm.Request) map[string]string {
-	caps := req.Model.Caps
-	var values []string
-	if len(req.Tools) > 0 && !caps.EagerToolInputStreaming {
-		values = append(values, betaFineGrainedTools)
-	}
-	// message tool references are a beta feature until the API stabilizes them
-	if caps.ToolReferences {
-		values = append(values, betaTools2025)
-	}
-	// interleaving is built into the adaptive shape, so it is only requested for
-	// budget models that actually reason
-	if caps.Reasoning && !caps.ForceAdaptiveThinking {
-		values = append(values, betaInterleavedThinking)
-	}
+func anthropicHeaders(req llm.Request, betas []string) map[string]string {
 	base := req.Model.Headers
-	if len(values) > 0 {
+	if len(betas) > 0 {
 		base = maps.Clone(base)
 		if base == nil {
 			base = make(map[string]string, 1)
 		}
 		// values join in order and last-win over a model-declared beta value
-		base["anthropic-beta"] = strings.Join(values, ",")
+		base["anthropic-beta"] = strings.Join(betas, ",")
 	}
 	return requestHeaders(base, req)
+}
+
+// anthropicBetas lists the beta features a request needs, in a stable order so
+// a request's header never drifts between retries.
+func anthropicBetas(req llm.Request, o antMsgOptions) []string {
+	caps := req.Model.Caps
+	var values []string
+	if len(req.Tools) > 0 && !caps.EagerToolInputStreaming {
+		values = append(values, betaFineGrainedTools)
+	}
+	// additions in place carry their own header
+	if caps.ToolReferences && !o.native {
+		values = append(values, betaTools2025)
+	}
+	// interleaving is built into the adaptive shape, so only budget models ask,
+	// and effort markers ride adaptive thinking
+	if o.effort == "" && caps.Reasoning && !caps.ForceAdaptiveThinking {
+		values = append(values, betaInterleavedThinking)
+	}
+	if len(caps.FallbackModels) > 0 {
+		values = append(values, betaServerFallback)
+	}
+	if o.effort != "" {
+		values = append(values, betaMidConvoOutputConfig, betaThinkingBinding)
+	}
+	if o.native && len(req.Tools) > 0 {
+		values = append(values, betaInlineTools)
+	}
+	return values
 }
 
 // sessionAffinityKeys returns the header names to carry SessionID for caps,
@@ -457,10 +620,10 @@ func requestHeaders(base map[string]string, req llm.Request) map[string]string {
 }
 
 // anthropicDeferredNames returns the tool names offered load-on-demand this request.
-// Deferral needs at least one immediate (non-deferred) tool to reference later, so when
-// every offered tool is deferred they are all promoted and none is named here.
+// Deferral needs at least one immediate (non-deferred) tool to reference later, so
+// when every offered tool is deferred they are all promoted and none is named here.
 func anthropicDeferredNames(tools []llm.ToolSchema, caps llm.Capabilities) map[string]struct{} {
-	if !caps.ToolReferences || len(tools) == 0 {
+	if (!caps.ToolReferences && !nativeToolChanges(caps)) || len(tools) == 0 {
 		return nil
 	}
 	hasImmediate := slices.ContainsFunc(tools, func(t llm.ToolSchema) bool { return !t.Deferred })
@@ -531,9 +694,14 @@ func applyCacheBreakpoints(body *antRequest, keepLast int, longTTL bool, cacheOn
 	}
 	// a model that cannot cache tool definitions leaves the budget for prompts
 	if cacheOnTools {
-		if n := len(body.Tools); n > 0 && remaining > 0 {
-			body.Tools[n-1].CacheControl = mark()
+		for i := len(body.Tools) - 1; i >= 0; i-- {
+			// a deferred definition cannot carry a marker
+			if deferred := body.Tools[i].DeferLoading; deferred != nil && *deferred {
+				continue
+			}
+			body.Tools[i].CacheControl = mark()
 			remaining--
+			break
 		}
 	}
 	// assembly is pure and state only appends, so the newest message is final
@@ -616,6 +784,7 @@ type anthropicStream struct {
 	// terminated records that a terminal frame arrived, since a clean body EOF
 	// is indistinguishable from message_stop at the read layer
 	terminated bool
+	effort     string // the effort the request ran at, reported on the reply
 }
 
 // antOpenBlock is a content block being streamed.
@@ -628,12 +797,13 @@ type antOpenBlock struct {
 	name      string
 }
 
-func newAnthropicStream(ctx context.Context, resp *http.Response, provider string,
-	log func(llm.HTTPLogEvent)) *anthropicStream {
+func newAnthropicStream(ctx context.Context, resp *http.Response, opts antMsgOptions,
+	provider string, log func(llm.HTTPLogEvent)) *anthropicStream {
 	s := &anthropicStream{
 		ctx: ctx, resp: resp, provider: provider,
 		sse:    NewSSEReader(resp.Body, 0),
 		blocks: make(map[int]*antOpenBlock),
+		effort: opts.effort,
 	}
 	s.streamPump = newStreamPump(ctx, resp.Body, s.readFrame, log)
 	return s
@@ -679,7 +849,7 @@ func (s *anthropicStream) readFrame() []llm.Event {
 func (s *anthropicStream) onMessageStart(ev antEvent) []llm.Event {
 	out := []llm.Event{{Type: llm.EventMessageStart}}
 	if ev.Message != nil {
-		out[0].Meta = &llm.StreamMeta{Model: ev.Message.Model, RequestID: ev.Message.ID}
+		out[0].Meta = &llm.StreamMeta{Model: ev.Message.Model, RequestID: ev.Message.ID, Effort: s.effort}
 		if ev.Message.Usage != nil {
 			mergeUsage(&s.usage, ev.Message.Usage.toUsage())
 			out = append(out, llm.Event{Type: llm.EventUsage, Usage: s.usage})
