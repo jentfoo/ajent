@@ -1,13 +1,5 @@
-export GO111MODULE = on
-
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 LDFLAGS := -ldflags "-s -w -X github.com/jentfoo/ajent/pkg/version.Version=$(VERSION)"
-
-ifneq ($(shell command -v bash),)
-test test-all: SHELL := bash
-test test-all: .SHELLFLAGS := -o pipefail -c
-_FILTER := | grep -v "no test files"
-endif
 
 .PHONY: build build-demo clean test test-all test-cover bench fmt-changed lint
 
@@ -22,16 +14,14 @@ build-demo:
 	go build -tags demo $(LDFLAGS) -o ./bin/ajent-demo ./
 	cd demo && go build -o ../bin/ajent-demosrv ./
 
-PLATFORMS := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 windows-arm64
-
 clean:
 	rm -rf bin/
 
 test:
-	go test -short ./... $(_FILTER) && (cd llm && go test -short ./... $(_FILTER)) && (cd demo && go test -short ./... $(_FILTER))
+	go test -short ./... && (cd llm && go test -short ./...) && (cd demo && go test -short ./...)
 
 test-all:
-	go test -race -cover ./... $(_FILTER) && (cd llm && go test -race -cover ./... $(_FILTER)) && (cd demo && go test -race -cover ./... $(_FILTER))
+	go test -race -cover ./... && (cd llm && go test -race -cover ./...) && (cd demo && go test -race -cover ./...)
 
 test-cover:
 	go test -race -coverprofile=test.out ./... && go tool cover --html=test.out
