@@ -16,15 +16,15 @@ const submitOriginController = "controller"
 // handler runs on the control executor, where guards revalidate at execution
 // time and replies follow the effects they acknowledge. priority jumps the
 // lane's queue (interrupt). seat marks a call that needs the control seat.
-// Off-lane seat calls check at dispatch. steer marks the one verb a one-shot
-// still serves: submit steering into the running turn, additive work no seat
-// arbitrates.
+// Off-lane seat calls check at dispatch. oneshotOK marks the verbs a one-shot
+// still serves: steering into the running turn and the interrupt that aborts
+// it, work the turn takes without a seat or a keyboard to arbitrate.
 type controlMethod struct {
-	handle   func(c *controlConn, params []byte) (any, *ctl.Error)
-	seat     bool
-	lane     bool
-	priority bool
-	steer    bool
+	handle    func(c *controlConn, params []byte) (any, *ctl.Error)
+	seat      bool
+	lane      bool
+	priority  bool
+	oneshotOK bool
 }
 
 // seqResult wraps a handler result whose reply must carry the seq the result
@@ -42,8 +42,8 @@ var controlMethods = guardMethods(map[string]controlMethod{
 	ctl.MethodState:  {handle: (*controlConn).stateGet},
 	ctl.MethodAttach: {handle: (*controlConn).attachCall}, // callable before any seat exists
 
-	ctl.MethodSubmit:      {seat: true, lane: true, steer: true, handle: (*controlConn).submitCall},
-	ctl.MethodInterrupt:   {seat: true, lane: true, priority: true, handle: (*controlConn).interruptCall},
+	ctl.MethodSubmit:      {seat: true, lane: true, oneshotOK: true, handle: (*controlConn).submitCall},
+	ctl.MethodInterrupt:   {seat: true, lane: true, priority: true, oneshotOK: true, handle: (*controlConn).interruptCall},
 	ctl.MethodModeCycle:   {seat: true, lane: true, handle: (*controlConn).modeCycleCall},
 	ctl.MethodModeSet:     {seat: true, lane: true, handle: (*controlConn).modeSetCall},
 	ctl.MethodQueueRecall: {seat: true, lane: true, handle: (*controlConn).queueRecallCall},

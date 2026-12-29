@@ -975,6 +975,68 @@ func TestRunHeadlessControl(t *testing.T) {
 		require.Len(t, steered, 1)
 	})
 
+	t.Run("oneshot_interrupt_aborts_run", func(t *testing.T) {
+		ws := t.TempDir()
+		t.Chdir(ws)
+		home := shortHome(t)
+		require.NoError(t, os.WriteFile(filepath.Join(home, config.ConfigFileName),
+			[]byte(`{"control": {"oneshot": true}}`), 0o600))
+
+		set := loadTestConfig(t)
+		reg, _ := registry.NewRegistry(llmconfig.File{}, nil, registry.RegistryOptions{})
+		sp := &llm.ScriptedProvider{ProviderName: "p", Turns: []llm.ScriptedTurn{
+			{Events: textAndCallTurn("working", "t1", "bash",
+				`{"command":"`+controlHoldCommand+`"}`)},
+		}}
+		var out, errw bytes.Buffer
+		code := make(chan int, 1)
+		go func() {
+			code <- RunHeadless(HeadlessOptions{
+				Set: set, Reg: reg,
+				Active: llm.Model{Provider: "p", ID: "m", ContextWindow: 100000},
+				Prompt: "hi", Output: OutputText, Scope: ToolScopeAllowAll,
+				Out: &out, Errw: &errw,
+				Provider: func(llm.Model) (llm.Provider, error) { return sp, nil },
+			})
+		}()
+
+		var sockPath string
+		require.Eventually(t, func() bool {
+			p, ok := onlySocket(t)
+			if !ok {
+				return false
+			}
+			sockPath = p
+			return true
+		}, 10*time.Second, 5*time.Millisecond)
+
+		cl := dialControl(t, sockPath)
+		cl.hello()
+
+		// the bash hold pins the turn, so the interrupt has something to abort
+		require.Eventually(t, func() bool {
+			rp := cl.call("s1", ctl.MethodState, map[string]any{})
+			if rp.Error != nil {
+				return false
+			}
+			var probe ctl.State
+			return json.Unmarshal(rp.Result, &probe) == nil && probe.Running
+		}, ctlWait, 5*time.Millisecond)
+
+		rp := cl.call("s2", ctl.MethodInterrupt, map[string]any{})
+		require.Nil(t, rp.Error) // the one-shot serves its own stop
+		var res ctl.InterruptResult
+		require.NoError(t, json.Unmarshal(rp.Result, &res))
+		assert.Equal(t, "turn", res.Stopped)
+
+		// the aborted turn is the run's last: no answer, exit 2, socket gone
+		cl.awaitExit(t)
+		assert.Equal(t, ExitTurn, <-code)
+		assert.Contains(t, errw.String(), "interrupted before an answer")
+		_, ok := onlySocket(t)
+		assert.False(t, ok)
+	})
+
 	t.Run("default_off_binds_nothing", func(t *testing.T) {
 		code, _, errw := headlessHarness(t, HeadlessOptions{Prompt: "hi", Output: OutputText}, "",
 			[]llm.ScriptedTurn{{Events: textTurn("all done")}})

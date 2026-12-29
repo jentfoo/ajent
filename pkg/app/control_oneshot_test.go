@@ -14,6 +14,7 @@ type stubSteerer struct {
 	running bool
 	accepts bool
 	steered []agent.Input
+	aborts  int
 }
 
 func (s *stubSteerer) Running() bool { return s.running }
@@ -25,6 +26,8 @@ func (s *stubSteerer) Steer(in agent.Input) bool {
 	s.steered = append(s.steered, in)
 	return true
 }
+
+func (s *stubSteerer) Interrupt() { s.aborts++ }
 
 func TestOneshotSubmitLine(t *testing.T) {
 	t.Parallel()
@@ -82,5 +85,34 @@ func TestOneshotSubmitLine(t *testing.T) {
 		c := &oneshotControl{}
 
 		require.ErrorIs(t, c.submitLine("another", "", "controller"), errOneshotIdle)
+	})
+}
+
+func TestOneshotInterrupt(t *testing.T) {
+	t.Parallel()
+
+	t.Run("aborts running turn", func(t *testing.T) {
+		t.Parallel()
+		stub := &stubSteerer{running: true}
+		c := &oneshotControl{ag: stub}
+
+		assert.True(t, c.interrupt())
+		assert.Equal(t, 1, stub.aborts)
+	})
+
+	t.Run("idle reports nothing", func(t *testing.T) {
+		t.Parallel()
+		stub := &stubSteerer{}
+		c := &oneshotControl{ag: stub}
+
+		assert.False(t, c.interrupt())
+		assert.Zero(t, stub.aborts)
+	})
+
+	t.Run("refuses before agent wires", func(t *testing.T) {
+		t.Parallel()
+		c := &oneshotControl{}
+
+		assert.False(t, c.interrupt())
 	})
 }

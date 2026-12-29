@@ -343,10 +343,10 @@ func (c *controlConn) dispatch(req ctl.Request) {
 			ctl.Errf(ctl.CodeUnknownMethod, "unknown method %q", req.Method))
 		return
 	}
-	// a one-shot serves observers plus a steering submit; every other seat
-	// verb refuses before its lane or guard can run, since no keyboard exists
-	// to share and the seat grants nothing
-	if m.seat && c.srv.modes.oneshot && !m.steer {
+	// a one-shot serves observers plus its turn verbs: steering and the abort.
+	// Every other seat verb refuses before its lane or guard can run, since no
+	// keyboard exists to share and the seat grants nothing
+	if m.seat && c.srv.modes.oneshot && !m.oneshotOK {
 		c.reply(req.ID, c.srv.hub.evWatermark(), nil, oneshotRefusal())
 		return
 	}

@@ -14,11 +14,12 @@ var errOneshotPromptOnly = errors.New("one-shot accepts prompts only: /commands 
 // errOneshotIdle refuses steering once the run's turn has drained.
 var errOneshotIdle = errors.New("no turn is running; a one-shot exits after its single prompt")
 
-// turnSteerer is the running-turn surface controller submits steer through,
-// satisfied by *agent.Agent.
+// turnSteerer is the running-turn surface controller verbs steer and abort
+// through, satisfied by *agent.Agent.
 type turnSteerer interface {
 	Running() bool
 	Steer(agent.Input) bool
+	Interrupt()
 }
 
 // oneshotControl is a one-shot run's control socket: observers watch the turn
@@ -55,6 +56,7 @@ func startOneshotControl(ctx context.Context, enabled bool, rec *sessRec,
 	}
 	c := &oneshotControl{srv: srv}
 	hub.setSubmitLine(c.submitLine) // live before dispatch starts, like every hub seam
+	hub.setTurnAbort(c.interrupt)
 	return c
 }
 
@@ -81,6 +83,16 @@ func (c *oneshotControl) submitLine(line, queueID, origin string) error {
 		return errOneshotIdle
 	}
 	return nil
+}
+
+// interrupt aborts the running turn; the drained turn ends the run, so a
+// one-shot's interrupt is its stop. False reports nothing was running.
+func (c *oneshotControl) interrupt() bool {
+	if c.ag == nil || !c.ag.Running() {
+		return false
+	}
+	c.ag.Interrupt()
+	return true
 }
 
 // sink returns the hub observer turn events fan out through, placed after the

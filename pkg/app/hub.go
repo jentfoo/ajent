@@ -135,14 +135,17 @@ type sessionHub struct {
 	ui *hubUI
 
 	submitLine func(line, queueID, origin string) error // routes one line naming its submitter
-	ag         *agent.Agent
-	q          *steerQueue
-	stager     *command.Stager
-	barrier    barrierModeCycler // permission gate, a cycler when wired
-	initCtl    *initController
-	helpCtl    *helpController                          // /help docs answers Esc can stop; nil without docs
-	rewindTo   func(head, cause string) (string, error) // rewind/fork to an entry; ends a plan first
-	tools      *tools.Registry                          // registry the tool rows mirror
+	// turnAbort aborts the running turn when a front end owns it outside the
+	// hub, as a one-shot's control does. Nil reads the hub's own agent.
+	turnAbort func() bool
+	ag        *agent.Agent
+	q         *steerQueue
+	stager    *command.Stager
+	barrier   barrierModeCycler // permission gate, a cycler when wired
+	initCtl   *initController
+	helpCtl   *helpController                          // /help docs answers Esc can stop; nil without docs
+	rewindTo  func(head, cause string) (string, error) // rewind/fork to an entry; ends a plan first
+	tools     *tools.Registry                          // registry the tool rows mirror
 	// console is the wired command console the settings, model and tool
 	// methods apply through, the same implementations the keyboard's slash
 	// commands use. Installed by the driver before dispatch starts.
@@ -620,6 +623,21 @@ func (h *sessionHub) setSubmitLine(f func(line, queueID, origin string) error) {
 	h.mu.Unlock()
 }
 
+// turnAbortOf returns the installed turn-abort seam, set before dispatch starts.
+func (h *sessionHub) turnAbortOf() func() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.turnAbort
+}
+
+// setTurnAbort installs the turn-abort seam Interrupt routes through when set.
+// Same startup discipline as setSubmitLine.
+func (h *sessionHub) setTurnAbort(f func() bool) {
+	h.mu.Lock()
+	h.turnAbort = f
+	h.mu.Unlock()
+}
+
 // rewindEntry returns the installed rewind entry, set before dispatch starts.
 func (h *sessionHub) rewindEntry() func(head, cause string) (string, error) {
 	h.mu.Lock()
@@ -690,6 +708,12 @@ func (s interruptStop) String() string {
 // prompts recover to the editor), an /init survey, a /help answer, then a
 // staged shell command. It names what was stopped. Safe from any goroutine.
 func (h *sessionHub) Interrupt() interruptStop {
+	if abort := h.turnAbortOf(); abort != nil {
+		if abort() {
+			return stopTurn
+		}
+		return stopNothing
+	}
 	if abortRunning(h.ag, h.q, h.stager) {
 		return stopTurn
 	}
