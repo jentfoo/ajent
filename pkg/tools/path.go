@@ -83,7 +83,7 @@ func evalPrefix(candidate string) (string, bool) {
 	for {
 		resolved, err := filepath.EvalSymlinks(p)
 		if err == nil {
-			return filepath.Join(append([]string{resolved}, suffix...)...), true
+			return filepath.Join(bulk.SlicePrepend(resolved, suffix)...), true
 		}
 		suffix = bulk.SlicePrepend(filepath.Base(p), suffix) // keep original order
 		parent := filepath.Dir(p)

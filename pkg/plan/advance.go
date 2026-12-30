@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/go-analyze/bulk"
+
 	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/llmtext"
@@ -68,7 +70,7 @@ func (c *Controller) BeforePrompt(ctx context.Context, in agent.Input) (agent.In
 		kickoff := agent.MessageInfo{
 			Message: llm.Text(llm.RoleUser, c.repairKickoff(ctx)), Injected: true, Replayed: true,
 		}
-		in.Before = append([]agent.MessageInfo{kickoff}, in.Before...)
+		in.Before = bulk.SlicePrepend(kickoff, in.Before)
 		if c.phase == PhaseImplementing && !in.Injected {
 			c.retries = 0 // hand continuation restarts the budget
 		}

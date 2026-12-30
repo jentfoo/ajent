@@ -797,7 +797,7 @@ func resolveModel(ctx modelContext, base llm.Capabilities, providerCompat *confi
 	layers := []*config.Compat{providerCompat, mc.Compat}
 	if dialect == llm.DialectOpenAICompletions {
 		d := detectCompat(ctx.provider, baseURL, mc.ID)
-		layers = append([]*config.Compat{&d}, layers...)
+		layers = bulk.SlicePrepend(&d, layers)
 	}
 	caps := resolveCaps(base, layers...)
 	caps.Dialect = dialect

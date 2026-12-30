@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-analyze/bulk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -240,12 +241,7 @@ func TestControlModeSet(t *testing.T) {
 
 		// every event pre-dating the reply is already buffered on the client:
 		// exactly one from the direct flip and one from the re-selection
-		var perms []ctl.Event
-		for _, ev := range c.takePending() {
-			if ev.Name == ctl.EventPermission {
-				perms = append(perms, ev)
-			}
-		}
+		perms := bulk.SliceFilter(func(ev ctl.Event) bool { return ev.Name == ctl.EventPermission }, c.takePending())
 		require.Len(t, perms, 2)
 		var pd ctl.PermissionData
 		require.NoError(t, perms[1].Decode(&pd))

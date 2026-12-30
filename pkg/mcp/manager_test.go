@@ -118,12 +118,7 @@ func (f *fakeRegistrar) DisabledNames(source string) []string {
 func (f *fakeRegistrar) AllNames(source string) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []string
-	for n := range f.tool {
-		if sourceOf(n) == source {
-			out = append(out, n)
-		}
-	}
+	out := bulk.SliceFilter(func(n string) bool { return sourceOf(n) == source }, bulk.MapKeysSlice(f.tool))
 	slices.Sort(out)
 	return out
 }

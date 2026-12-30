@@ -3,6 +3,7 @@ package wire
 import (
 	"encoding/json"
 
+	"github.com/go-analyze/bulk"
 	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/llm/config"
 )
@@ -103,7 +104,7 @@ func parseOpenCodeModels(body []byte) ([]config.ModelConfig, error) {
 // recommended protocol when ajent speaks it, else the first preferred one
 // listed. False when the model sits only on a protocol ajent cannot speak.
 func openCodeEndpoint(apis map[string]openCodeAPI, recommended string) (llm.Dialect, string, bool) {
-	order := append([]openCodeProtocol{openCodeProtocol(recommended)}, openCodePreference...)
+	order := bulk.SlicePrepend(openCodeProtocol(recommended), openCodePreference)
 	for _, p := range order {
 		dialect, speakable := openCodeDialects[p]
 		api, listed := apis[string(p)]

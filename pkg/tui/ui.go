@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/go-analyze/bulk"
 	"github.com/jentfoo/ajent/pkg/strutil"
 
 	"golang.org/x/term"
@@ -752,7 +753,7 @@ func (u *UI) streamingRows(w int) []string {
 	if !u.textStart && (!u.started || u.lastBlank) {
 		return rows
 	}
-	return append([]string{""}, rows...) // the separator writeMarkdown commits, or the block shifts down a row
+	return bulk.SlicePrepend("", rows) // the separator writeMarkdown commits, or the block shifts down a row
 }
 
 // previewRows composes the buffered markdown tail into display rows, memoized
@@ -1104,7 +1105,7 @@ func (u *UI) repaint() {
 			// the marker costs a preview row, not a block row, so the total stays room
 			sr = sr[len(sr)-max(room-1, 0):]
 			if room > 0 {
-				sr = append([]string{u.theme.Dim.Wrap(previewElided)}, sr...)
+				sr = bulk.SlicePrepend(u.theme.Dim.Wrap(previewElided), sr)
 			}
 		}
 		rows = append(rows, sr...)

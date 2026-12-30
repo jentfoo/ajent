@@ -8,6 +8,8 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/go-analyze/bulk"
+
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/strutil"
 )
@@ -450,7 +452,7 @@ func elidedText(s string, l Limit) string {
 		if l.Bytes > 0 && tb+len(capped)+1 > tailAllow {
 			break
 		}
-		tail = append([]string{capped}, tail...)
+		tail = bulk.SlicePrepend(capped, tail)
 		tb += len(capped) + 1
 	}
 

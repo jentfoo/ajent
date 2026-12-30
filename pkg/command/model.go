@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/go-analyze/bulk"
+
 	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/strutil"
@@ -75,7 +77,7 @@ func modelItems(models []llm.Model) []tui.PickItem {
 		items[i] = tui.PickItem{
 			Label:  mod.Key(),
 			Detail: modelDetail(mod),
-			Terms:  append([]string{mod.Name}, mod.Aliases...),
+			Terms:  bulk.SlicePrepend(mod.Name, mod.Aliases),
 		}
 	}
 	return items
@@ -119,7 +121,7 @@ func pickRoleModel(ctx context.Context, c Console, title, current string) (strin
 		return "", errNoModels
 	}
 	inherit := tui.PickItem{Label: inheritModelLabel, Terms: []string{"default", "inherit"}}
-	items := append([]tui.PickItem{inherit}, modelItems(models)...)
+	items := bulk.SlicePrepend(inherit, modelItems(models))
 	var initial int
 	if !config.ModelInherits(current) { // a key the registry no longer lists lands on the session row
 		initial = slices.IndexFunc(models, func(mod llm.Model) bool { return mod.Key() == current }) + 1

@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/go-analyze/bulk"
@@ -51,10 +52,7 @@ var defaultKeymap = keymap{
 // bound to both roles is an error (a typo or conflict must not fall back), and
 // at least one submit key has to survive the overrides.
 func (k Keymap) resolve() (keymap, error) {
-	km := make(keymap, len(defaultKeymap))
-	for name, role := range defaultKeymap {
-		km[name] = role
-	}
+	km := maps.Clone(defaultKeymap)
 	// explicitSubmit tracks keys the user bound to submit, so a key cannot also
 	// be bound to newline. A default submit (e.g. enter) stays overridable to
 	// newline: only an explicit pair is a conflict.

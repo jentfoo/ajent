@@ -3,6 +3,7 @@ package projinit
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -102,10 +103,7 @@ func TestCodeSlices(t *testing.T) {
 	t.Run("slices_are_disjoint", func(t *testing.T) {
 		dirs := []string{"a", "b", "c", "d", "e", "f"}
 		got := codeSlices(t.Context(), tree(t, 60, dirs...))
-		all := make([]string, 0, len(dirs))
-		for _, s := range got {
-			all = append(all, s...)
-		}
+		all := slices.Concat(got...)
 		for _, d := range dirs {
 			assert.Equal(t, 1, count(all, d+"/"), d)
 		}
@@ -141,10 +139,7 @@ func TestCodeSlices(t *testing.T) {
 
 		got := codeSlices(t.Context(), dir)
 		require.Greater(t, len(got), 1)
-		all := make([]string, 0, len(got))
-		for _, s := range got {
-			all = append(all, s...)
-		}
+		all := slices.Concat(got...)
 		// pkg/ would swamp a slice on its own, so the split descends into it
 		assert.NotContains(t, all, "pkg/")
 		assert.Subset(t, all, []string{"pkg/a/", "pkg/b/", "pkg/c/", "pkg/d/"})
@@ -154,10 +149,7 @@ func TestCodeSlices(t *testing.T) {
 		dir := t.TempDir()
 		writeTree(t, dir, "pkg/a.go", ".github/workflows/ci.yml", "node_modules/x/y.js")
 		got := codeSlices(t.Context(), dir)
-		all := make([]string, 0, len(got))
-		for _, s := range got {
-			all = append(all, s...)
-		}
+		all := slices.Concat(got...)
 		assert.NotContains(t, all, ".github/")
 		assert.NotContains(t, all, "node_modules/")
 	})

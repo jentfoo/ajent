@@ -22,7 +22,7 @@ type writeScope struct {
 // like call paths, so a root matches its symlinked form, a zero scope allowing nothing.
 func newWriteScope(cwd string, extra ...string) writeScope {
 	s := writeScope{cwd: cwd}
-	for _, r := range append([]string{cwd}, extra...) {
+	for _, r := range bulk.SlicePrepend(cwd, extra) {
 		if r == "" {
 			continue
 		}
