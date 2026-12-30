@@ -446,6 +446,12 @@ func TestGuardSafeMatchesBashCommandComponents(t *testing.T) {
 	d = b3.Guard()(t.Context(), bashCall("cd /tmp && make test"))
 	assert.Equal(t, tools.ActionAsk, d.Action)
 
+	// a read-only component still counts when a word of it merely ends in a find
+	// action name, which substring matching used to trip on
+	b5 := newTestBarrierOpts(newFakePrompter(), Options{SafeCommands: []string{"gofmt"}})
+	d = b5.Guard()(t.Context(), bashCall(`cd /tmp && gofmt -l . ; echo "fmt-ok"`))
+	assert.Equal(t, tools.ActionAllow, d.Action)
+
 	// unsafe ops (redirect/substitution) defeat component matching entirely
 	b4 := newTestBarrierOpts(newFakePrompter(), Options{SafeCommands: []string{"make lint", "tail"}})
 	d = b4.Guard()(t.Context(), bashCall("cd /tmp && make lint > out.txt"))

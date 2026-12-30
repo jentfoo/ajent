@@ -100,13 +100,44 @@ func TestAllSegmentsReadOnly(t *testing.T) {
 		{`find . "-exec" rm {} \;`, false},
 		{`find "-fprintf" x f`, false},
 		{`nohup find . "-delete"`, false},
-		{"ls FOO=1", false},           // argument-position assignment is still shell state
+		{"ls FOO=1", false},           // unquoted KEY=... stays fail-closed
 		{`sh -c "git status"`, false}, // nested interpreter: unnameable
 		{`bash -c 'ls'`, false},
 		{`eval ls`, false},
 		{"FOO=1 ls", false},          // leading assignment already failed closed
 		{"echo hi > out.txt", false}, // unsafe redirect
 		{"curl -s https://x", false}, // not on the allowlist
+		// expansion only changes argv, harmless under heads allowed any argv
+		{`ls $HOME`, true},
+		{`cd "$REPO" && ls -la`, true},
+		{`echo "branch: $BRANCH"`, true},
+		{`head -n $N f`, true},
+		{`ls {src,cmd}`, true},
+		{`grep -r foo "$DIR" | uniq -c`, true},
+		// quoted KEY=... is an operand, never an assignment: the exit-code idiom
+		{`echo "exit=$?"`, true},
+		{`echo 'exit=$?'`, true},
+		{`echo code="$?"; true`, true},
+		{`grep "hit=$?" f`, true},
+		{`ls "FOO=bar"`, true},
+		// an unquoted assignment word, or a quoted injection, still fails
+		{`echo exit=$?`, false},
+		{`FOO="$?" ls`, false},
+		{`echo "x=$(rm -rf /)"`, false},
+		{`echo "x=` + "`rm`" + `"`, false},
+		// a flag-form head or find needs an argv the analysis can see
+		{`find . $X`, false},
+		{`sed $X f`, false},
+		{`git $X`, false},
+		{`sort $X f`, false},
+		// the head itself must still be a literal word
+		{`$CMD`, false},
+		{`"$CMD" -l`, false},
+		// newly listed readers and the `|| true` idiom
+		{"uniq -c f", true},
+		{"grep foo f || true", true},
+		{"[ -f x ] && cat x", true},
+		{"git check-ignore -v x", true},
 	}
 	for _, c := range cases {
 		assert.Equal(t, c.want, allSegmentsReadOnly(scanCommand(c.in)), c.in)

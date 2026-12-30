@@ -55,6 +55,15 @@ func TestGitReadOnly(t *testing.T) {
 		{"reflog show", "git reflog show HEAD", true},
 		{"worktree list", "git worktree list", true},
 		{`stash bare is push`, `git stash`, false},
+		// attribute and ignore queries, facts, blame's alias and patch-id read only
+		{"check ignore", "git check-ignore -v --no-index x", true},
+		{"check attr", "git check-attr -a x", true},
+		{"check mailmap", "git check-mailmap a@b", true},
+		{"var lists", "git var -l", true},
+		{"var one", "git var GIT_AUTHOR_IDENT", true},
+		{"version", "git version --build-options", true},
+		{"annotate", "git annotate -b f", true},
+		{"patch id", "git patch-id --stable", true},
 		// exec / write flags rejected globally and per subcommand
 		{`output flag`, `git diff --output out.patch`, false},
 		{`ext diff`, `git log --ext-diff`, false},

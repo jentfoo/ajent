@@ -31,6 +31,9 @@ var gitReadonlySubcommands = bulk.SliceToSet([]string{
 	"cherry",      // show commits missing upstream, no write form
 	"check-ref-format",
 	"show-ref", // list refs (update-ref is the writer)
+	// attribute and ignore queries, facts and blame's alias, no write form
+	"check-ignore", "check-attr", "check-mailmap",
+	"var", "version", "annotate", "patch-id",
 })
 
 // gitPreSubcommandFlags are the only flags allowed before a subcommand. -c can
@@ -40,7 +43,7 @@ var gitPreSubcommandFlags = bulk.SliceToSet([]string{"--no-pager", "-P"})
 // gitActionActions maps a subcommand to its read-only actions, decided by the
 // first non-flag argument. A bare invocation falls back to that subcommand's
 // default display form, also read-only here. stash is deliberately absent:
-// bare `git stash` means `git stash push`.
+// bare `git stash` means `git stash push`, and no stash form is auto-allowed.
 var gitActionActions = map[string]map[string]struct{}{
 	// remote show contacts the remote: only local reads belong here
 	"remote":   bulk.SliceToSet([]string{"get-url"}),

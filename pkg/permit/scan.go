@@ -563,7 +563,7 @@ func compound(command string) bool {
 		if i < len(s.Raw) {
 			raw = s.Raw[i]
 		}
-		if slices.ContainsFunc(findUnsafeFlags, func(re *regexp.Regexp) bool { return re.MatchString(seg) || re.MatchString(raw) }) {
+		if findUnsafeAction(raw) {
 			return true
 		}
 		if toks := segmentTokens(seg); len(toks) > 0 && envAssignRe.MatchString(firstToken(toks)) {
@@ -648,24 +648,27 @@ func expansionUnresolved(raw string) bool {
 }
 
 // segmentIsReadOnly reports whether one collapsed segment (with its verbatim raw)
-// names a verifiably read-only command. find's flags are matched against both the
-// collapsed and verbatim text so a quoted "-delete" can never slip past, and any
-// env assignment defeats the verdict since the shell would treat it as one too.
+// names a verifiably read-only command. The raw text carries quoted flags, and an
+// unquoted env assignment defeats the verdict since the shell would apply it as one.
 func segmentIsReadOnly(seg, raw string) bool {
-	if expansionUnresolved(raw) {
-		return false // the argv differs from the text analysed
-	}
-	if slices.ContainsFunc(findUnsafeFlags, func(re *regexp.Regexp) bool { return re.MatchString(seg) || re.MatchString(raw) }) {
-		return false
-	}
-	for _, tok := range tokenizeRaw(raw) {
-		if envAssignRe.MatchString(tok) {
-			return false // an argument-position assignment is still shell state
-		}
-	}
 	head, ok := headOf(seg)
 	if !ok || head == "" { // env-prefixed or unnameable: never read-only
 		return false
+	}
+	if !expansionTolerant(head) && expansionUnresolved(raw) {
+		return false // a flag-form head needs an argv the analysis can see
+	}
+	if findUnsafeAction(raw) {
+		return false
+	}
+	toks, quotedToks := tokenizeRawQuoted(raw)
+	for i, tok := range toks {
+		// a quoted KEY=... is an operand the shell never parses as an assignment;
+		// unquoted ones stay fail-closed since no listed head may interpret one
+		// as state (env, export and friends are excluded by the list contract)
+		if envAssignRe.MatchString(tok) && !quotedToks[i] {
+			return false
+		}
 	}
 	switch head {
 	case "sed":

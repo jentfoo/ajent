@@ -1,7 +1,7 @@
 package permit
 
 import (
-	"regexp"
+	"slices"
 
 	"github.com/go-analyze/bulk"
 	"github.com/jentfoo/ajent/pkg/tools"
@@ -21,14 +21,39 @@ const (
 	gitFlagSort      = "--sort"
 )
 
-// readOnlyCommands are verifiably side-effect-free, a matching head being auto-allowed.
-// Commands with an exec or write form (sed, git, awk, rg, sort, date, file) are not
-// here: they are verified per invocation in their own checkers instead.
+// readOnlyCommands are verifiably side-effect-free: a matching head is auto-allowed
+// with any argv, find's actions gated separately by findUnsafeAction. Commands with
+// an exec or write form (sed, git, awk, rg, sort, date, file) are not here: they
+// are verified per invocation in their own checkers instead. Each head added here
+// is auto-allowed with any flag, so its full option table must be read first.
 var readOnlyCommands = bulk.SliceToSet([]string{
 	"ls", tools.ToolFind, tools.ToolGrep, "diff", "which", "ps", "jq",
 	"cat", "cut", "echo", "head", "tail", "wc", "cd", "pwd", "du",
 	"od",
+	// shell no-ops and tests, the `|| true` idiom
+	"true", "false", "test", "[",
+	// stdout filters with no output-file option
+	"tr", "uniq", "nl", "tac", "rev", "fold", "expr", "seq", "comm", "cmp",
+	// path and name queries
+	"basename", "dirname", "realpath", "readlink",
+	// digests and binary readers, --check only reading
+	"md5sum", "sha1sum", "sha256sum", "cksum",
+	"strings", "size", "hexdump", "hd",
+	// system facts
+	"nproc", "whoami", "id", "uname", "df",
 })
+
+// expansionTolerant reports whether head is auto-allowed with any argv, so an
+// operand the shell expands ($VAR, a glob, a brace) cannot arm a write or exec
+// form and the text need not resolve. find is the one listed reader whose argv
+// decides, so it keeps requiring a resolvable text.
+func expansionTolerant(head string) bool {
+	if head == tools.ToolFind {
+		return false
+	}
+	_, ok := readOnlyCommands[head]
+	return ok
+}
 
 // workspaceWriteCommand is the flag grammar of one bounded directory command,
 // keeping the kinds separate lets an unknown flag fail closed.
@@ -52,17 +77,18 @@ var workspaceWriteCommands = map[string]workspaceWriteCommand{
 	},
 }
 
-// findUnsafeFlags match find(1) actions that delete, execute or write files.
-var findUnsafeFlags = []*regexp.Regexp{
-	regexp.MustCompile(`-exec\b`),
-	regexp.MustCompile(`-execdir\b`),
-	regexp.MustCompile(`-ok\b`),
-	regexp.MustCompile(`-okdir\b`),
-	regexp.MustCompile(`-delete\b`),
-	// -fprint and -fprintf each need their own pattern: \b does not cross the
-	// shared word boundary, so one match never covers the other.
-	regexp.MustCompile(`-fprint\b`),
-	regexp.MustCompile(`-fprint0\b`),
-	regexp.MustCompile(`-fprintf\b`),
-	regexp.MustCompile(`-fls\b`),
+// findUnsafeActions are the find(1) actions that delete, execute or write.
+var findUnsafeActions = bulk.SliceToSet([]string{
+	"-exec", "-execdir", "-ok", "-okdir", "-delete",
+	"-fprint", "-fprint0", "-fprintf", "-fls",
+})
+
+// findUnsafeAction reports whether any argv word of raw is a find action that
+// deletes, executes or writes. Words compare whole, so an argument merely
+// ending in one never trips it. Checked on every segment, not just find's.
+func findUnsafeAction(raw string) bool {
+	return slices.ContainsFunc(tokenizeRaw(stripDollarQuotes(raw)), func(tok string) bool {
+		_, ok := findUnsafeActions[tok]
+		return ok
+	})
 }
