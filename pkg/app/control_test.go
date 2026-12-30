@@ -289,24 +289,6 @@ func TestTokenSuffixDiffersSameMillisecond(t *testing.T) {
 	assert.Equal(t, a[len(a)-tokenPrefixLen:], tokenSuffix(a))
 }
 
-func TestPidDead(t *testing.T) {
-	t.Parallel()
-
-	t.Run("zero_pid_undecidable", func(t *testing.T) {
-		assert.False(t, pidDead(0))
-	})
-
-	t.Run("self_pid_alive", func(t *testing.T) {
-		assert.False(t, pidDead(os.Getpid()))
-	})
-
-	t.Run("reaped_child_dead", func(t *testing.T) {
-		cmd := exec.CommandContext(t.Context(), "true")
-		require.NoError(t, cmd.Run())
-		assert.True(t, pidDead(cmd.ProcessState.Pid()))
-	})
-}
-
 func TestControlCollectStale(t *testing.T) {
 	t.Run("never_dials", func(t *testing.T) {
 		rig := newServeRig(t, nil) // not parallel: AJENT_HOME pins the control dir

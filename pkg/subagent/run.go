@@ -179,23 +179,9 @@ func bestThinking(msgs []llm.Message) string {
 		if hasToolCall(m) {
 			break // only trailing answer turns qualify, never mid-investigation reasoning
 		}
-		if t := thinkingText(m); len(t) > len(best) {
+		if t := llmtext.JoinThinking(m.Content); len(t) > len(best) {
 			best = t
 		}
 	}
 	return best
-}
-
-// thinkingText joins a message's non-empty thinking blocks.
-func thinkingText(m *llm.Message) string {
-	var sb strings.Builder
-	for _, b := range m.Content {
-		if tb, ok := b.(llm.ThinkingBlock); ok && strings.TrimSpace(tb.Text) != "" {
-			if sb.Len() > 0 {
-				sb.WriteRune('\n')
-			}
-			sb.WriteString(tb.Text)
-		}
-	}
-	return sb.String()
 }

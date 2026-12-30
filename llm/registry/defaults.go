@@ -661,7 +661,9 @@ func applyCompat(c llm.Capabilities, o *config.Compat) llm.Capabilities {
 	c.Images = orBool(c.Images, o.SupportsImages)
 	c.ReasoningReplay = orBool(c.ReasoningReplay, o.RequiresReasoningReplay)
 	c.ReplayReasoning = orBool(c.ReplayReasoning, o.RequiresReasoningContent)
-	c.RetainDefault = orRetain(c.RetainDefault, o.RetainDefault)
+	if o.RetainDefault != nil {
+		c.RetainDefault = *o.RetainDefault
+	}
 
 	// supportsReasoningEffort is a pure gate, it never picks the encoding
 	c.SupportsReasoningEffort = orBool(c.SupportsReasoningEffort, o.SupportsReasoningEffort)
@@ -731,24 +733,6 @@ func fallbackTargets(models []config.FallbackModel) []string {
 	return names
 }
 
-func orRetain(dst llm.RetainPolicy, p *llm.RetainPolicy) llm.RetainPolicy {
-	if p != nil {
-		return *p
-	}
-	return dst
-}
-
-// mergeExtra overlays src keys onto a clone of base as verbatim request body
-// additions. Neither input map is modified.
-func mergeExtra(base, src map[string]json.RawMessage) map[string]json.RawMessage {
-	out := maps.Clone(base)
-	if out == nil {
-		out = make(map[string]json.RawMessage, len(src))
-	}
-	maps.Copy(out, src)
-	return out
-}
-
 // rawSamplingParams re-encodes opaque sampling params as verbatim request body
 // keys. Empty input returns nil, and a value json cannot encode is dropped
 // rather than failing the model.
@@ -795,10 +779,10 @@ func applyModelDefaults(mc config.ModelConfig) config.ModelConfig {
 		mc.Name = mc.ID
 	}
 	if mc.ContextWindow == nil {
-		mc.ContextWindow = ptrOf(defaultContextWindow)
+		mc.ContextWindow = wire.PtrOf(defaultContextWindow)
 	}
 	if mc.MaxTokens == nil {
-		mc.MaxTokens = ptrOf(defaultMaxTokens)
+		mc.MaxTokens = wire.PtrOf(defaultMaxTokens)
 	}
 	return mc
 }
@@ -840,7 +824,7 @@ func resolveModel(ctx modelContext, base llm.Capabilities, providerCompat *confi
 	// sampling params ride the same verbatim body escape hatch as extraBody, so
 	// every adapter that folds one in picks up both without a new code path.
 	if len(mc.SamplingParams) > 0 {
-		caps.ExtraBody = mergeExtra(caps.ExtraBody, rawSamplingParams(mc.SamplingParams))
+		caps.ExtraBody = wire.MergeExtra(caps.ExtraBody, rawSamplingParams(mc.SamplingParams))
 	}
 	if !caps.Reasoning {
 		caps.ReasoningReplay = false
@@ -877,5 +861,3 @@ func resolveModel(ctx modelContext, base llm.Capabilities, providerCompat *confi
 	}
 	return m
 }
-
-func ptrOf[T any](v T) *T { return &v }

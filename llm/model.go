@@ -55,9 +55,9 @@ func (m Model) Clone() Model {
 	m.Headers = maps.Clone(m.Headers)
 	c := &m.Caps
 	c.Budgets = maps.Clone(c.Budgets)
-	c.ExtraBody = cloneRawMap(c.ExtraBody)
-	c.ChatTemplateKwargs = cloneRawMap(c.ChatTemplateKwargs)
-	c.ChatTemplateArgs = cloneRawMap(c.ChatTemplateArgs)
+	c.ExtraBody = CloneRawMap(c.ExtraBody)
+	c.ChatTemplateKwargs = CloneRawMap(c.ChatTemplateKwargs)
+	c.ChatTemplateArgs = CloneRawMap(c.ChatTemplateArgs)
 	c.OpenRouterRouting = slices.Clone(c.OpenRouterRouting)
 	c.VercelGatewayRouting = slices.Clone(c.VercelGatewayRouting)
 	c.FallbackModels = slices.Clone(c.FallbackModels)
@@ -74,9 +74,9 @@ func (m Model) Clone() Model {
 	return m
 }
 
-// cloneRawMap deep copies a map whose values are raw JSON bytes, so an edit of
-// one value's bytes cannot reach the other side.
-func cloneRawMap(m map[string]json.RawMessage) map[string]json.RawMessage {
+// CloneRawMap deep copies a map whose values are raw JSON bytes, so an edit of
+// one value's bytes cannot reach the other side. Nil stays nil.
+func CloneRawMap(m map[string]json.RawMessage) map[string]json.RawMessage {
 	if m == nil {
 		return nil
 	}

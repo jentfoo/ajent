@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-analyze/bulk"
 
+	"github.com/jentfoo/ajent/pkg/client"
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/ctl"
 	"github.com/jentfoo/ajent/pkg/paths"
@@ -298,7 +299,7 @@ func (s *controlServer) collectStale(base string) {
 			if reg.Token == s.token {
 				continue // own record: known alive without asking anyone
 			}
-			if !pidDead(reg.PID) {
+			if !client.PIDDead(reg.PID) {
 				continue // alive, or a PID reuse the sweep must not judge
 			}
 			_ = os.Remove(regPath)
@@ -309,23 +310,6 @@ func (s *controlServer) collectStale(base string) {
 			_ = os.Remove(dirPath)
 		}
 	}
-}
-
-// pidDead reports whether no process with pid exists, judged with signal zero:
-// it delivers nothing, EPERM means a live process this user cannot signal (a
-// PID reuse by another user), and anything undecidable reads as alive so the
-// sweep only ever removes on proof of death. The os layer folds ESRCH into
-// os.ErrProcessDone, so both spellings of "no such process" count.
-func pidDead(pid int) bool {
-	if pid <= 0 {
-		return false // no recorded pid: nothing to judge, leave the record
-	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	err = proc.Signal(syscall.Signal(0))
-	return errors.Is(err, syscall.ESRCH) || errors.Is(err, os.ErrProcessDone)
 }
 
 // start begins serving connections and running the executor lane. Called after
@@ -517,5 +501,6 @@ func joinWriters(conns []*controlConn) {
 // pre-switch head.
 func (s *controlServer) entryAppended(e session.Entry) {
 	s.hub.noteAppend(e.ID)
-	s.hub.publish(ctl.EventEntryAppend, ctl.EntryData{Entry: ctlEntry(e)})
+	s.hub.publish(ctl.EventEntryAppend, ctl.EntryData{Entry: ctl.Entry{
+		ID: e.ID, ParentID: e.ParentID, Type: string(e.Type), TS: e.TS, Data: e.Data}})
 }

@@ -97,7 +97,7 @@ func buildMistralBody(req llm.Request) ([]byte, error) {
 		body.PromptCacheKey = clampPromptCacheKey(req.SessionID)
 	}
 	// configured and per-request extra keys win over our own, as on compat
-	return marshalMerged(body, mergeExtra(caps.ExtraBody, req.ExtraBody))
+	return marshalMerged(body, MergeExtra(caps.ExtraBody, req.ExtraBody))
 }
 
 // applyMistralReasoning writes the reasoning directive: prompt_mode under the
@@ -225,7 +225,7 @@ func mistralMessageFor(m llm.Message, caps llm.Capabilities, ids *mistralCallIDs
 		}
 	}
 	if m.Role == llm.RoleAssistant {
-		msg.Prefix = ptrOf(false)
+		msg.Prefix = PtrOf(false)
 		if len(chunks) > 0 {
 			msg.Content = chunks // always the chunk list: thinking rides only in it
 		}

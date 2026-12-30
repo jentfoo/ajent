@@ -70,7 +70,7 @@ func parseLMStudioModels(body []byte) ([]config.ModelConfig, error) {
 				m.Input = append(m.Input, llm.ModalityImage)
 			}
 			m.Compat = &config.Compat{
-				SupportsToolChoice: ptrOf(slices.Contains(d.Capabilities, "tool_use")),
+				SupportsToolChoice: PtrOf(slices.Contains(d.Capabilities, "tool_use")),
 			}
 		}
 		out = append(out, m)
@@ -108,11 +108,11 @@ func parseLMStudioV1Models(body []byte) ([]config.ModelConfig, error) {
 		if d.Capabilities.Vision {
 			m.Input = append(m.Input, llm.ModalityImage)
 		}
-		m.Compat = &config.Compat{SupportsToolChoice: ptrOf(d.Capabilities.TrainedForToolUse)}
+		m.Compat = &config.Compat{SupportsToolChoice: PtrOf(d.Capabilities.TrainedForToolUse)}
 		out = append(out, m)
 	}
 	return out, nil
 }
 
-// ptrOf returns a pointer to v, for building optional configuration fields.
-func ptrOf[T any](v T) *T { return &v }
+// PtrOf returns a pointer to v, for building optional configuration fields.
+func PtrOf[T any](v T) *T { return &v }

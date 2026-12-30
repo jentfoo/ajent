@@ -6,6 +6,7 @@ import (
 	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/llm/config"
 	"github.com/jentfoo/ajent/llm/internal/endpoint"
+	"github.com/jentfoo/ajent/llm/internal/wire"
 )
 
 // detectCompat derives the quirks it auto-detects for a chat-completions
@@ -63,12 +64,12 @@ func detectCompat(provider, baseURL, modelID string) config.Compat {
 		cacheControlFormat = providerAnthropic
 	}
 
-	c.SupportsStore = ptrOf(!isNonStandard)
-	c.SupportsDeveloperRole = ptrOf(openRouterDevRoleModel || (!isNonStandard && !isOpenRouter))
-	c.SupportsReasoningEffort = ptrOf(!isGrok && !isZai && !isMoonshot && !isTogether &&
+	c.SupportsStore = wire.PtrOf(!isNonStandard)
+	c.SupportsDeveloperRole = wire.PtrOf(openRouterDevRoleModel || (!isNonStandard && !isOpenRouter))
+	c.SupportsReasoningEffort = wire.PtrOf(!isGrok && !isZai && !isMoonshot && !isTogether &&
 		!isCFGateway && !isNvidia && !isAntLing)
-	c.SupportsFinishReason = ptrOf(true)
-	c.SupportsStrictMode = ptrOf(!isMoonshot && !isTogether && !isCFGateway && !isNvidia)
+	c.SupportsFinishReason = wire.PtrOf(true)
+	c.SupportsStrictMode = wire.PtrOf(!isMoonshot && !isTogether && !isCFGateway && !isNvidia)
 
 	maxTokensField := "max_completion_tokens"
 	if useMaxTokens {
@@ -76,10 +77,10 @@ func detectCompat(provider, baseURL, modelID string) config.Compat {
 	}
 	c.MaxTokensField = &maxTokensField
 
-	c.RequiresToolResultName = ptrOf(false)
-	c.RequiresAssistantAfterToolResult = ptrOf(false)
-	c.RequiresThinkingAsText = ptrOf(false)
-	c.RequiresReasoningContent = ptrOf(isDeepSeek)
+	c.RequiresToolResultName = wire.PtrOf(false)
+	c.RequiresAssistantAfterToolResult = wire.PtrOf(false)
+	c.RequiresThinkingAsText = wire.PtrOf(false)
+	c.RequiresReasoningContent = wire.PtrOf(isDeepSeek)
 	if isOpenCode {
 		// opencode-go reasoning maps onto the reasoning_content field
 		reasoningField := llm.FieldReasoningContent
@@ -91,17 +92,17 @@ func detectCompat(provider, baseURL, modelID string) config.Compat {
 
 	switch {
 	case isDeepSeek:
-		c.ThinkingFormat = ptrOf("deepseek")
+		c.ThinkingFormat = wire.PtrOf("deepseek")
 	case isZai:
-		c.ThinkingFormat = ptrOf("zai")
+		c.ThinkingFormat = wire.PtrOf("zai")
 	case isTogether:
-		c.ThinkingFormat = ptrOf("together")
+		c.ThinkingFormat = wire.PtrOf("together")
 	case isAntLing:
-		c.ThinkingFormat = ptrOf("ant-ling")
+		c.ThinkingFormat = wire.PtrOf("ant-ling")
 	case isOpenRouter:
-		c.ThinkingFormat = ptrOf(llm.AffinityOpenRouter)
+		c.ThinkingFormat = wire.PtrOf(llm.AffinityOpenRouter)
 	default:
-		c.ThinkingFormat = ptrOf(providerOpenAI)
+		c.ThinkingFormat = wire.PtrOf(providerOpenAI)
 	}
 
 	if cacheControlFormat != "" {
@@ -117,10 +118,10 @@ func detectCompat(provider, baseURL, modelID string) config.Compat {
 	c.SessionAffinityFormat = &sessionAffinity
 
 	longCache := !isTogether && !isCFWorkersAI && !isCFGateway && !isNvidia && !isAntLing
-	c.SupportsLongCache = ptrOf(longCache)
+	c.SupportsLongCache = wire.PtrOf(longCache)
 
 	// the routing key is verified on api.openai.com only
-	c.SupportsExplicitPromptCache = ptrOf(false)
+	c.SupportsExplicitPromptCache = wire.PtrOf(false)
 
 	return c
 }

@@ -50,7 +50,7 @@ func parseVercelGatewayModels(body []byte) ([]config.ModelConfig, error) {
 		m := config.ModelConfig{
 			ID:        d.ID,
 			Name:      d.Name,
-			Reasoning: ptrOf(slices.Contains(d.Tags, vercelReasoningTag)),
+			Reasoning: PtrOf(slices.Contains(d.Tags, vercelReasoningTag)),
 		}
 		if m.Name == "" {
 			m.Name = d.ID

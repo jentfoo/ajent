@@ -83,7 +83,7 @@ func parseOpenCodeModels(body []byte) ([]config.ModelConfig, error) {
 			m.Name = d.ID
 		}
 		if d.Capabilities.Reasoning != nil {
-			m.Reasoning = ptrOf(d.Capabilities.Reasoning.Supported)
+			m.Reasoning = PtrOf(d.Capabilities.Reasoning.Supported)
 		}
 		if d.Limit.Context > 0 {
 			m.ContextWindow = &d.Limit.Context

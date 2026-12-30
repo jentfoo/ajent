@@ -48,17 +48,17 @@ func applyThinking(body *compatRequest, req llm.Request) {
 	switch caps.Thinking {
 	case llm.ThinkingZAI:
 		if on {
-			body.Thinking = compatThinking{Type: "enabled", ClearThinking: ptrOf(false)}
+			body.Thinking = compatThinking{Type: "enabled", ClearThinking: PtrOf(false)}
 			setReasoningEffort(body, caps, lvl)
 		} else {
 			body.Thinking = compatThinking{Type: "disabled"}
 		}
 	case llm.ThinkingQwen:
 		if on {
-			body.EnableThinking = ptrOf(true)
+			body.EnableThinking = PtrOf(true)
 			setReasoningEffort(body, caps, lvl)
 		} else {
-			body.EnableThinking = ptrOf(false)
+			body.EnableThinking = PtrOf(false)
 		}
 	case llm.ThinkingQwenChatTemplate:
 		// the two core keys carry the level. Configured kwargs add on top without
@@ -103,15 +103,15 @@ func applyThinking(body *compatRequest, req llm.Request) {
 		// ant-ling sends effort only when the map holds a non-null string
 		if on {
 			if v, ok := caps.LevelMap[lvl]; ok && v != nil {
-				body.Reasoning = &compatReasoning{Effort: ptrOf(*v)}
+				body.Reasoning = &compatReasoning{Effort: PtrOf(*v)}
 			}
 		}
 	case llm.ThinkingTogether:
 		if on {
-			body.Reasoning = &compatReasoning{Enabled: ptrOf(true)}
+			body.Reasoning = &compatReasoning{Enabled: PtrOf(true)}
 			setReasoningEffort(body, caps, lvl)
 		} else {
-			body.Reasoning = &compatReasoning{Enabled: ptrOf(false)}
+			body.Reasoning = &compatReasoning{Enabled: PtrOf(false)}
 		}
 	case llm.ThinkingStringThinking:
 		if on {

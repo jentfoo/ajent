@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"maps"
 	"reflect"
 	"slices"
@@ -91,11 +90,11 @@ func (c *Compat) clone() *Compat {
 	for i, f := range out.AllowedFallbackModels {
 		out.AllowedFallbackModels[i].Cost = slices.Clone(f.Cost)
 	}
-	out.ChatTemplateKwargs = cloneRawMap(c.ChatTemplateKwargs)
-	out.ChatTemplateArgs = cloneRawMap(c.ChatTemplateArgs)
+	out.ChatTemplateKwargs = llm.CloneRawMap(c.ChatTemplateKwargs)
+	out.ChatTemplateArgs = llm.CloneRawMap(c.ChatTemplateArgs)
 	out.OpenRouterRouting = slices.Clone(c.OpenRouterRouting)
 	out.VercelGatewayRouting = slices.Clone(c.VercelGatewayRouting)
-	out.ExtraBody = cloneRawMap(c.ExtraBody)
+	out.ExtraBody = llm.CloneRawMap(c.ExtraBody)
 	clonePtrFields(&out)
 	return &out
 }
@@ -118,19 +117,6 @@ func (r *Routing) clone() *Routing {
 	out.PreferredThroughput = slices.Clone(r.PreferredThroughput)
 	out.PreferredLatency = slices.Clone(r.PreferredLatency)
 	return &out
-}
-
-// cloneRawMap deep copies a map whose values are raw JSON bytes, so an edit of
-// one value's bytes cannot reach the other side.
-func cloneRawMap(m map[string]json.RawMessage) map[string]json.RawMessage {
-	if m == nil {
-		return nil
-	}
-	out := make(map[string]json.RawMessage, len(m))
-	for k, v := range m {
-		out[k] = slices.Clone(v)
-	}
-	return out
 }
 
 // cloneLevelMap copies the effort pointers' targets, so an edit through one

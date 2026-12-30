@@ -112,7 +112,7 @@ func parseOpenRouterModels(body []byte) ([]config.ModelConfig, error) {
 		}
 		if slices.Contains(d.SupportedParameters, "reasoning") ||
 			slices.Contains(d.SupportedParameters, "include_reasoning") {
-			m.Reasoning = ptrOf(true)
+			m.Reasoning = PtrOf(true)
 		}
 		if d.Reasoning != nil {
 			// the catalogue names the efforts taken and a mandate: the same map a
@@ -127,7 +127,7 @@ func parseOpenRouterModels(body []byte) ([]config.ModelConfig, error) {
 			}
 		}
 		if slices.Contains(d.SupportedParameters, "tools") {
-			m.Compat = &config.Compat{SupportsToolChoice: ptrOf(true)}
+			m.Compat = &config.Compat{SupportsToolChoice: PtrOf(true)}
 		}
 		out = append(out, m)
 	}
@@ -150,7 +150,7 @@ func levelMapForEfforts(efforts []string) map[llm.Level]*string {
 			continue
 		}
 		if _, ok := supported[l.String()]; ok {
-			out[l] = ptrOf(l.String())
+			out[l] = PtrOf(l.String())
 		} else {
 			out[l] = nil
 		}

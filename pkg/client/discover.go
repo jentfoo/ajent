@@ -143,15 +143,15 @@ func InstanceDead(in Instance) bool {
 	if time.Since(in.Started()) < staleAfter {
 		return false // fresh: its writer may still be binding
 	}
-	return pidDead(in.PID)
+	return PIDDead(in.PID)
 }
 
-// pidDead reports whether no process with pid exists, judged with signal
+// PIDDead reports whether no process with pid exists, judged with signal
 // zero: it delivers nothing, EPERM means a live process this user cannot
 // signal (a PID reuse by another user), and anything undecidable reads as
 // alive. The os layer folds ESRCH into os.ErrProcessDone, so both spellings
-// of "no such process" count.
-func pidDead(pid int) bool {
+// of "no such process" count. The serving side's passive sweep shares it.
+func PIDDead(pid int) bool {
 	if pid <= 0 {
 		return false // no recorded pid: nothing to judge, leave the record
 	}

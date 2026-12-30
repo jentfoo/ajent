@@ -397,7 +397,11 @@ func splitThinkText(text, open, close, field string) BlockList {
 	var regions []region
 	var inside bool
 	for text != "" {
-		tag, at := nextThinkTag(text, open, close)
+		// whichever marker occurs first; neither present reports the open tag at -1
+		tag, at := open, strings.Index(text, open)
+		if j := strings.Index(text, close); j >= 0 && (at < 0 || j < at) {
+			tag, at = close, j
+		}
 		if at < 0 {
 			regions = append(regions, region{inside, text})
 			break
@@ -419,16 +423,6 @@ func splitThinkText(text, open, close, field string) BlockList {
 		}
 	}
 	return out
-}
-
-// nextThinkTag finds whichever marker occurs first, returning it and its offset.
-// Neither present reports the open tag at -1.
-func nextThinkTag(text, open, close string) (string, int) {
-	tag, at := open, strings.Index(text, open)
-	if j := strings.Index(text, close); j >= 0 && (at < 0 || j < at) {
-		tag, at = close, j
-	}
-	return tag, at
 }
 
 // downgradeImages replaces image blocks with a placeholder when the model does
@@ -820,19 +814,12 @@ func originForeign(o *Origin, target Origin) bool {
 	return o == nil || *o != target
 }
 
-// endpointForeign reports whether the producing endpoint itself differs: provider
-// or dialect mismatch. A model switch on the same endpoint is not foreign here.
-func endpointForeign(o *Origin, target Origin) bool {
-	if o == nil {
-		return true
-	}
-	return o.Provider != target.Provider || o.Dialect != target.Dialect
-}
-
-// callKindFor classifies how a message's origin crossed into the request.
+// callKindFor classifies how a message's origin crossed into the request. Nil
+// (unknown) provenance names a foreign endpoint; a model switch on the same
+// endpoint is not foreign here.
 func callKindFor(o *Origin, target Origin) callKind {
 	switch {
-	case endpointForeign(o, target):
+	case o == nil || o.Provider != target.Provider || o.Dialect != target.Dialect:
 		return callForeignEndpoint
 	case o.Model != target.Model:
 		return callForeignModel
@@ -1230,7 +1217,7 @@ func uniqueCallID(base string, taken map[string]struct{}) string {
 func normalizeCallID(id string, caps Capabilities, provider string, kind callKind) string {
 	switch caps.Dialect {
 	case DialectAnthropic:
-		return cutID(sanitizeID(id), 64)
+		return CutUTF8(sanitizeID(id), 64)
 	case DialectOpenAIResponses:
 		return responsesCallID(id, kind)
 	case DialectMistralConversations:
@@ -1241,11 +1228,11 @@ func normalizeCallID(id string, caps Capabilities, provider string, kind callKin
 			if len(nid) <= 40 {
 				return nid
 			}
-			return cutID(sanitizeID(callID), 31) + "_" + shortHash(id)[:8]
+			return CutUTF8(sanitizeID(callID), 31) + "_" + shortHash(id)[:8]
 		}
 		// openai caps a bare tool_call_id, while other providers accept longer ids verbatim
 		if provider == providerOpenAI && len(id) > maxCompatCallID {
-			return cutID(sanitizeID(id), maxCompatCallID)
+			return CutUTF8(sanitizeID(id), maxCompatCallID)
 		}
 		return id
 	}
@@ -1274,7 +1261,7 @@ func responsesCallID(id string, kind callKind) string {
 // normalizeIDPart sanitizes an id to [a-zA-Z0-9_-], caps it at 64 and trims a
 // trailing underscore.
 func normalizeIDPart(id string) string {
-	return strings.TrimRight(cutID(sanitizeID(id), 64), "_")
+	return strings.TrimRight(CutUTF8(sanitizeID(id), 64), "_")
 }
 
 // MistralCallID returns id in the nine-character alphanumeric form Mistral
@@ -1334,20 +1321,6 @@ func isAllowedIDRune(r rune) bool {
 	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' ||
 		r >= '0' && r <= '9' || r == '-' || r == '_'
 }
-
-// cutID cuts s to at most n bytes, dropping a partial trailing rune.
-func cutID(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
-}
-
-// utf8RuneStart reports whether the byte is a UTF-8 rune start.
-func utf8RuneStart(b byte) bool { return b&0xC0 != 0x80 }
 
 // shortHash returns an FNV-64a base36 digest of s, for ids that must be bounded and stable within
 // ajent. Only determinism matters here, and the exact hash function is free to change.

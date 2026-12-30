@@ -201,8 +201,8 @@ func TestDecorateLlamaCpp(t *testing.T) {
 
 	t.Run("clamps_opt_in_max_to_high", func(t *testing.T) {
 		m := model(true)
-		m.Caps.LevelMap = map[llm.Level]*string{llm.LevelMinimal: ptrOf("min"), llm.LevelLow: ptrOf("low"),
-			llm.LevelMedium: ptrOf("med"), llm.LevelHigh: ptrOf("high")} // no xhigh, no max
+		m.Caps.LevelMap = map[llm.Level]*string{llm.LevelMinimal: PtrOf("min"), llm.LevelLow: PtrOf("low"),
+			llm.LevelMedium: PtrOf("med"), llm.LevelHigh: PtrOf("high")} // no xhigh, no max
 		var body compatRequest
 		decorateLlamaCpp(&body, llm.Request{
 			Model: m, Reasoning: llm.ReasoningConfig{Level: llm.LevelMax},

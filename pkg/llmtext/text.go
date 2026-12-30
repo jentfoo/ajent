@@ -35,6 +35,21 @@ func JoinText(blocks llm.BlockList) string {
 	return sb.String()
 }
 
+// JoinThinking joins a block list's non-blank thinking blocks with newlines.
+// Text and tool blocks never contribute.
+func JoinThinking(blocks llm.BlockList) string {
+	var sb strings.Builder
+	for _, b := range blocks {
+		if tb, ok := b.(llm.ThinkingBlock); ok && strings.TrimSpace(tb.Text) != "" {
+			if sb.Len() > 0 {
+				sb.WriteRune('\n')
+			}
+			sb.WriteString(tb.Text)
+		}
+	}
+	return sb.String()
+}
+
 // FirstBlockText returns the text of the first non-blank text block in a list, or "".
 func FirstBlockText(blocks llm.BlockList) string {
 	for _, b := range blocks {

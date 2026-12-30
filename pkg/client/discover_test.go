@@ -97,6 +97,22 @@ func TestInstanceDead(t *testing.T) {
 	})
 }
 
+func TestPIDDead(t *testing.T) {
+	t.Parallel()
+
+	t.Run("zero_pid_undecidable", func(t *testing.T) {
+		assert.False(t, PIDDead(0))
+	})
+
+	t.Run("self_pid_alive", func(t *testing.T) {
+		assert.False(t, PIDDead(os.Getpid()))
+	})
+
+	t.Run("reaped_child_dead", func(t *testing.T) {
+		assert.True(t, PIDDead(reapChild(t)))
+	})
+}
+
 func TestDiscoverLiveFiltersStale(t *testing.T) {
 	f := newFakeSession(t)
 	f.writeRegistry(t) // live: this process's pid, fresh start

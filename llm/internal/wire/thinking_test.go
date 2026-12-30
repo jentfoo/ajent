@@ -224,7 +224,7 @@ func TestChatTemplateValues(t *testing.T) {
 
 	caps := llm.Capabilities{Reasoning: true}
 	v := "on"
-	caps.LevelMap = map[llm.Level]*string{llm.LevelOff: &v, llm.LevelHigh: ptrOf("high")}
+	caps.LevelMap = map[llm.Level]*string{llm.LevelOff: &v, llm.LevelHigh: PtrOf("high")}
 
 	vals := map[string]json.RawMessage{
 		"temperature": json.RawMessage(`0.7`), // literal pass-through

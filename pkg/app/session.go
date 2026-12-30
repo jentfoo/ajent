@@ -577,32 +577,6 @@ func searchItems(prompts []session.Prompt) []tui.SearchItem {
 	return out
 }
 
-func rewindBody(row session.TreeRow) string {
-	var prefix string
-	switch row.Kind {
-	case session.RowUser:
-		prefix = "user: "
-	case session.RowAssistant:
-		prefix = "assistant: "
-	case session.RowCompaction:
-		prefix = "compaction: "
-	}
-	return strings.TrimPrefix(row.Label, prefix)
-}
-
-func roleTag(kind session.RowKind) (string, tui.ItemMark) {
-	switch kind {
-	case session.RowUser:
-		return "user", tui.MarkUser
-	case session.RowAssistant:
-		return "agent", tui.MarkAssistant
-	case session.RowCompaction:
-		return "compact", tui.MarkTool
-	default:
-		return "tool", tui.MarkTool
-	}
-}
-
 func pickSessionRoot(dialogs *interactionBroker, list []session.Info) (int, error) {
 	items := make([]tui.PickItem, len(list))
 	for i, in := range list {
@@ -968,11 +942,22 @@ func rewindPick(ui rewindSurface, entries []session.Entry, head string, arm func
 
 	items := make([]tui.PickItem, len(tree))
 	for i, row := range tree {
-		tag, mark := roleTag(row.Kind)
 		// Guide draws branches ("├──", "└──"); a flat trunk has none.
 		// Off shades rows no longer in context, so an abandoned fork recedes.
+		var tag, prefix string
+		var mark tui.ItemMark
+		switch row.Kind {
+		case session.RowUser:
+			tag, mark, prefix = "user", tui.MarkUser, "user: "
+		case session.RowAssistant:
+			tag, mark, prefix = "agent", tui.MarkAssistant, "assistant: "
+		case session.RowCompaction:
+			tag, mark, prefix = "compact", tui.MarkTool, "compaction: "
+		default:
+			tag, mark = "tool", tui.MarkTool
+		}
 		items[i] = tui.PickItem{
-			Label: row.Guide + rewindBody(row),
+			Label: row.Guide + strings.TrimPrefix(row.Label, prefix),
 			Tag:   tag,
 			Mark:  mark,
 			Off:   !row.Active,

@@ -37,7 +37,7 @@ func newStatsSink() *statsSink {
 func (s *statsSink) baseline(acct *tokens.Accounting) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.base = newStatsBaseline(acct)
+	s.base = statsBaseline{turns: acct.TurnsCount(), usage: acct.Total(), byModel: acct.ByModel()}
 }
 
 // ToolStart records the call, returning the hook that records how it ended.
@@ -89,14 +89,6 @@ type statsBaseline struct {
 	turns   int
 	usage   llm.Usage
 	byModel map[string]llm.Usage
-}
-
-func newStatsBaseline(acct *tokens.Accounting) statsBaseline {
-	var b statsBaseline
-	b.turns = acct.TurnsCount()
-	b.usage = acct.Total()
-	b.byModel = acct.ByModel()
-	return b
 }
 
 // usageDelta subtracts base term-wise, floored at zero since ledger terms only grow.

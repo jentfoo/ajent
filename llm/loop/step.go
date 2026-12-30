@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/go-analyze/bulk"
 
@@ -774,7 +773,7 @@ func runCall(ctx context.Context, c Call, p Planned, byName map[string]Tool, noT
 func malformed(c Call) llm.ToolResultBlock {
 	text := MalformedArgsText
 	if args := strings.TrimSpace(string(c.Input)); args != "" {
-		text += ": " + clipArgs(args)
+		text += ": " + llm.CutUTF8(args, maxArgsEvidence)
 	}
 	return errorBlock(c, text)
 }
@@ -799,17 +798,4 @@ func invoke(ctx context.Context, c Call, h func(context.Context, Call) (Result, 
 		res.Content = llm.BlockList{llm.TextBlock{Text: err.Error()}}
 	}
 	return res
-}
-
-// clipArgs cuts raw malformed arguments to the evidence cap, dropping a partial
-// trailing rune.
-func clipArgs(s string) string {
-	if len(s) <= maxArgsEvidence {
-		return s
-	}
-	n := maxArgsEvidence
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
 }

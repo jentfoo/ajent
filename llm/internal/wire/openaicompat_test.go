@@ -853,7 +853,7 @@ func TestBuildCompatBody(t *testing.T) {
 	t.Run("level_map_translates_the_effort", func(t *testing.T) {
 		req := baseReq()
 		req.Model.Caps.Reasoning, req.Model.Caps.Thinking = true, llm.ThinkingOpenAI
-		req.Model.Caps.LevelMap = map[llm.Level]*string{llm.LevelXHigh: ptrOf("high")}
+		req.Model.Caps.LevelMap = map[llm.Level]*string{llm.LevelXHigh: PtrOf("high")}
 		req.Reasoning = llm.ReasoningConfig{Level: llm.LevelXHigh}
 
 		body, err := buildCompatBody(req, compatProfile{})
@@ -1097,7 +1097,7 @@ func TestBuildCompatBody(t *testing.T) {
 
 	t.Run("profile_decorator_runs", func(t *testing.T) {
 		body, err := buildCompatBody(baseReq(), compatProfile{
-			decorate: func(b *compatRequest, _ llm.Request) { b.CachePrompt = ptrOf(true) },
+			decorate: func(b *compatRequest, _ llm.Request) { b.CachePrompt = PtrOf(true) },
 		})
 		require.NoError(t, err)
 		assert.Equal(t, true, decode(t, body)["cache_prompt"])

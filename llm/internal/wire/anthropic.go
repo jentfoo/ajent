@@ -273,7 +273,7 @@ func buildAnthropicRequest(req llm.Request) (antRequest, antMsgOptions, error) {
 
 // anthropicExtra returns the request's extra body keys over the model's.
 func anthropicExtra(req llm.Request) map[string]json.RawMessage {
-	return mergeExtra(req.Model.Caps.ExtraBody, req.ExtraBody)
+	return MergeExtra(req.Model.Caps.ExtraBody, req.ExtraBody)
 }
 
 // thinkingBudget returns the reasoning token budget for a resolved level, or zero
@@ -478,7 +478,7 @@ func anthropicBlocks(blocks llm.BlockList, caps llm.Capabilities, deferred map[s
 			case strings.TrimSpace(v.Text) == "":
 				continue // nothing to send
 			case caps.AllowEmptySignature:
-				out = append(out, antBlock{Type: antTypeThinking, Thinking: v.Text, Signature: ptrOf("")})
+				out = append(out, antBlock{Type: antTypeThinking, Thinking: v.Text, Signature: PtrOf("")})
 			default:
 				// an aborted stream's reasoning survives as visible text
 				out = append(out, antBlock{Type: antTypeText, Text: v.Text})
@@ -649,13 +649,13 @@ func anthropicTools(tools []llm.ToolSchema, caps llm.Capabilities, deferred map[
 		}
 		out[i] = antTool{Name: t.Name, Description: t.Description, InputSchema: schema}
 		if strict {
-			out[i].Strict = ptrOf(true)
+			out[i].Strict = PtrOf(true)
 		}
 		if _, ok := deferred[t.Name]; ok {
-			out[i].DeferLoading = ptrOf(true)
+			out[i].DeferLoading = PtrOf(true)
 		}
 		if caps.EagerToolInputStreaming {
-			out[i].EagerInputStreaming = ptrOf(true)
+			out[i].EagerInputStreaming = PtrOf(true)
 		}
 	}
 	return out

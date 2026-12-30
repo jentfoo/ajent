@@ -39,19 +39,6 @@ func (a promptAdapter) Reason(ctx context.Context, label string) (string, bool) 
 	return ans.Text, true
 }
 
-func toolSchema(reg *tools.Registry) func(name string) (llm.ToolSchema, bool) {
-	return func(name string) (llm.ToolSchema, bool) {
-		t, ok := reg.Get(name)
-		if !ok {
-			return llm.ToolSchema{}, false
-		}
-		sch := t.Schema()
-		sch.Name = name
-		sch.Description = t.Description()
-		return sch, true
-	}
-}
-
 // barrierOptions carries what one front end supplies to the shared barrier
 // construction: the model classifier inputs, config lists and the notify sink.
 // Mode, grants, prompter, noter and preview live in permit.Options, which this
@@ -77,10 +64,19 @@ func (d barrierOptions) options(o permit.Options) permit.Options {
 		providerFor: d.providerFor,
 		model:       d.model,
 		spend:       d.spend,
-		schema:      toolSchema(d.reg),
-		cwd:         config.Cwd(),
-		tmp:         os.TempDir(),
-		session:     d.session,
+		schema: func(name string) (llm.ToolSchema, bool) {
+			t, ok := d.reg.Get(name)
+			if !ok {
+				return llm.ToolSchema{}, false
+			}
+			sch := t.Schema()
+			sch.Name = name
+			sch.Description = t.Description()
+			return sch, true
+		},
+		cwd:     config.Cwd(),
+		tmp:     os.TempDir(),
+		session: d.session,
 	}.Classify
 	o.ClassifierModel = func() string { return d.model().Key() }
 	o.WriteRoots = []string{config.Cwd(), os.TempDir()}

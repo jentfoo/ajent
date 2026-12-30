@@ -56,14 +56,6 @@ func inPlaceToolAdditions(caps llm.Capabilities) bool {
 // Name returns the provider name.
 func (p *compatProvider) Name() string { return p.profile.name }
 
-// usesCompatBody reports whether caps build through the shared chat-completions
-// body: the dialect itself, or a responses model riding the max_completion_tokens
-// fallback. The split pass and the estimator gate on it together, so tool-result
-// images reach the wire exactly when they are counted.
-func usesCompatBody(caps llm.Capabilities) bool {
-	return llm.UsesCompatBody(caps)
-}
-
 // Stream sends a request and returns its normalized event stream. Each runtime
 // downgrade latches on its own refusal and retries once, so a first contact that
 // refuses both costs two extra calls and nothing after that.
@@ -215,10 +207,10 @@ func buildCompatBody(req llm.Request, profile compatProfile) ([]byte, error) {
 			body.ToolChoice = compatToolChoice(req.ToolChoice)
 		}
 		if caps.ParallelTools {
-			body.ParallelToolCalls = ptrOf(true)
+			body.ParallelToolCalls = PtrOf(true)
 		}
 		if caps.ZaiToolStream {
-			body.ToolStream = ptrOf(true)
+			body.ToolStream = PtrOf(true)
 		}
 	} else if hasToolHistory(req.Messages) && (len(req.Tools) > 0 || caps.RequiresToolsWithToolHistory) {
 		// endpoints needing the key once tool calls exist reject its absence, and
@@ -229,7 +221,7 @@ func buildCompatBody(req llm.Request, profile compatProfile) ([]byte, error) {
 	if caps.Store {
 		// store:false opts out of server-side storage, gated because not every
 		// completions endpoint accepts the key unlike the responses dialect
-		body.Store = ptrOf(false)
+		body.Store = PtrOf(false)
 	}
 	applyVercelGateway(&body, caps.VercelGatewayRouting)
 	if profile.decorate != nil {
@@ -240,12 +232,12 @@ func buildCompatBody(req llm.Request, profile compatProfile) ([]byte, error) {
 	}
 	// configured and per-request extra keys win over everything, including our
 	// own dynamic ones; request-level wins over the model's
-	return marshalMerged(body, mergeExtra(mergeExtra(body.extra, caps.ExtraBody), req.ExtraBody))
+	return marshalMerged(body, MergeExtra(MergeExtra(body.extra, caps.ExtraBody), req.ExtraBody))
 }
 
-// mergeExtra overlays src keys onto a clone of base as verbatim request body
+// MergeExtra overlays src keys onto a clone of base as verbatim request body
 // additions. Neither input map is modified.
-func mergeExtra(base, src map[string]json.RawMessage) map[string]json.RawMessage {
+func MergeExtra(base, src map[string]json.RawMessage) map[string]json.RawMessage {
 	out := maps.Clone(base)
 	if out == nil {
 		out = make(map[string]json.RawMessage, len(src))
@@ -513,7 +505,7 @@ func compatTools(tools []llm.ToolSchema, strict bool) []compatTool {
 	for i, t := range tools {
 		schema := compatToolSchema{Name: t.Name, Description: t.Description, Parameters: t.Parameters}
 		if strict {
-			schema.Strict = ptrOf(false)
+			schema.Strict = PtrOf(false)
 		}
 		out[i] = compatTool{Type: typeFunction, Function: schema}
 	}

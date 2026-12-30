@@ -43,7 +43,7 @@ func (p *responsesProvider) Name() string { return p.name }
 // Stream sends a request and returns its normalized event stream. The dialect
 // is chosen per model from the resolved capabilities, not sniffed at runtime.
 func (p *responsesProvider) Stream(ctx context.Context, req llm.Request) (llm.Stream, error) {
-	if usesCompatBody(req.Model.Caps) {
+	if llm.UsesCompatBody(req.Model.Caps) {
 		return p.fallback.Stream(ctx, req) // this model speaks chat-completions
 	}
 	body, err := buildResponsesBody(req)
@@ -79,7 +79,7 @@ func buildResponsesBody(req llm.Request) ([]byte, error) {
 	}
 	if req.MaxTokens > 0 {
 		// openai rejects a max_output_tokens below its floor
-		body.MaxOutputTokens = ptrOf(max(req.MaxTokens, respMinOutputTokens))
+		body.MaxOutputTokens = PtrOf(max(req.MaxTokens, respMinOutputTokens))
 	}
 	if req.Temperature != nil && caps.Temperature {
 		body.Temperature = req.Temperature
@@ -91,7 +91,7 @@ func buildResponsesBody(req llm.Request) ([]byte, error) {
 			body.ToolChoice = responsesToolChoice(req.ToolChoice)
 		}
 		if caps.ParallelTools {
-			body.ParallelTools = ptrOf(true)
+			body.ParallelTools = PtrOf(true)
 		}
 	}
 	if caps.Dialect == llm.DialectOpenAIResponses && caps.Reasoning {
@@ -115,12 +115,12 @@ func buildResponsesBody(req llm.Request) ([]byte, error) {
 	}
 	// replay rides the encrypted payload, never server-side state. The key is
 	// first-class on this dialect so it is always accepted
-	body.Store = ptrOf(false)
+	body.Store = PtrOf(false)
 	if req.Cache.Enabled && req.SessionID != "" && caps.PromptCacheKeyWanted() {
 		body.PromptCacheKey = clampPromptCacheKey(req.SessionID)
 	}
 	// configured extra keys win over our own, like the compat dialect
-	return marshalMerged(body, mergeExtra(caps.ExtraBody, req.ExtraBody))
+	return marshalMerged(body, MergeExtra(caps.ExtraBody, req.ExtraBody))
 }
 
 // responsesInput converts the content model to the typed input item list.
@@ -301,12 +301,12 @@ func responsesAddedTools(names []string, schemaByName map[string]llm.ToolSchema,
 	search = append(search, respItem{
 		Type: respTypeToolSearchCall, CallID: callID,
 		Execution: &respExec{Mode: valueClient}, Status: statusCompleted,
-		Query: strings.Join(added, " "), SearchLimit: ptrOf(len(tools)),
+		Query: strings.Join(added, " "), SearchLimit: PtrOf(len(tools)),
 	})
 	deferred := slices.Clone(tools)
 	for i := range deferred {
 		// the output lists them as load-on-demand so only a search materializes one
-		deferred[i].DeferLoading = ptrOf(true)
+		deferred[i].DeferLoading = PtrOf(true)
 	}
 	return append(search, respItem{Type: respTypeToolSearchOut, CallID: callID,
 		Execution: &respExec{Mode: valueClient}, Status: statusCompleted, Tools: deferred})
@@ -324,7 +324,7 @@ func responsesLoadedTool(t llm.ToolSchema, caps llm.Capabilities) respTool {
 		Parameters: t.Parameters}
 	if caps.SupportsStrict {
 		// explicit non-strict mirrors the chat-completions compat shape
-		out.Strict = ptrOf(false)
+		out.Strict = PtrOf(false)
 	}
 	return out
 }

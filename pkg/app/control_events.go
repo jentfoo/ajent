@@ -8,7 +8,6 @@ import (
 	"github.com/jentfoo/ajent/pkg/agent"
 	"github.com/jentfoo/ajent/pkg/ctl"
 	"github.com/jentfoo/ajent/pkg/llmtext"
-	"github.com/jentfoo/ajent/pkg/session"
 	"github.com/jentfoo/ajent/pkg/tui"
 )
 
@@ -236,8 +235,4 @@ func ctlUsageByModel(byModel map[string]llm.Usage) map[string]ctl.UsageData {
 		out[k] = ctlUsage(u)
 	}
 	return out
-}
-
-func ctlEntry(e session.Entry) ctl.Entry {
-	return ctl.Entry{ID: e.ID, ParentID: e.ParentID, Type: string(e.Type), TS: e.TS, Data: e.Data}
 }
