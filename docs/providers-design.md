@@ -187,10 +187,12 @@ sent:
   field rather than a role (anthropic today): the leading run of `RoleSystem`
   messages moves into `Request.System`, existing blocks first, then the run in
   list order. Without it such a builder silently drops the prompt of every
-  consumer that keeps it at the head of history. The lift covers the head only.
-  The two openai dialects keep their bodies: there a system message is an input
-  item while `Request.System` is top-level `instructions`, so a lift would not be
-  wire-neutral.
+  consumer that keeps it at the head of history. The lift covers the head
+  only, so it reruns after `repairTurns`: repairs that drop turns can expose
+  a leading system message the first lift ran past. The
+  two openai dialects keep their bodies: there a system message is an input
+  item while `Request.System` is top-level `instructions`, so a lift would not
+  be wire-neutral.
 - **System fold**, the lift's companion on every dialect: unless the model sets
   `supportsMidConvoSystemMessages`, every `RoleSystem` message past the head
   folds into the leading prompt, so a later instruction is read rather than
@@ -228,9 +230,9 @@ sent:
   in one assistant turn keep only the first, since neither shape can ever pair.
   A result whose id names no call emitted earlier in the request drops too:
   every dialect rejects it, so history surgery that removed the assistant turn
-  but kept its results, or a cut between a call and its answer, never reaches
-  the wire. A harness that wants that output seen degrades it to user text
-  before `Prepare`, which is its decision to make. An id a later exchange
+  but kept its results never reaches the wire. A harness that wants that
+  output seen degrades it to user text before `Prepare`, which is its decision
+  to make. An id a later exchange
   reuses is renamed instead of dropped: distinct round trips are distinct
   history, and both ship under unambiguous ids. (The agent loop rewrites
   degenerate and reused ids at the stream boundary, so live turns never carry
@@ -241,25 +243,37 @@ sent:
   anthropic rejects them at body marshal and the compat dialects would send them
   silently inside their `arguments` string. The paired error result quotes the
   clipped original, which is where replay still sees what the model emitted.
+- **Late result relocation**: an answer separated from its call by a turn
+  boundary (an interrupted turn, history surgery) rides back to a results turn
+  directly after the call's message, before orphan repair so a real answer
+  always beats the synthetic error. Left where it lies, the tool role would
+  trail a user turn on the wire, which strict endpoints reject. The latest
+  call carrying an id owns the results after it, matching the rename rule for
+  a reused id, and a new call with that id reopens the exchange so an earlier
+  answer does not make a later result an echo.
 - **User opener** for template-rendering servers: some render history through
   the model's chat template, and qwen-class templates raise when history opens
   on an assistant message, exactly what an assistant-first request (the
   `/init` survey) produces. A `RequiresUserOpener` pass after `repairTurns`
-  leads such a request with one constant synthetic user turn. Head-of-list is
-  the whole condition: transcripts never hold system messages, the compat
-  builders emit theirs as the first wire message themselves, the lift has
-  already moved a leading one into `System` on the dialects that carry it as a
-  field, and the fold has merged every later one into the leading prompt.
+  leads such a request with one constant synthetic user turn, landing after
+  any leading run of system messages: on a dialect that carries the prompt as
+  a role that system message is the legal head, and the template needs it
+  first. Only the first non-system message matters: earlier passes have
+  already moved or folded every other system message, and the compat builders
+  emit `Request.System` as the first wire message themselves.
 - **User tail**, the opener's mirror: the same servers also reject a history
   ending on tool results, the shape every mid-turn request produces. A
   `RequiresUserTail` pass runs last and closes it with the same constant user
-  turn.
+  turn, taking the assistant bridge ahead of itself on a target that requires
+  one, since the appended turn would otherwise follow the results directly.
 
 A placeholder ladder gives empty or image-only tool results something to say
 (or, when an image survives, a pointer to it). Some chat-completions providers
 require the reasoning-as-text shape, a tool-result name, an assistant reply
-between result turns and the next user message, or explicit non-strict tools,
-all driven by their capability gates.
+between result turns and the next real user message (a following results-only
+turn joins the batch's tool messages on the wire, where an assistant reply
+carrying no calls between two tool messages is itself rejected), or explicit
+non-strict tools, all driven by their capability gates.
 
 The pass can report what it changed: `PrepareWithReport` runs the identical
 passes beside a report whose entries carry a typed kind per edit, so consumers
@@ -786,10 +800,17 @@ so these notes hold only what each vendor forces on the adapter design.
 ### anthropic
 
 - System is a top-level field, not a message (`Prepare` lifts and enforces
-  this, see Normalization). The API accepts a content-carrying system message
-  only after a user turn and before an assistant one, so when
-  `supportsMidConvoSystemMessages` keeps one mid-conversation, the builder
-  holds it until the user run it sits in has ended.
+  this, see Normalization). The API's placement rule for a kept system
+  message is strict: it must immediately follow a user turn (or an assistant
+  one ending in a server tool result), and it must be the last entry or
+  directly precede an assistant turn. One anchor carries one system message,
+  so everything waiting on it merges, an effort marker included: its
+  `output_config` rides the merged message, so a tool addition landing on the
+  same anchor never costs the reply its level. An effort-only marker needs no
+  anchor, so one left waiting rides alone. Any other message with no anchor in
+  the request (one recorded after an assistant turn with no user turn
+  following) sits the request out rather than rendering a placement the API
+  rejects, and rides once a later user turn anchors it.
 - Tool results ride on **user** messages, never a tool role, and consecutive
   same-role messages must be merged.
 - Temperature must be dropped when thinking is enabled: silently, never an

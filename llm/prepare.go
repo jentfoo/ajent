@@ -36,38 +36,22 @@ const userOpener = "Continue."
 const toolImageLead = "Attached image(s) from tool result:"
 
 // Prepare returns req with its messages normalized for the target model:
-// system messages lifted or folded into the leading prompt, images downgraded,
-// leaked inline reasoning split back into thinking blocks, foreign reasoning
-// degraded or dropped, retention applied, tool-call ids made legal and reused
-// ones disambiguated, unanswered calls answered and dangling results dropped,
-// malformed tool-call inputs replaced with {}, and the user opener or tail
-// injected when the target requires one. Pointer-held blocks are normalised to values, so
-// everything past the pass type-switches on values alone. Every request path
-// passes through it so the estimator and the wire never disagree about what is
-// sent. It is idempotent, so calling it twice yields an identical request.
+// system lifted or folded, images downgraded, reasoning split, degraded or
+// dropped per retention and origin, tool-call ids made legal and reused ones
+// disambiguated, unanswered calls answered, dangling results dropped or moved
+// to their call, malformed inputs replaced with {}, and the user opener or tail
+// injected when required. Idempotent, and never writes through its input: clean
+// stages share the caller's arrays, and pointer-held blocks become values.
+// Every request path passes through it, so the estimator and the wire agree.
 //
-// PrepareWithReport runs the same pass beside a Report of every change made.
-//
-// The pass never writes through req.Messages or req.System: clean stages share
-// the input's backing arrays untouched, the lift clones System rather than
-// appending into it, and the origin stamp clones on first write.
-//
-// An assistant message with a nil Origin is unknown provenance and gets foreign
-// handling: kept thinking degrades per policy, tool-call ids are normalized and
-// replay signatures are dropped where the endpoint requires. A harness that
-// rebuilds messages from its own persistence calls StampOrigin once per rebuild
-// to keep same-model reasoning replay, since Origin never reaches the wire.
+// A nil Origin reads as unknown provenance and gets foreign handling; a harness
+// rebuilding history from persistence calls StampOrigin once per rebuild.
 func Prepare(req Request) Request { return prepare(req, nil) }
 
-// PrepareWithReport returns Prepare(req) beside a report of every change the
-// pass made. The report is deterministic, yielding the same changes in the
-// same order for the same input, and a settled pass reports Empty.
-//
-// One carve-out applies on a chat-completions model that requires thinking as
-// text and declares think tags. Kept reasoning renders back into inline text,
-// so prepared output re-splits on every pass. The bytes are idempotent, and
-// such a request reports ChangeInlineThinkingSplit and ChangeThinkingAsText
-// deterministically each time.
+// PrepareWithReport returns Prepare(req) beside a deterministic report of every
+// change; a settled pass reports Empty. One carve-out: a model requiring
+// thinking as text re-splits its own output every pass, so it reports
+// ChangeInlineThinkingSplit and ChangeThinkingAsText each time.
 func PrepareWithReport(req Request) (Request, Report) {
 	var rep Report
 	return prepare(req, &rep), rep
@@ -89,7 +73,12 @@ func prepare(req Request, rec *Report) Request {
 	msgs = normalizeContent(msgs, req.Reasoning.Retain, caps, target, rec)
 	msgs = splitToolResultImages(msgs, caps, rec) // compat carries tool images separately
 	msgs = repairToolInputs(msgs, rec)            // invalid args ride as {}, never raw
+	msgs = pullLateResults(msgs, rec)             // separated answers ride back to their calls
 	msgs = repairTurns(msgs, caps, rec)
+	// repairs can expose a new leading system message, so lift once more
+	req.Messages = msgs
+	req = liftSystem(req, caps, rec)
+	msgs = req.Messages
 	msgs = repairUserOpener(msgs, caps, rec) // template servers raise on assistant-first histories
 	msgs = repairUserTail(msgs, caps, rec)   // and on a history ending on tool results
 
@@ -115,19 +104,15 @@ func prepare(req Request, rec *Report) Request {
 	return req
 }
 
-// withContent returns m with content replaced, carrying every other field.
-// The one constructor every content-rewriting pass rebuilds through, so a
-// field added to Message later rides along without each pass being edited.
-// Passes that build a message from nothing keep constructing literals, since
-// those have no provenance to carry.
+// withContent returns m with content replaced, every other field carried, so a
+// new Message field rides along. Messages built from nothing stay literals.
 func withContent(m Message, content BlockList) Message {
 	m.Content = content
 	return m
 }
 
-// derefBlock returns b as a value block: a pointer-held block dereferences,
-// anything else passes through. The set is sealed on value receivers, so a
-// pointer satisfies Block yet vanishes from every value type-switch downstream.
+// derefBlock returns b as a value block: pointer-held blocks dereference, so
+// they type-switch downstream like every other block.
 func derefBlock(b Block) Block {
 	switch v := b.(type) {
 	case *TextBlock:
@@ -178,9 +163,8 @@ func pointerBlock(b Block) bool {
 	}
 }
 
-// derefMessages normalises every block list a request carries: message
-// content and the content nested in each tool result arrive value-typed.
-// Messages clone only where a pointer block was found.
+// derefMessages makes every block list value-typed: message content and the
+// content nested in each tool result. Clones only where a pointer was found.
 func derefMessages(msgs []Message) []Message {
 	var out []Message
 	for i, m := range msgs {
@@ -218,9 +202,9 @@ func derefMessages(msgs []Message) []Message {
 	return out
 }
 
-// StampOrigin returns msgs with every assistant message's Origin set from m, for
-// history one model produced whole. Never writes through its input. Call once
-// per rebuild from persistence, before the messages reach Prepare.
+// StampOrigin returns msgs with every assistant Origin set from m, for history
+// one model produced whole; never writes through its input. Call once per
+// rebuild from persistence, before the messages reach Prepare.
 func StampOrigin(msgs []Message, m Model) []Message {
 	target := Origin{Provider: m.Provider, Dialect: m.Caps.Dialect, Model: m.ID}
 	var out []Message // cloned once a stamp lands; nil while none do
@@ -240,11 +224,9 @@ func StampOrigin(msgs []Message, m Model) []Message {
 	return out
 }
 
-// liftSystem moves the leading run of RoleSystem messages' blocks into System
-// on a dialect that carries the system prompt as a top level field rather than
-// a role, in list order after the blocks already there. System grows by
-// clone, never by appending into the caller's array. A second pass finds
-// nothing to lift.
+// liftSystem moves the leading run of RoleSystem blocks into System on a
+// dialect carrying the prompt as a field, after the blocks already there.
+// System grows by clone; a second pass finds nothing to lift.
 func liftSystem(req Request, caps Capabilities, rec *Report) Request {
 	if caps.SystemAsRole || len(req.Messages) == 0 || req.Messages[0].Role != RoleSystem {
 		return req
@@ -261,10 +243,9 @@ func liftSystem(req Request, caps Capabilities, rec *Report) Request {
 	return req
 }
 
-// foldSystem merges every system message past the head into the leading system
-// prompt on a model without supportsMidConvoSystemMessages: into the last leading
-// system message when one leads, since every builder emits System before the
-// messages, otherwise into System itself. A second pass finds nothing to fold.
+// foldSystem merges every system message past the head into the leading prompt
+// on a model without supportsMidConvoSystemMessages: the last leading system
+// message when one leads, else System itself. A second pass finds nothing.
 func foldSystem(req Request, caps Capabilities, rec *Report) Request {
 	if caps.SupportsMidConvoSystemMessages || len(req.Messages) == 0 {
 		return req
@@ -301,9 +282,8 @@ func foldSystem(req Request, caps Capabilities, rec *Report) Request {
 	return req
 }
 
-// takeBlocks returns the list a rewrite of src at slot j appends into: an
-// existing rebuild passes through, otherwise everything before j is cloned so
-// later writes never land in shared memory.
+// takeBlocks returns the list a rewrite of src at slot j appends into, cloning
+// everything before j so later writes never land in shared memory.
 func takeBlocks(content, src BlockList, j int) BlockList {
 	if content != nil {
 		return content
@@ -321,11 +301,9 @@ func keepBlock(content BlockList, b Block) BlockList {
 	return append(content, b)
 }
 
-// splitInlineThinking moves reasoning that leaked into an assistant text block
-// back out into thinking blocks for chat-completions models emitting tags on
-// the content channel. One stray tag makes template-rendering servers re-emit
-// the message every later turn, multiplying the prompt past what the estimator
-// counted. The transcript stays verbatim, only the request copy is restructured.
+// splitInlineThinking moves tag-leaked reasoning from assistant text back into
+// thinking blocks, since one stray tag makes template servers re-emit the
+// message every turn. The transcript stays verbatim.
 func splitInlineThinking(msgs []Message, caps Capabilities, rec *Report) []Message {
 	if caps.Dialect != DialectOpenAICompletions || !caps.Reasoning {
 		return msgs
@@ -383,12 +361,9 @@ func hasThinkMarker(content BlockList, open, close string) bool {
 	})
 }
 
-// splitThinkText splits one text at its reasoning markers, returning the
-// regions as thinking and text blocks in order. A close tag with no opening tag
-// opens the region at the previous boundary, which is how a reasoning tail that
-// leaked into the text channel reads: the opening tag sits further back, before
-// reasoning already recorded as its own block. field rides the recovered block
-// so providers that replay thinking send it back on the right channel.
+// splitThinkText splits one text at its reasoning markers into thinking and
+// text blocks in order; a close tag with no open starts the region at the
+// previous boundary. field rides the recovered thinking block.
 func splitThinkText(text, open, close, field string) BlockList {
 	type region struct {
 		thinking bool
@@ -426,8 +401,7 @@ func splitThinkText(text, open, close, field string) BlockList {
 }
 
 // downgradeImages replaces image blocks with a placeholder when the model does
-// not accept them, collapsing consecutive placeholders to one. Every role gets
-// the same placeholder, so a resumed assistant image never fails the request.
+// not accept them, collapsing runs; every role gets the same placeholder.
 func downgradeImages(msgs []Message, caps Capabilities, rec *Report) []Message {
 	if caps.Images || !hasImageBlock(msgs) {
 		return msgs
@@ -514,10 +488,8 @@ func appendPlaceholder(blocks BlockList, p string) BlockList {
 }
 
 // splitToolResultImages moves images out of compat tool results into a following
-// user message, since chat-completions cannot carry them inside the tool role. It
-// gates on usesCompatBody so a responses model riding the compat fallback splits
-// too. It runs after the placeholder ladder so each result keeps its "(see attached
-// image)" text, and is idempotent: the second pass finds no images left in any result.
+// user message, since the tool role cannot carry them. Runs after the placeholder
+// ladder so each result keeps its "(see attached image)" text; idempotent.
 func splitToolResultImages(msgs []Message, caps Capabilities, rec *Report) []Message {
 	if !UsesCompatBody(caps) || !caps.Images || !hasImageBlock(msgs) {
 		return msgs // no image anywhere: the common path skips the per-message clones
@@ -554,10 +526,8 @@ func splitToolResultImages(msgs []Message, caps Capabilities, rec *Report) []Mes
 	return out
 }
 
-// thinkingAsText renders a kept thinking block as content in the target
-// model's inline spelling: inside its think tags when it declares them, bare
-// otherwise. splitInlineThinking already cut the block apart on those same
-// tags, so this is the round trip back to what the model emitted.
+// thinkingAsText renders a kept thinking block as content in the model's inline
+// spelling: inside its think tags when declared, bare otherwise.
 func thinkingAsText(b ThinkingBlock, caps Capabilities) TextBlock {
 	if caps.ThinkOpen != "" && caps.ThinkClose != "" {
 		return TextBlock{Text: caps.ThinkOpen + b.Text + caps.ThinkClose}
@@ -565,13 +535,10 @@ func thinkingAsText(b ThinkingBlock, caps Capabilities) TextBlock {
 	return TextBlock{Text: b.Text}
 }
 
-// normalizeContent merges retention with cross-model degradation: thinking kept,
-// degraded to text or dropped per the resolved policy against target origin,
-// foreign text signatures stripped, tool-call ids normalized for the target.
-//
-// Call ids rewrite consistently across one request, keeping every result
-// attached to its call. Assistant messages emptied by the pass are dropped. A
-// list needing none of that passes through untouched.
+// normalizeContent applies retention and cross-model degradation: thinking kept,
+// text-degraded or dropped per policy against target origin, foreign signatures
+// stripped, tool-call ids normalized with their results in step. Emptied
+// assistant messages drop; a clean list passes through untouched.
 func normalizeContent(msgs []Message, policy RetainPolicy, caps Capabilities, target Origin, rec *Report) []Message {
 	policy = resolveRetention(policy, caps)
 	keepFrom, lastAssistant := retentionBounds(msgs)
@@ -708,11 +675,9 @@ func normalizeContent(msgs []Message, policy RetainPolicy, caps Capabilities, ta
 }
 
 // degradeForeignBlocks strips text signatures and normalizes tool-call ids on a
-// foreign message, recording rewrites in rename so its results follow. A
-// same-origin message keeps its blocks. Both paths route every result through
-// applyLadderToResults, which owns call id mapping and the placeholder ladder.
-// Content clones only when a change lands. changed reports whether anything
-// was rewritten.
+// foreign message, recording rewrites in rename so its results follow; a
+// same-origin message keeps its blocks. changed reports whether anything was
+// rewritten.
 func degradeForeignBlocks(m Message, caps Capabilities, target Origin, rename map[string]string, rec *Report) (Message, bool) {
 	if !originForeign(m.Origin, target) {
 		return applyLadderToResults(m, rename, rec)
@@ -754,9 +719,8 @@ func degradeForeignBlocks(m Message, caps Capabilities, target Origin, rename ma
 	return laddered, content != nil || ladderChanged
 }
 
-// ladderResult rewrites one tool result for the target: its call id through
-// rename and the placeholder ladder when no text survives. changed reports
-// whether either applied, and each edit records independently.
+// ladderResult rewrites one tool result: its call id through rename, plus the
+// placeholder ladder when no text survives. changed reports whether either applied.
 func ladderResult(tr ToolResultBlock, rename map[string]string, rec *Report) (ToolResultBlock, bool) {
 	nid := rename[tr.CallID]
 	if nid == "" && trHasText(tr.Content) { // the ladder only pads when no text survives
@@ -773,9 +737,8 @@ func ladderResult(tr ToolResultBlock, rename map[string]string, rec *Report) (To
 	return out, true
 }
 
-// applyLadderToResults maps each result call id through the rename map and runs
-// the placeholder ladder over every tool result. Content clones only when a
-// change lands. changed reports whether anything was rewritten.
+// applyLadderToResults maps each result call id through rename and runs the
+// placeholder ladder over every tool result. changed reports whether anything was rewritten.
 func applyLadderToResults(m Message, rename map[string]string, rec *Report) (Message, bool) {
 	var content BlockList // rebuilt blocks once a change lands
 	for i, b := range m.Content {
@@ -815,8 +778,7 @@ func originForeign(o *Origin, target Origin) bool {
 }
 
 // callKindFor classifies how a message's origin crossed into the request. Nil
-// (unknown) provenance names a foreign endpoint; a model switch on the same
-// endpoint is not foreign here.
+// (unknown) provenance names a foreign endpoint; a same-endpoint model switch is not.
 func callKindFor(o *Origin, target Origin) callKind {
 	switch {
 	case o == nil || o.Provider != target.Provider || o.Dialect != target.Dialect:
@@ -828,9 +790,8 @@ func callKindFor(o *Origin, target Origin) callKind {
 	}
 }
 
-// applyPlaceholderLadder prepends a placeholder when a tool result has no text:
-// "(see attached image)" when an image survives, else "(no tool output)". The
-// second return names the placeholder used, empty when none was.
+// applyPlaceholderLadder prepends "(see attached image)" or "(no tool output)"
+// when a tool result has no text. The second return names it, empty when none.
 func applyPlaceholderLadder(tr ToolResultBlock) (ToolResultBlock, string) {
 	if trHasText(tr.Content) {
 		return tr, ""
@@ -852,15 +813,10 @@ func trHasText(content BlockList) bool {
 	})
 }
 
-// repairUserOpener leads an assistant-first history with one synthetic user
-// turn when the target requires it, since qwen-class chat templates scan for a
-// user query and raise when none precedes the first assistant message. The
-// opener lands after any leading run of system messages: on a dialect that
-// carries the prompt as a role a leading system message is the legal head, and
-// the template needs it first. Only the first non-system message matters:
-// liftSystem has already moved a leading one into System on the dialects that
-// carry it as a field, and foldSystem has merged every later one into the
-// leading prompt.
+// repairUserOpener leads an assistant-first history with one synthetic user turn
+// when the target requires it, landing after any leading system run so the head
+// stays legal where the prompt rides as a role. Only the first non-system
+// message matters: the lift and fold have settled every other system message.
 func repairUserOpener(msgs []Message, caps Capabilities, rec *Report) []Message {
 	if !caps.RequiresUserOpener || len(msgs) == 0 {
 		return msgs
@@ -882,13 +838,8 @@ func repairUserOpener(msgs []Message, caps Capabilities, rec *Report) []Message 
 	return append(out, msgs[head:]...)
 }
 
-// repairUserTail closes a history that ends on tool results with one synthetic
-// user turn when the target requires it, since template-rendering servers
-// reject such a tail with "No user query found in messages". It runs last,
-// after every pass that can move the tail: orphan repair synthesizes result
-// turns and the image split creates a trailing user message carrying images,
-// whose text lead is a tail that must not be nudged. Idempotent, because the
-// appended turn is text.
+// repairUserTail closes a tool-results-only tail with one synthetic user turn,
+// running last; a bridge-requiring target takes the assistant reply first.
 func repairUserTail(msgs []Message, caps Capabilities, rec *Report) []Message {
 	if !caps.RequiresUserTail || len(msgs) == 0 {
 		return msgs
@@ -896,25 +847,118 @@ func repairUserTail(msgs []Message, caps Capabilities, rec *Report) []Message {
 	if !OnlyToolResults(msgs[len(msgs)-1].Content) {
 		return msgs
 	}
-	out := make([]Message, 0, len(msgs)+1)
+	out := make([]Message, 0, len(msgs)+2)
 	out = append(out, msgs...)
+	if caps.RequiresAssistantAfterToolResult {
+		out = append(out, Text(RoleAssistant, processedTools))
+		reportAdd(rec, Change{Kind: ChangeAssistantBridgeInjected, Text: processedTools})
+	}
 	out = append(out, Text(RoleUser, userOpener))
 	reportAdd(rec, Change{Kind: ChangeUserTailInjected, Text: userOpener})
 	return out
 }
 
-// repairTurns enforces request well-formedness: errored assistant turns are
-// skipped along with their tool results (their results would be an unmatched
-// tool_result Anthropic rejects), aborted ones stay because the abort path fills
-// every pending call, and unanswered calls receive a synthetic error result.
-// Empty ids drop and two calls sharing one id inside a batch keep only the
-// first, the only shapes that still cannot pair. A result whose id names no
-// call emitted earlier in the request drops too: every dialect rejects it, so
-// history surgery that dropped a turn but kept its results must not reach the
-// wire. An id a later exchange reuses is renamed instead: distinct round trips
-// are distinct history, and both ship. A list needing none of those repairs
-// passes through untouched. The id maps stay eager: building them is the scan
-// that detects a needed repair.
+// flushesPending reports whether m opens a new exchange, where unanswered calls
+// take their synthetic results: a live assistant turn (an errored one drops with
+// its calls), or a user turn carrying more than tool results.
+func flushesPending(m Message) bool {
+	return (m.Role == RoleAssistant && m.Stop != StopError) ||
+		(m.Role == RoleUser && !OnlyToolResults(m.Content))
+}
+
+// pullLateResults moves a turn-separated result to a results turn right after
+// its call, the latest call with that id owning the results after it.
+func pullLateResults(msgs []Message, rec *Report) []Message {
+	boundary := make([]bool, len(msgs)) // where repairTurns flushes pending calls
+	for i, m := range msgs {
+		boundary[i] = flushesPending(m)
+	}
+
+	type callSite struct{ msg, block int }
+	latest := map[string]callSite{} // call id -> where its latest live emission sits
+	answered := map[string]struct{}{}
+	pulled := map[int]BlockList{}     // call-message index -> blocks moving after it
+	removed := map[int]map[int]bool{} // message index -> block indexes pulled out
+	for j, m := range msgs {
+		for k, b := range m.Content {
+			switch v := b.(type) {
+			case ToolCallBlock:
+				if v.ID == "" || m.Role != RoleAssistant || !boundary[j] {
+					continue
+				}
+				latest[v.ID] = callSite{msg: j, block: k}
+				delete(answered, v.ID) // a new exchange reopens the id
+			case ToolResultBlock:
+				if v.CallID == "" {
+					continue
+				}
+				if _, dup := answered[v.CallID]; dup {
+					continue // an echo: repairTurns drops it where it lies
+				}
+				site, ok := latest[v.CallID]
+				if !ok {
+					continue // orphan or an errored turn's call: repairTurns drops it
+				}
+				answered[v.CallID] = struct{}{}
+				if !crossesBoundary(boundary, site.msg, j) {
+					continue // adjacent answer already pairs on the wire
+				}
+				if pulled[site.msg] == nil {
+					pulled[site.msg] = BlockList{}
+				}
+				pulled[site.msg] = append(pulled[site.msg], v)
+				if removed[j] == nil {
+					removed[j] = map[int]bool{}
+				}
+				removed[j][k] = true
+				reportAdd(rec, Change{Kind: ChangeToolResultMoved, CallID: v.CallID})
+			}
+		}
+	}
+	if len(pulled) == 0 {
+		return msgs
+	}
+	// ride in call order, matching the results turns the loop itself emits
+	for _, blocks := range pulled {
+		slices.SortStableFunc(blocks, func(a, b Block) int {
+			return latest[a.(ToolResultBlock).CallID].block - latest[b.(ToolResultBlock).CallID].block
+		})
+	}
+
+	out := make([]Message, 0, len(msgs)+len(pulled))
+	for i, m := range msgs {
+		if rm := removed[i]; len(rm) > 0 {
+			content := make(BlockList, 0, len(m.Content)-len(rm))
+			for k, b := range m.Content {
+				if !rm[k] {
+					content = append(content, b)
+				}
+			}
+			if len(content) > 0 {
+				out = append(out, withContent(m, content))
+			} else {
+				reportAdd(rec, Change{Kind: ChangeMessageDropped, Reason: reasonEmptiedByRepair})
+			}
+		} else {
+			out = append(out, m)
+		}
+		if blocks, ok := pulled[i]; ok {
+			out = append(out, Message{Role: RoleUser, Content: blocks})
+		}
+	}
+	return out
+}
+
+// crossesBoundary reports a boundary between call i and result j, j included.
+func crossesBoundary(boundary []bool, i, j int) bool {
+	return slices.Contains(boundary[i+1:j+1], true)
+}
+
+// repairTurns enforces request well-formedness: errored assistant turns drop
+// with their results, unanswered calls get a synthetic error result, empty ids
+// and same-batch duplicate ids drop, a result naming no earlier call drops, and
+// an id a later exchange reuses is renamed so both ship. A clean list passes
+// through untouched.
 func repairTurns(msgs []Message, caps Capabilities, rec *Report) []Message {
 	var out []Message // nil while every message passes through untouched
 	// fork copies the messages already passed through on the first change, so a
@@ -944,6 +988,7 @@ func repairTurns(msgs []Message, caps Capabilities, rec *Report) []Message {
 				continue // already answered by a real result in this batch
 			}
 			delete(pending, id)
+			answered[id] = struct{}{} // the synthetic answer owns the id: a later result is an echo
 			content = append(content, ToolResultBlock{
 				CallID: c.ID, ToolName: c.Name, IsError: true,
 				Content: BlockList{TextBlock{Text: noResult}},
@@ -970,14 +1015,16 @@ func repairTurns(msgs []Message, caps Capabilities, rec *Report) []Message {
 			continue
 		}
 
-		// a new turn boundary flushes any still-unanswered prior calls first
-		if m.Role == RoleAssistant || (m.Role == RoleUser && !OnlyToolResults(m.Content)) {
+		// a new exchange flushes any still-unanswered prior calls first
+		if flushesPending(m) {
 			flushPending(i)
 		}
 
-		// some chat-completions providers need an assistant reply between a tool-result
-		// turn and the next user message. Every message recomputes whether it is one
-		if caps.RequiresAssistantAfterToolResult && lastWasResults && m.Role == RoleUser {
+		// some providers need an assistant reply between tool results and the next
+		// real user turn; a results-only turn joins the batch's tool messages
+		// instead, since a call-less assistant between two tool messages is rejected
+		if caps.RequiresAssistantAfterToolResult && lastWasResults &&
+			m.Role == RoleUser && !OnlyToolResults(m.Content) {
 			fork(i)
 			out = append(out, Text(RoleAssistant, processedTools))
 			reportAdd(rec, Change{Kind: ChangeAssistantBridgeInjected, Text: processedTools})
@@ -1089,10 +1136,8 @@ func repairTurns(msgs []Message, caps Capabilities, rec *Report) []Message {
 	return out
 }
 
-// RepairToolInputs returns m with every empty or invalid tool-call input
-// replaced by {}, so any message carrying one marshals for both storage and
-// the wire. Malformed arguments already failed their call at the stream
-// boundary, and survive only in its paired error result.
+// RepairToolInputs returns m with every empty or invalid tool-call input replaced
+// by {}, so the message marshals for storage and the wire alike.
 func RepairToolInputs(m Message) Message {
 	repaired, _ := repairCallInputs(m, nil)
 	return repaired
@@ -1144,11 +1189,10 @@ func repairCallInputs(m Message, rec *Report) (Message, bool) {
 // repairs stay recognizable in transcripts and request logs.
 const synthCallIDPrefix = "synth_"
 
-// RepairToolCallIDs returns m with every tool-call id that is empty, repeated
-// in m, or already used by history rewritten to a unique one, and reports
-// whether any id changed. History is every message the session already holds,
-// so a rewritten id cannot collide with the transcript either. Only a unique
-// id pairs a call with its own result on the wire.
+// RepairToolCallIDs returns m with every tool-call id that is empty, repeated in
+// m, or already used by history rewritten to a unique one, and reports whether
+// any changed. History is every message the session holds, so a rewritten id
+// cannot collide with the transcript either.
 func RepairToolCallIDs(m Message, history []Message) (Message, bool) {
 	// ids history already spent, joined by each first occurrence in m
 	taken := usedCallIDs(history)
@@ -1203,9 +1247,8 @@ func usedCallIDs(msgs []Message) map[string]struct{} {
 	return set
 }
 
-// synthCallID returns an id for the tool call at index i that no entry of taken holds.
-// Invalid input hashes as {}, matching the form the transcript persists, so the id
-// stays derivable from stored state.
+// synthCallID returns an id for the call at index i that no entry of taken holds;
+// invalid input hashes as {}, matching the persisted form.
 func synthCallID(tc ToolCallBlock, i int, taken map[string]struct{}) string {
 	input := tc.Input
 	if !json.Valid(input) {
@@ -1280,10 +1323,8 @@ func normalizeIDPart(id string) string {
 }
 
 // MistralCallID returns id in the nine-character alphanumeric form Mistral
-// validates tool call ids against: the id's own alphanumerics when they already
-// fit, else a digest of the whole id. Deterministic, so every replay of a turn
-// rewrites its ids the same way. Two sources may land on one form, which the
-// mistral builder resolves per request as it pairs calls with results.
+// validates: its own alphanumerics when they fit, else a digest. Deterministic,
+// so every replay rewrites alike; the mistral builder resolves collisions.
 func MistralCallID(id string) string {
 	alnum := mistralIDRunes(id)
 	if len(alnum) == mistralCallIDLen {

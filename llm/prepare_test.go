@@ -2029,3 +2029,297 @@ func TestStampOrigin(t *testing.T) {
 		assert.Equal(t, []string{"old", "planning", "concluding"}, thinkingTexts(stamped))
 	})
 }
+
+func TestPreparePullLateResults(t *testing.T) {
+	t.Parallel()
+
+	m := Model{Provider: "p", ID: "m", Caps: Capabilities{Dialect: DialectOpenAICompletions}}
+
+	t.Run("result_rides_back_to_its_call", func(t *testing.T) {
+		// history surgery left the answer on the far side of a turn boundary
+		in := []Message{
+			{Role: RoleAssistant, Content: BlockList{ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)}}},
+			Text(RoleAssistant, "meanwhile"),
+			{Role: RoleUser, Content: BlockList{ToolResultBlock{CallID: "c1", ToolName: "read",
+				Content: BlockList{TextBlock{Text: "body"}}}}},
+		}
+		prepared, report := PrepareWithReport(Request{Model: m, Messages: in})
+		out := prepared.Messages
+		require.Len(t, out, 3)
+		assert.Equal(t, RoleAssistant, out[0].Role)
+		assert.Equal(t, RoleUser, out[1].Role) // the result now follows its call
+		assert.Equal(t, RoleAssistant, out[2].Role)
+		assertChanges(t, report.Changes, []wantChange{
+			{kind: ChangeToolResultMoved, callID: "c1"},
+			{kind: ChangeMessageDropped, reasonSub: "emptied by repairs"},
+		})
+	})
+
+	t.Run("mixed_message_keeps_its_text", func(t *testing.T) {
+		in := []Message{
+			{Role: RoleAssistant, Content: BlockList{ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)}}},
+			{Role: RoleUser, Content: BlockList{TextBlock{Text: "a note"},
+				ToolResultBlock{CallID: "c1", Content: BlockList{TextBlock{Text: "body"}}}}},
+		}
+		out := Prepare(Request{Model: m, Messages: in}).Messages
+		require.Len(t, out, 3)
+		assert.Equal(t, RoleUser, out[1].Role) // the result rides back
+		assert.Equal(t, BlockList{TextBlock{Text: "a note"}}, out[2].Content)
+	})
+
+	t.Run("adjacent_result_untouched", func(t *testing.T) {
+		in := []Message{
+			{Role: RoleAssistant, Content: BlockList{ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)}}},
+			{Role: RoleUser, Content: BlockList{ToolResultBlock{CallID: "c1", ToolName: "read",
+				Content: BlockList{TextBlock{Text: "body"}}}}},
+		}
+		out := Prepare(Request{Model: m, Messages: in}).Messages
+		assert.Equal(t, in, restoreOriginNil(out))
+	})
+
+	t.Run("batch_results_split_across_calls", func(t *testing.T) {
+		// each answer lands directly after its own call's message
+		in := []Message{
+			{Role: RoleAssistant, Content: BlockList{
+				ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)},
+				ToolCallBlock{ID: "c2", Name: "read", Input: []byte(`{}`)},
+			}},
+			Text(RoleAssistant, "meanwhile"),
+			{Role: RoleUser, Content: BlockList{
+				ToolResultBlock{CallID: "c2", ToolName: "read", Content: BlockList{TextBlock{Text: "two"}}},
+				ToolResultBlock{CallID: "c1", ToolName: "read", Content: BlockList{TextBlock{Text: "one"}}},
+			}},
+		}
+		prepared, report := PrepareWithReport(Request{Model: m, Messages: in})
+		out := prepared.Messages
+		require.Len(t, out, 3)
+		assert.Equal(t, RoleUser, out[1].Role)
+		assert.Equal(t, "c1", out[1].Content[0].(ToolResultBlock).CallID)
+		assert.Equal(t, "c2", out[1].Content[1].(ToolResultBlock).CallID)
+		assert.Equal(t, RoleAssistant, out[2].Role)
+		assertChanges(t, report.Changes, []wantChange{
+			{kind: ChangeToolResultMoved, callID: "c2"},
+			{kind: ChangeToolResultMoved, callID: "c1"},
+			{kind: ChangeMessageDropped, reasonSub: "emptied by repairs"},
+		})
+	})
+
+	t.Run("reused_id_left_to_repair_turns", func(t *testing.T) {
+		// a result answering a renamed exchange follows repairTurns' rename map
+		in := []Message{
+			{Role: RoleAssistant, Content: BlockList{ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)}}},
+			Text(RoleUser, "again"),
+			{Role: RoleAssistant, Content: BlockList{ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)}}},
+			{Role: RoleUser, Content: BlockList{ToolResultBlock{CallID: "c1", Content: BlockList{TextBlock{Text: "body"}}}}},
+		}
+		out := Prepare(Request{Model: m, Messages: in}).Messages
+		require.Len(t, out, 5)
+		// the synthetic answer for the first exchange rides where the boundary was
+		assert.Equal(t, RoleUser, out[1].Role)
+		assert.True(t, OnlyToolResults(out[1].Content))
+		// the real result follows its renamed call
+		assert.Equal(t, "c1_2", out[3].Content[0].(ToolCallBlock).ID)
+		assert.Equal(t, "c1_2", out[4].Content[0].(ToolResultBlock).CallID)
+	})
+
+	t.Run("errored_call_results_untouched", func(t *testing.T) {
+		// the errored turn drops with its results wherever they sit
+		in := []Message{
+			{Role: RoleAssistant, Stop: StopError,
+				Content: BlockList{ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)}}},
+			Text(RoleUser, "note"),
+			{Role: RoleUser, Content: BlockList{ToolResultBlock{CallID: "c1", Content: BlockList{TextBlock{Text: "late"}}}}},
+		}
+		out := Prepare(Request{Model: m, Messages: in}).Messages
+		require.Len(t, out, 1)
+		assert.Equal(t, []Message{Text(RoleUser, "note")}, restoreOriginNil(out))
+	})
+
+	t.Run("reused_id_result_follows_latest_call", func(t *testing.T) {
+		// the latest call with a reused id owns the results after it
+		in := []Message{
+			{Role: RoleAssistant, Content: BlockList{ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)}}},
+			{Role: RoleAssistant, Content: BlockList{ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)}}},
+			Text(RoleUser, "q"),
+			{Role: RoleUser, Content: BlockList{ToolResultBlock{CallID: "c1", ToolName: "read",
+				Content: BlockList{TextBlock{Text: "body"}}}}},
+		}
+		out := Prepare(Request{Model: m, Messages: in}).Messages
+		require.Len(t, out, 5)
+		assert.Equal(t, "c1_2", out[2].Content[0].(ToolCallBlock).ID)
+		assert.Equal(t, "c1_2", out[3].Content[0].(ToolResultBlock).CallID) // the real result, kept
+		assert.Equal(t, "body", out[3].Content[0].(ToolResultBlock).Content[0].(TextBlock).Text)
+	})
+
+	t.Run("reused_id_across_exchanges", func(t *testing.T) {
+		// both exchanges keep their real answers, each riding to its own call
+		in := []Message{
+			{Role: RoleAssistant, Content: BlockList{ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)}}},
+			{Role: RoleUser, Content: BlockList{ToolResultBlock{CallID: "c1", ToolName: "read",
+				Content: BlockList{TextBlock{Text: "first"}}}}},
+			{Role: RoleAssistant, Content: BlockList{ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)}}},
+			Text(RoleUser, "q"),
+			{Role: RoleUser, Content: BlockList{ToolResultBlock{CallID: "c1", ToolName: "read",
+				Content: BlockList{TextBlock{Text: "second"}}}}},
+		}
+		prepared := Prepare(Request{Model: m, Messages: in})
+		out := prepared.Messages
+		require.Len(t, out, 5)
+		assert.Equal(t, "first", out[1].Content[0].(ToolResultBlock).Content[0].(TextBlock).Text)
+		assert.Equal(t, "second", out[3].Content[0].(ToolResultBlock).Content[0].(TextBlock).Text)
+		assert.Equal(t, out, Prepare(prepared).Messages)
+	})
+
+	t.Run("idempotent", func(t *testing.T) {
+		in := []Message{
+			{Role: RoleAssistant, Content: BlockList{ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)}}},
+			Text(RoleUser, "q"),
+			{Role: RoleUser, Content: BlockList{ToolResultBlock{CallID: "c1", Content: BlockList{TextBlock{Text: "body"}}}}},
+		}
+		once := Prepare(Request{Model: m, Messages: in})
+		twice := Prepare(once)
+		assert.Equal(t, once.Messages, twice.Messages)
+	})
+
+	t.Run("input_not_mutated", func(t *testing.T) {
+		in := []Message{
+			{Role: RoleAssistant, Content: BlockList{ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)}}},
+			Text(RoleUser, "q"),
+			{Role: RoleUser, Content: BlockList{ToolResultBlock{CallID: "c1", Content: BlockList{TextBlock{Text: "body"}}}}},
+		}
+		before := slices.Clone(in)
+		Prepare(Request{Model: m, Messages: in})
+		assert.Equal(t, before, in)
+	})
+}
+
+func TestPrepareBridgePlacement(t *testing.T) {
+	t.Parallel()
+
+	m := Model{Provider: "p", ID: "m", Caps: Capabilities{
+		Dialect:                          DialectOpenAICompletions,
+		RequiresAssistantAfterToolResult: true,
+	}}
+
+	t.Run("no_bridge_between_result_turns", func(t *testing.T) {
+		// parallel results join one tool-message run, never bridged
+		in := []Message{
+			{Role: RoleAssistant, Content: BlockList{
+				ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)},
+				ToolCallBlock{ID: "c2", Name: "read", Input: []byte(`{}`)},
+			}},
+			{Role: RoleUser, Content: BlockList{ToolResultBlock{CallID: "c1", Content: BlockList{TextBlock{Text: "one"}}}}},
+			{Role: RoleUser, Content: BlockList{ToolResultBlock{CallID: "c2", Content: BlockList{TextBlock{Text: "two"}}}}},
+			Text(RoleUser, "summarize"),
+		}
+		out := Prepare(Request{Model: m, Messages: in}).Messages
+		require.Len(t, out, 5)
+		assert.Equal(t, RoleUser, out[2].Role)
+		assert.True(t, OnlyToolResults(out[2].Content))
+		assert.Equal(t, RoleAssistant, out[3].Role)
+		assert.Equal(t, processedTools, out[3].Content[0].(TextBlock).Text)
+		assert.Equal(t, RoleUser, out[4].Role)
+		assert.Equal(t, "summarize", out[4].Content[0].(TextBlock).Text)
+	})
+
+	t.Run("idempotent", func(t *testing.T) {
+		in := []Message{
+			{Role: RoleAssistant, Content: BlockList{
+				ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)},
+				ToolCallBlock{ID: "c2", Name: "read", Input: []byte(`{}`)},
+			}},
+			{Role: RoleUser, Content: BlockList{ToolResultBlock{CallID: "c1", Content: BlockList{TextBlock{Text: "one"}}}}},
+			{Role: RoleUser, Content: BlockList{ToolResultBlock{CallID: "c2", Content: BlockList{TextBlock{Text: "two"}}}}},
+			Text(RoleUser, "summarize"),
+		}
+		once := Prepare(Request{Model: m, Messages: in})
+		twice := Prepare(once)
+		assert.Equal(t, once.Messages, twice.Messages)
+	})
+}
+
+func TestPrepareUserTailBridge(t *testing.T) {
+	t.Parallel()
+
+	m := Model{Provider: "p", ID: "m", Caps: Capabilities{
+		Dialect:                          DialectOpenAICompletions,
+		RequiresUserTail:                 true,
+		RequiresAssistantAfterToolResult: true,
+	}}
+
+	t.Run("bridge_precedes_tail", func(t *testing.T) {
+		// the tail must not follow results directly on a bridge-requiring target
+		in := []Message{
+			Text(RoleUser, "read it"),
+			{Role: RoleAssistant, Content: BlockList{ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)}}},
+			{Role: RoleUser, Content: BlockList{ToolResultBlock{CallID: "c1", ToolName: "read",
+				Content: BlockList{TextBlock{Text: "body"}}}}},
+		}
+		prepared, report := PrepareWithReport(Request{Model: m, Messages: in})
+		out := prepared.Messages
+		require.Len(t, out, 5)
+		assert.Equal(t, RoleUser, out[2].Role)
+		assert.Equal(t, RoleAssistant, out[3].Role)
+		assert.Equal(t, processedTools, out[3].Content[0].(TextBlock).Text)
+		assert.Equal(t, RoleUser, out[4].Role)
+		assert.Equal(t, userOpener, out[4].Content[0].(TextBlock).Text)
+		assertChanges(t, report.Changes, []wantChange{
+			{kind: ChangeAssistantBridgeInjected, text: processedTools},
+			{kind: ChangeUserTailInjected, text: userOpener},
+		})
+	})
+
+	t.Run("idempotent", func(t *testing.T) {
+		in := []Message{
+			Text(RoleUser, "read it"),
+			{Role: RoleAssistant, Content: BlockList{ToolCallBlock{ID: "c1", Name: "read", Input: []byte(`{}`)}}},
+			{Role: RoleUser, Content: BlockList{ToolResultBlock{CallID: "c1", ToolName: "read",
+				Content: BlockList{TextBlock{Text: "body"}}}}},
+		}
+		once := Prepare(Request{Model: m, Messages: in})
+		twice := Prepare(once)
+		assert.Equal(t, once.Messages, twice.Messages)
+	})
+}
+
+func TestPreparePostRepairLift(t *testing.T) {
+	t.Parallel()
+
+	// a dialect keeping mid-convo system messages, where nothing folds them
+	m := Model{Provider: "p", ID: "m", Caps: Capabilities{
+		Dialect: DialectAnthropic, SupportsMidConvoSystemMessages: true,
+	}}
+
+	t.Run("orphan_results_expose_leading_system", func(t *testing.T) {
+		// repairs expose a head the first lift ran past
+		in := []Message{
+			{Role: RoleUser, Content: BlockList{ToolResultBlock{CallID: "c1",
+				Content: BlockList{TextBlock{Text: "orphan"}}}}},
+			Text(RoleSystem, "late rules"),
+		}
+		prepared := Prepare(Request{Model: m, Messages: in})
+		assert.Empty(t, prepared.Messages)
+		assert.Equal(t, "late rules", BlocksText(prepared.System))
+		assert.Equal(t, prepared, Prepare(prepared))
+	})
+
+	t.Run("errored_head_exposes_leading_system", func(t *testing.T) {
+		in := []Message{
+			{Role: RoleAssistant, Stop: StopError, Content: BlockList{TextBlock{Text: "lost"}}},
+			Text(RoleSystem, "late rules"),
+			Text(RoleUser, "q"),
+		}
+		prepared := Prepare(Request{Model: m, Messages: in})
+		require.Len(t, prepared.Messages, 1)
+		assert.Equal(t, RoleUser, prepared.Messages[0].Role)
+		assert.Equal(t, "late rules", BlocksText(prepared.System))
+		assert.Equal(t, prepared, Prepare(prepared))
+	})
+
+	t.Run("stable_head_untouched", func(t *testing.T) {
+		in := []Message{Text(RoleSystem, "rules"), Text(RoleUser, "q")}
+		prepared := Prepare(Request{Model: m, Messages: in})
+		require.Len(t, prepared.Messages, 1)
+		assert.Equal(t, "rules", BlocksText(prepared.System))
+	})
+}

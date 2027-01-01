@@ -335,13 +335,10 @@ func anthropicOptions(req llm.Request, level llm.Level) antMsgOptions {
 	return o
 }
 
-// anthropicMessages converts the content model, collapsing to the user and
-// assistant roles the API accepts. A system role that still reaches it fails the
-// request: supportsSystemRole is a knob the dialect cannot honour, and Prepare
-// lifts a leading run and folds every later one unless the model keeps them.
-// Kept system messages, tool additions and effort markers wait for the user run
-// to end, since the API accepts a content-carrying system message only after a
-// user turn and before an assistant one.
+// anthropicMessages converts the content model onto the wire: user and assistant
+// roles, with kept system messages, tool additions and effort markers anchored
+// per the API's placement rule. A system role that still reaches it fails the
+// request.
 func anthropicMessages(msgs []llm.Message, o antMsgOptions) ([]antMessage, error) {
 	out := make([]antMessage, 0, len(msgs))
 	// references ride inside results unless additions ride in place
@@ -350,7 +347,11 @@ func anthropicMessages(msgs []llm.Message, o antMsgOptions) ([]antMessage, error
 		refs = nil
 	}
 	var additions []antBlock // tool_addition blocks from the user run so far
-	var pending []antMessage // system messages waiting for the user run to end
+	var pending []antMessage // system messages waiting for an anchor
+	// a system message anchors only after a user turn, one per anchor
+	anchored := func() bool {
+		return len(out) > 0 && out[len(out)-1].Role == roleUser
+	}
 	stage := func() {
 		if len(additions) > 0 {
 			pending = append(pending, antMessage{Role: roleSystem, Content: additions})
@@ -359,7 +360,20 @@ func anthropicMessages(msgs []llm.Message, o antMsgOptions) ([]antMessage, error
 	}
 	flush := func() {
 		stage()
-		out = append(out, pending...)
+		if len(pending) == 0 {
+			return
+		}
+		if !anchored() {
+			return // keep waiting for a user turn
+		}
+		merged := antMessage{Role: roleSystem, Content: []antBlock{}}
+		for _, p := range pending {
+			merged.Content = append(merged.Content, p.Content...)
+			if p.OutputConfig != nil {
+				merged.OutputConfig = p.OutputConfig // one marker per anchor, the latest level
+			}
+		}
+		out = append(out, merged)
 		pending = nil
 	}
 
@@ -386,13 +400,6 @@ func anthropicMessages(msgs []llm.Message, o antMsgOptions) ([]antMessage, error
 			pending = append(pending, antMessage{Role: roleSystem, Content: blocks})
 			continue
 		}
-		if m.Role == llm.RoleAssistant {
-			flush()
-			if o.effort != "" && m.Effort != "" {
-				// the marker the reply ran under, where its request put it
-				out = append(out, antEffortMarker(m.Effort))
-			}
-		}
 		blocks, err := anthropicBlocks(m.Content, o.caps, refs, o.loaded)
 		if err != nil {
 			return nil, err
@@ -402,6 +409,13 @@ func anthropicMessages(msgs []llm.Message, o antMsgOptions) ([]antMessage, error
 		}
 		if len(blocks) == 0 {
 			continue
+		}
+		if m.Role == llm.RoleAssistant {
+			if o.effort != "" && m.Effort != "" {
+				// the marker the reply ran under, where its request put it
+				pending = append(pending, antEffortMarker(m.Effort))
+			}
+			flush()
 		}
 		role := roleAssistant
 		if m.Role != llm.RoleAssistant {
@@ -415,9 +429,13 @@ func anthropicMessages(msgs []llm.Message, o antMsgOptions) ([]antMessage, error
 		}
 		out = append(out, antMessage{Role: role, Content: blocks})
 	}
-	flush()
 	if o.effort != "" {
-		out = append(out, antEffortMarker(o.effort)) // the level the reply to come runs at
+		pending = append(pending, antEffortMarker(o.effort)) // the level the reply to come runs at
+	}
+	flush()
+	// an unanchored tail marker rides alone: effort-only needs no anchor
+	if len(pending) > 0 && o.effort != "" {
+		out = append(out, antEffortMarker(o.effort))
 	}
 	return out, nil
 }
@@ -600,9 +618,7 @@ func sessionAffinityKeys(caps llm.Capabilities) []string {
 }
 
 // requestHeaders overlays the session-affinity keys and the request's own
-// headers onto base, cloning only when something is added so the common path
-// allocates nothing. Request headers win over everything: they are the most
-// specific layer and the caller owns the override.
+// headers onto base, cloning only when something is added. Request headers win.
 func requestHeaders(base map[string]string, req llm.Request) map[string]string {
 	keys := sessionAffinityKeys(req.Model.Caps)
 	if len(req.Headers) == 0 && (len(keys) == 0 || req.SessionID == "") {
@@ -960,11 +976,9 @@ func (s *anthropicStream) finish(cause error) []llm.Event {
 	return s.terminal(cause, s.terminated, s.inferStop, s.stopRaw, s.usage)
 }
 
-// mergeUsage folds another whole-response report into u, field by field, so a
+// mergeUsage folds another whole-response report into u field by field, so a
 // number only one report carries survives. Reports must be whole-response
-// totals: an increment would be counted twice. Anthropic splits cumulative
-// numbers across message_start and message_delta, which is why reports merge
-// rather than add.
+// totals: an increment would be counted twice.
 func mergeUsage(u *llm.Usage, o llm.Usage) {
 	u.Input = max(u.Input, o.Input)
 	u.Output = max(u.Output, o.Output)

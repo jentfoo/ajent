@@ -45,6 +45,7 @@ const (
 	ChangeToolNameBackfilled                   // a result missing its tool name took the call's
 	ChangeUserTailInjected                     // a synthetic user turn closed a tool-results-only tail
 	ChangeSystemFolded                         // a mid-conversation system message folded into the leading system prompt
+	ChangeToolResultMoved                      // a tool result relocated to directly follow its call
 )
 
 var changeKindNames = enumNames[ChangeKind]{
@@ -68,6 +69,7 @@ var changeKindNames = enumNames[ChangeKind]{
 	ChangeToolNameBackfilled:        "tool_name_backfilled",
 	ChangeUserTailInjected:          "user_tail_injected",
 	ChangeSystemFolded:              "system_folded",
+	ChangeToolResultMoved:           "tool_result_moved",
 }
 
 // Display reasons recorded on changes. For logs only, so the wording may change.

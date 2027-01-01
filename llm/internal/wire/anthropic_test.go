@@ -1272,6 +1272,77 @@ func TestAnthropicMidConversation(t *testing.T) {
 		assert.NotContains(t, string(body), "output_config")
 	})
 
+	t.Run("effort_marker_merges_tool_additions", func(t *testing.T) {
+		// additions landing on the reply's anchor carry its marker, so the level
+		// survives the merge instead of the marker dropping
+		req := baseReq()
+		req.Model.Caps.SupportsMidConvoEffort = true
+		req.Model.Caps.SupportsMidConvoToolChanges = true
+		req.Tools = []llm.ToolSchema{{Name: "read"}, {Name: "deep", Deferred: true}}
+		req.Messages = []llm.Message{
+			llm.Text(llm.RoleUser, "find tools"),
+			{Role: llm.RoleAssistant, Content: llm.BlockList{
+				llm.ToolCallBlock{ID: "call_1", Name: "read", Input: json.RawMessage(`{}`)}}},
+			{Role: llm.RoleUser, Content: llm.BlockList{
+				llm.ToolResultBlock{CallID: "call_1", ToolName: "read",
+					Content: llm.BlockList{llm.TextBlock{Text: "found"}}, AddedToolNames: []string{"deep"}}}},
+			{Role: llm.RoleAssistant, Content: llm.BlockList{llm.TextBlock{Text: "a"}}, Effort: "high"},
+			llm.Text(llm.RoleUser, "next"),
+		}
+
+		body, err := buildAnthropicBody(req)
+		require.NoError(t, err)
+		msgs := messages(t, body)
+		require.Len(t, msgs, 7)
+		// one system message holds both the addition and the reply's marker
+		assert.Equal(t, []any{map[string]any{"type": "tool_addition",
+			"tool": map[string]any{"type": "tool_reference", "name": "deep"}}}, msgs[3]["content"])
+		assert.Equal(t, map[string]any{"effort": "high"}, msgs[3]["output_config"])
+		assert.Equal(t, roleAssistant, msgs[4]["role"])
+		assert.Equal(t, map[string]any{"effort": "medium"}, msgs[6]["output_config"])
+	})
+
+	t.Run("effort_marker_merges_tail_additions", func(t *testing.T) {
+		// a tool loaded by the final results must not cost the reply its level
+		req := baseReq()
+		req.Model.Caps.SupportsMidConvoEffort = true
+		req.Model.Caps.SupportsMidConvoToolChanges = true
+		req.Tools = []llm.ToolSchema{{Name: "read"}, {Name: "deep", Deferred: true}}
+		req.Messages = []llm.Message{
+			llm.Text(llm.RoleUser, "find tools"),
+			{Role: llm.RoleAssistant, Content: llm.BlockList{
+				llm.ToolCallBlock{ID: "call_1", Name: "read", Input: json.RawMessage(`{}`)}}},
+			{Role: llm.RoleUser, Content: llm.BlockList{
+				llm.ToolResultBlock{CallID: "call_1", ToolName: "read",
+					Content: llm.BlockList{llm.TextBlock{Text: "found"}}, AddedToolNames: []string{"deep"}}}},
+		}
+
+		body, err := buildAnthropicBody(req)
+		require.NoError(t, err)
+		msgs := messages(t, body)
+		require.Len(t, msgs, 4)
+		assert.Equal(t, roleSystem, msgs[3]["role"])
+		assert.Equal(t, "tool_addition", msgs[3]["content"].([]any)[0].(map[string]any)["type"])
+		assert.Equal(t, map[string]any{"effort": "medium"}, msgs[3]["output_config"])
+	})
+
+	t.Run("effort_marker_survives_assistant_tail", func(t *testing.T) {
+		// effort-only needs no anchor, so the reply keeps its level
+		req := baseReq()
+		req.Model.Caps.SupportsMidConvoEffort = true
+		req.Messages = []llm.Message{
+			llm.Text(llm.RoleUser, "q"),
+			{Role: llm.RoleAssistant, Content: llm.BlockList{llm.TextBlock{Text: "a"}}, Effort: "high"},
+		}
+
+		body, err := buildAnthropicBody(req)
+		require.NoError(t, err)
+		msgs := messages(t, body)
+		require.Len(t, msgs, 4)
+		assert.Equal(t, roleSystem, msgs[3]["role"])
+		assert.Equal(t, map[string]any{"effort": "medium"}, msgs[3]["output_config"])
+	})
+
 	t.Run("stream_reports_the_effort", func(t *testing.T) {
 		// the reply records the level it ran at, so the next request replays its marker
 		srv, _ := sseServer(t, "anthropic/text.sse")
@@ -1361,6 +1432,59 @@ func TestAnthropicMidConversation(t *testing.T) {
 		tools := decodeBody(t, body)["tools"].([]any)
 		assert.NotNil(t, tools[0].(map[string]any)["cache_control"])
 		assert.NotContains(t, tools[1], "cache_control")
+	})
+
+	t.Run("system_after_assistant_waits_for_user", func(t *testing.T) {
+		// a system after an assistant turn rides at the next user anchor
+		req := baseReq()
+		req.Messages = []llm.Message{
+			llm.Text(llm.RoleUser, "q"),
+			llm.Text(llm.RoleAssistant, "a"),
+			llm.Text(llm.RoleSystem, "new rule"),
+			llm.Text(llm.RoleUser, "next"),
+		}
+		body, err := buildAnthropicBody(req)
+		require.NoError(t, err)
+		msgs := messages(t, body)
+		require.Len(t, msgs, 4)
+		assert.Equal(t, roleUser, msgs[2]["role"])
+		assert.Equal(t, roleSystem, msgs[3]["role"])
+		assert.Equal(t, "new rule", msgs[3]["content"].([]any)[0].(map[string]any)["text"])
+	})
+
+	t.Run("system_after_assistant_sits_out", func(t *testing.T) {
+		// nothing anchors it, so it waits for a later request
+		req := baseReq()
+		req.Messages = []llm.Message{
+			llm.Text(llm.RoleUser, "q"),
+			llm.Text(llm.RoleAssistant, "a"),
+			llm.Text(llm.RoleSystem, "unplaceable"),
+		}
+		body, err := buildAnthropicBody(req)
+		require.NoError(t, err)
+		msgs := messages(t, body)
+		require.Len(t, msgs, 2)
+		assert.NotContains(t, string(body), "unplaceable")
+	})
+
+	t.Run("pending_systems_merge_into_one", func(t *testing.T) {
+		// one anchor carries one system message: waiting ones merge
+		req := baseReq()
+		req.Messages = []llm.Message{
+			llm.Text(llm.RoleUser, "q"),
+			llm.Text(llm.RoleSystem, "first rule"),
+			llm.Text(llm.RoleSystem, "second rule"),
+			{Role: llm.RoleAssistant, Content: llm.BlockList{llm.TextBlock{Text: "a"}}},
+		}
+		body, err := buildAnthropicBody(req)
+		require.NoError(t, err)
+		msgs := messages(t, body)
+		require.Len(t, msgs, 3)
+		assert.Equal(t, roleSystem, msgs[1]["role"])
+		content := msgs[1]["content"].([]any)
+		require.Len(t, content, 2)
+		assert.Equal(t, "first rule", content[0].(map[string]any)["text"])
+		assert.Equal(t, "second rule", content[1].(map[string]any)["text"])
 	})
 }
 
