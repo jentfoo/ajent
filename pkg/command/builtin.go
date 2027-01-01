@@ -15,9 +15,9 @@ const (
 	levelError = tui.LevelError
 )
 
-// RegisterBuiltins installs /help, /model, /reasoning, /usage, /compact, /tools,
-// /session, /mcp, /reload, /agents, /settings and /exit into r against c. The driver adds
-// its feature commands (/plan*, /init) to the same registry on top.
+// RegisterBuiltins installs /help, /model, /model-bench, /reasoning, /usage, /copy,
+// /compact, /tools, /session, /mcp, /reload, /agents, /settings, /update and /exit
+// into r against c. The driver adds its feature commands (/plan*, /init) on top.
 func RegisterBuiltins(r *Registry, c Console) {
 	r.Register(Command{
 		Name:        "help",
@@ -31,6 +31,13 @@ func RegisterBuiltins(r *Registry, c Console) {
 		Args:        "[name]",
 		Complete:    modelCompletion(c),
 		Handler:     modelCommand,
+	})
+	r.Register(Command{
+		Name:        "model-bench",
+		Description: "benchmark models as the permission classifier",
+		Args:        "[name...]",
+		Complete:    modelBenchCompletion(c),
+		Handler:     modelBenchCommand,
 	})
 	r.Register(Command{
 		Name:        "reasoning",

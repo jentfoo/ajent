@@ -47,13 +47,7 @@ func applyModel(ctx context.Context, arg string, c Console) (llm.Model, bool, er
 	if arg != "" {
 		target, rerr := c.Models().Resolve(arg)
 		if rerr != nil {
-			// explain why the name did not select a model
-			var ambiguous *llm.ErrAmbiguousModel
-			if errors.As(rerr, &ambiguous) {
-				c.Notify(arg+" matches "+strings.Join(ambiguous.Candidates, ", "), levelWarn)
-			} else {
-				c.Notify("no model matches "+arg, levelWarn)
-			}
+			notifyUnresolvedModel(c, arg, rerr) // explain why the name did not select a model
 			return llm.Model{}, false, nil
 		}
 		m = target
@@ -136,16 +130,21 @@ func pickRoleModel(ctx context.Context, c Console, title, current string) (strin
 	return models[picked-1].Key(), nil
 }
 
+// modelCandidates returns every model key and alias, for completion.
+func modelCandidates(c Console) []string {
+	models := c.Models().Models()
+	out := make([]string, 0, len(models)*2)
+	for _, m := range models {
+		out = append(out, m.Key())
+		out = append(out, m.Aliases...)
+	}
+	return out
+}
+
 // modelCompletion returns model keys and aliases for /model argument completion.
 func modelCompletion(c Console) func(prefix string) []string {
 	return func(prefix string) []string {
-		models := c.Models().Models()
-		out := make([]string, 0, len(models)*2)
-		for _, m := range models {
-			out = append(out, m.Key())
-			out = append(out, m.Aliases...)
-		}
-		return filterPrefix(out, prefix)
+		return filterPrefix(modelCandidates(c), prefix)
 	}
 }
 

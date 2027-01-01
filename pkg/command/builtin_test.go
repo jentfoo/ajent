@@ -26,7 +26,7 @@ func TestRegisterBuiltinsInstallsAll(t *testing.T) {
 	RegisterBuiltins(r, c)
 
 	// the exact set and order of built-in commands is user-visible (help, docs)
-	want := []string{"help", "model", "reasoning", "usage", "copy", "compact", "tools",
+	want := []string{"help", "model", "model-bench", "reasoning", "usage", "copy", "compact", "tools",
 		"session", "mcp", "reload", "agents", "settings", "update", "exit"}
 	assert.Equal(t, want, commandNames(r))
 }

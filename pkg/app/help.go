@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/jentfoo/ajent/llm"
 	"github.com/jentfoo/ajent/pkg/agent"
@@ -48,11 +47,10 @@ type helpDeps struct {
 type helpController struct {
 	deps   helpDeps
 	system string // the doc block, built once so every request sends identical bytes
+	slot   slot   // the one answer in flight
 
-	mu     sync.Mutex
-	cancel context.CancelFunc // in-flight answer, nil when idle
 	// thread holds this run's Q&A pairs, touched only by the single live answer
-	// goroutine; a next ask reads it after done() released the slot.
+	// goroutine; a next ask reads it after the slot was released.
 	thread []llm.Message
 }
 
@@ -119,18 +117,14 @@ func (c *helpController) ask(ctx context.Context, question string) {
 	// pump, and a read from the answer goroutine would race it
 	model := c.deps.st.Model
 	ctx, cancel := context.WithCancel(ctx)
-	c.mu.Lock()
-	if c.cancel != nil {
-		c.mu.Unlock()
+	if !c.slot.claim(cancel) {
 		cancel()
 		c.deps.ui.Notify("help refused: an answer is already running", tui.LevelWarn)
 		return
 	}
-	c.cancel = cancel
-	c.mu.Unlock()
 
 	go func() {
-		defer c.done()
+		defer c.slot.release()
 		c.answer(ctx, model, question)
 	}()
 }
@@ -138,28 +132,7 @@ func (c *helpController) ask(ctx context.Context, question string) {
 // abort ends an in-flight answer and reports whether there was one. The stop
 // surfaces as the answer's own cancelled notice.
 func (c *helpController) abort() bool {
-	if c == nil {
-		return false
-	}
-	c.mu.Lock()
-	cancel := c.cancel
-	c.mu.Unlock()
-	if cancel == nil {
-		return false
-	}
-	cancel()
-	return true
-}
-
-// done releases the in-flight slot; every path out of answer cancels its context.
-func (c *helpController) done() {
-	c.mu.Lock()
-	cancel := c.cancel
-	c.cancel = nil
-	c.mu.Unlock()
-	if cancel != nil { // abort may have fired it already, a repeat is a no-op
-		cancel()
-	}
+	return c != nil && c.slot.abort()
 }
 
 // answer runs the request behind one question: docs as the system block, the

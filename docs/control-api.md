@@ -229,12 +229,13 @@ Params and results with their wire keys:
   entry as `queueIds`. Prompt lines only: slash and shell lines commit no message entry and
   surface through their effects instead. Several queued prompts may be joined into one user
   message at a step boundary, so one committed entry's `queueIds` can name several of your rows.
-- **`interrupt`** runs the Esc body. It aborts a running turn (then an `/init` survey, then a
-  `/help` answer, then a staged shell command) in that priority order, covers the between-turns
-  drain window, and clears queued prompts as `queue.dropped` with cause `interrupt`. `{stopped}`
-  names what it stopped (`turn`, `survey`, `help`, `shell`) and is empty when nothing ran.
-  On a one-shot an interrupt ends the run: `{stopped}` reads `turn` and the run exits once
-  the aborted turn drains, so there is no between-turns window to cover.
+- **`interrupt`** runs the Esc body. It aborts the active interruption target in priority order:
+  a running turn, an `/init` survey, a `/help` answer, a `/model-bench` run, a staged shell
+  command. It covers the between-turns drain window and clears queued prompts as
+  `queue.dropped` with cause `interrupt`. `{stopped}` names what it stopped (see
+  [Vocabularies](#vocabularies)), empty when nothing ran. On a one-shot an interrupt ends the
+  run: `{stopped}` reads `turn` and the run exits once the aborted turn drains, so there is no
+  between-turns window to cover.
 - **`mode.cycle`** `{back}` steps the permission mode like Shift+Tab, backwards when `back`,
   re-evaluating open approval dialogs under the new mode. `{mode}` names the mode now in
   effect and the same change announces as a `permission` event. An empty result means no gate
@@ -344,7 +345,7 @@ omitted field means absent or false.
 | `context` | `{used, window, reserve, compact, estimated}` | how full the next request is |
 | `notice` | `{text, level, key?}` | transient line |
 | `turn.end` | `{stop, steps, usage, error?}` | closes the turn with its own usage |
-| `print` | `{markdown}` | one rendered block, the form `/help` and `/usage` use |
+| `print` | `{markdown}` | one rendered block of command output outside the turn loop |
 | `entry.append` | `{entry: {id, parentId?, type, ts, data?}}` | committed transcript line, note the nesting |
 | `branch.changed` | `{from?, head, cause?}` | the head moved, causes below |
 | `status` | exactly one of `segment`, `model`, `spinning` | status-row family |
@@ -468,7 +469,7 @@ since additions are additive changes.
 - **Stop reasons** (`turn.end.stop`): `end_turn`, `tool_use`, `max_tokens`, `incomplete`,
   `aborted`, `error`, and `unknown` when nothing better is known. `turn.end.error` is set on a
   transport or context failure, which is separate from a tool's own error result.
-- **What an interrupt stopped** (`interrupt` result): `turn`, `survey`, `help`, `shell`, empty for nothing.
+- **What an interrupt stopped** (`interrupt` result): `turn`, `survey`, `help`, `model-bench`, `shell`, empty for nothing.
 - **Queue drop causes**: `interrupt`, `rewind`, `recalled`.
 - **Head-move causes** (`branch.changed.cause`): `rewind`, `fork`, `compact`. No other event may
   move a head, and only these plus appended entries change what history means.
@@ -593,8 +594,8 @@ error (`*ctl.Error`) rather than a transport failure.
 | symbol | contract |
 |---|---|
 | `Discover() ([]Instance, error)` | every live instance's registry record, sorted by session id. A corrupt or truncated file reads as absent, and nothing here dials |
-| `DiscoverLive() ([]Instance, error)` | Discover without the dead records: every instance whose recorded pid still answers signal zero past its first minute. It never dials and never collects. Removing a dead record stays the serving instances' passive sweep |
-| `InstanceDead(in Instance) bool` | the record-only liveness test: a record at least one minute old whose recorded pid fails signal zero. Anything undecidable (no usable pid, a permission error, a reused pid) reads as alive, so a caller only drops a record on proof of death |
+| `DiscoverLive() ([]Instance, error)` | Discover without the dead records: every instance passing `InstanceDead`. Never dials, never collects, and removing a dead record stays the serving instances' passive sweep |
+| `InstanceDead(in Instance) bool` | the record-only liveness test defined under Discovery. Anything undecidable (no usable pid, a permission error, a reused pid) reads as alive, so a caller only drops a record on proof of death |
 | `Resolve(target string) (matches, live []Instance, err error)` | Discovery's target-resolution order over `DiscoverLive`'s records, so both slices hold live instances only: a proven-dead record never matches, a fresh one still starting stays available. An empty target returns every live instance in both slices, a socket-path target wins outright as one record with only `Socket` filled, and a miss is an error naming the target while the second slice carries the full live set for a picker |
 | `Followable(live []Instance, sessionID, token string) []Instance` | what a reconnecting controller follows: the same token when it still serves, else a sole surviving instance of that session, else nil so several candidates never become a silent swap onto a sibling's head |
 | `SavedSessions() ([]session.Listed, error)` | every saved session under the ajent home across all workspaces through ajent's own store (`session.Store.ListAll`), most recently used first. Each row carries the workspace its transcript recorded for resume targets to derive from. A newer-format transcript still lists marked `Blocked`, one without decodable identity never lists, and opening the store creates the sessions root when missing |
@@ -624,7 +625,7 @@ context and surfaces wire refusals unchanged.
 | `State(ctx) (ctl.State, uint64, error)` | `state.get` | snapshot and its watermark |
 | `Backfill(ctx) (ctl.State, []session.Entry, uint64, error)` | `state.get` plus the file read | snapshot, branch through its head, watermark. Errors when recording is off |
 | `Submit(ctx, ctl.SubmitParams) error` | `submit` | sets `Line` and optionally `PendingID` |
-| `Interrupt(ctx) (string, error)` | `interrupt` | what stopped: `turn`, `survey`, `help`, `shell`, empty for nothing |
+| `Interrupt(ctx) (string, error)` | `interrupt` | what stopped (see Vocabularies), empty for nothing |
 | `ModeCycle(ctx, back bool) (string, error)` | `mode.cycle` | mode now in effect, empty when no gate exists |
 | `ModeSet(ctx, mode string) (string, error)` | `mode.set` | mode now in effect, and a session without a gate refuses |
 | `ToolsSet(ctx, names []string) (ctl.ToolsSetResult, error)` | `tools.set` | the tool rows after the reshape (widen-only past the first dispatched prompt) |

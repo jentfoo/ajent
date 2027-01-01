@@ -144,6 +144,7 @@ type sessionHub struct {
 	barrier   barrierModeCycler // permission gate, a cycler when wired
 	initCtl   *initController
 	helpCtl   *helpController                          // /help docs answers Esc can stop, nil without docs
+	benchCtl  *modelBenchController                    // /model-bench runs Esc can stop, nil without wiring
 	rewindTo  func(head, cause string) (string, error) // rewind/fork to an entry, ends a plan first
 	tools     *tools.Registry                          // registry the tool rows mirror
 	// console is the wired command console the settings, model and tool
@@ -685,6 +686,7 @@ const (
 	stopTurn
 	stopSurvey
 	stopHelp
+	stopBench
 	stopShell
 )
 
@@ -697,6 +699,8 @@ func (s interruptStop) String() string {
 		return "survey"
 	case stopHelp:
 		return "help"
+	case stopBench:
+		return "model-bench"
 	case stopShell:
 		return "shell"
 	default:
@@ -705,9 +709,9 @@ func (s interruptStop) String() string {
 }
 
 // Interrupt stops active work in priority order: a running turn (its queued
-// prompts recover to the editor), an /init survey, a /help answer, then a
-// staged shell command. A front end owning the turn outside the hub, as a
-// one-shot's control does, answers for the turn alone. It names what was
+// prompts recover to the editor), an /init survey, a /help answer, a /model-bench
+// run, then a staged shell command. A front end owning the turn outside the hub,
+// as a one-shot's control does, answers for the turn alone. It names what was
 // stopped. Safe from any goroutine.
 func (h *sessionHub) Interrupt() interruptStop {
 	if abort := h.turnAbortOf(); abort != nil {
@@ -724,6 +728,9 @@ func (h *sessionHub) Interrupt() interruptStop {
 	}
 	if h.helpCtl.abort() { // nil-safe: no docs wiring, nothing to stop
 		return stopHelp
+	}
+	if h.benchCtl.abort() { // nil-safe: no bench wiring, nothing to stop
+		return stopBench
 	}
 	if h.stager.Pending() {
 		h.stager.Cancel()

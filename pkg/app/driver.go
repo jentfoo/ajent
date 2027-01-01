@@ -18,6 +18,7 @@ import (
 	"github.com/jentfoo/ajent/pkg/command"
 	"github.com/jentfoo/ajent/pkg/config"
 	"github.com/jentfoo/ajent/pkg/mcp"
+	"github.com/jentfoo/ajent/pkg/modelbench"
 	"github.com/jentfoo/ajent/pkg/permit"
 	"github.com/jentfoo/ajent/pkg/refs"
 	"github.com/jentfoo/ajent/pkg/session"
@@ -672,6 +673,13 @@ func Driver(term *tui.UI, set *config.Set, reg *registry.Registry, thresholds co
 	})
 	hub.helpCtl = hctl
 	console.help = hctl
+	// the bench controller answers /model-bench from the embedded bench set on its
+	// own goroutine. Without a provider seam it is nil and the command warns.
+	mbc := newModelBenchController(modelBenchDeps{
+		ui: ui, providerFor: providers.ProviderFor, suite: modelbench.ToolClassify(),
+	})
+	hub.benchCtl = mbc
+	console.bench = mbc
 	command.RegisterBuiltins(cmds, console)
 	for _, c := range append(planCommands(ctl), initCommands(ictl)...) {
 		cmds.Register(c)

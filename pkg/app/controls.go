@@ -45,6 +45,8 @@ func interruptNotice(stopped string) string {
 		return "cancelled project survey"
 	case stopHelp.String():
 		return "cancelled help answer"
+	case stopBench.String():
+		return "cancelled model bench"
 	case stopShell.String():
 		return "cancelled shell command"
 	default:

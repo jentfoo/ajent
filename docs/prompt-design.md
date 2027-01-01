@@ -74,6 +74,7 @@ governs its assembly and use.
 | Sub-agent prompt | the child contract appended as a system snippet to every investigation, plus the empty-summary nudge |
 | Plan workflow kickoffs | the planning contract, the implementation kickoff, the review kickoff and the retry prompt |
 | Tool-call classifier (`auto`) | one-word verdict on an unverifiable shell command, fresh context |
+| `/model-bench` classifier bench | one three-way word (`read`, `read+write`, `deny`) per embedded case, fresh context, no session |
 | Staged shell results | the `!` user message: `User Ran:` / `Output:` ahead of your next prompt, while `!!` sends nothing |
 | `/help` docs answers | one isolated, tool-less Q&A over README + `docs/features/*`, separate from the session's context |
 | Controller-submitted prompts | no in-context marker, only the transcript's origin annotation |
@@ -528,6 +529,38 @@ process, network, remote service, permissions, configs, caches or credentials),
 and reading from the network alone is never enough. The tool's name, description
 and parameters are embedded verbatim so an unfamiliar MCP server can be judged
 by what it declares rather than guessed at.
+
+---
+
+## `/model-bench` classifier bench (`pkg/modelbench/prompt.go`)
+
+The bench sends every case of its embedded set of labeled shell commands as
+one fresh-context request: `ToolClassifySystem` as the system block, the bare
+command as the only user turn. The block is a **constant**: no cwd, date or
+session value enters it, so every request of every model shares one cacheable
+block. The two writable roots are named as fixed bench values
+(`/home/user/code/project` and `/tmp`), matching the dataset's absolute
+paths, so a run judges the same command the same way wherever it runs. No
+request ever sees another case's reply, so the picked models compare like
+for like. Run structure is in
+`command-design.md`.
+
+The question is three-way where the barrier's prompts are binary: `read` (no
+effect anywhere), `read+write` (every change inside the two roots) or `deny`,
+one word back. The rule text is the two production prompts merged into one
+ladder, so a model that scores well here reads the real prompts the same way,
+with one deliberate difference: the bench follows the dataset's effect-based
+labels, where a network retrieval that saves nothing and sends nothing
+sensitive is `read`, while the production `auto` prompt denies network reads
+outright as an exfiltration channel. The bench measures judgment of a
+command's effect. The production prompt sets the policy on top of it.
+
+`NormalizeLabel` maps a reply by its marker words anywhere: `deny` wins over
+write words, write over read or allow. `unsure`, a negator or nothing
+recognizable yields no verdict, never a guess, so a conflicted reply counts
+as "asked" on both sides. Reasoning is clamped off like the barrier's
+classifier, and `MaxTokens` mirrors its budget so a model that cannot switch
+thinking off still answers.
 
 ---
 

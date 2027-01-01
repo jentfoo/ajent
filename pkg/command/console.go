@@ -132,6 +132,12 @@ type Console interface {
 	// Help answers one question about ajent from its embedded documentation,
 	// rendering the answer through Print. Refused while a turn streams.
 	Help(ctx context.Context, question string) error
+	// StartModelBench benchmarks models as the permission classifier against the
+	// embedded bench set in the background, printing the report through Print
+	// when done: one after another, or all at once when concurrent. The session's
+	// model, context and state are never touched, so a turn may run alongside.
+	// It errors when a bench is already running.
+	StartModelBench(ctx context.Context, models []llm.Model, concurrent bool) error
 	// Exit signals the driver to quit.
 	Exit()
 }

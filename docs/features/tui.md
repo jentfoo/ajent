@@ -181,7 +181,7 @@ honest placeholder line naming its origin, dimensions and size:
 | Ctrl+W or Alt+Backspace | delete the word before the caret |
 | Ctrl+Y | restore what the last clear or kill removed, one level deep. Any later edit drops it |
 | Esc with text | clears the whole draft (Ctrl+Y restores) |
-| Esc on an empty editor | interrupts a running turn, or opens the rewind picker while idle (below) |
+| Esc on an empty editor | interrupts a running turn. Idle it stops an `/init` survey, a `/help` answer, a `/model-bench` run or a staged shell command, else opens the rewind picker (below) |
 | Ctrl+C | with text: clear the draft. With nothing to stop: `ctrl+c again to quit` appears and a second press inside ten seconds quits |
 | Ctrl+Z | suspend ajent, repaint on return |
 | Ctrl+L | redraw the screen (the dynamic block only, committed output untouched) |
@@ -265,9 +265,12 @@ line of the choice commits to history.
 | Enter | choose (inert while nothing matches) |
 | Esc, Ctrl+C | cancel |
 
-**Multi-select** (`/tools`): Space or Tab toggles the highlighted row, a group
-header row toggles its whole group (`[x]` all, `[ ]` none, `[~]` partial),
-typed text narrows (a space never joins it), Enter confirms, Esc cancels.
+**Multi-select** (`/tools`, `/model-bench`): Space or Tab toggles the
+highlighted row, a group header row toggles its whole group (`[x]` all, `[ ]`
+none, `[~]` partial), typed text narrows (a space never joins it), Enter
+confirms, Esc cancels. A picker may pin an option row on top, as
+`/model-bench` does with `run models concurrently`: it stays visible under
+every filter and toggles like any row, but it is not counted among the items.
 
 **Text input**: single line (newlines fold to spaces), Backspace trims one
 cluster, Ctrl+U clears, Enter submits, Esc cancels. A secret input masks every

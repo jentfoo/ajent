@@ -105,7 +105,7 @@ func TestSettingRows(t *testing.T) {
 
 	// a role model row set to "" reports the inherit value with its session source
 	t.Run("role_row_reports_inherit", func(t *testing.T) {
-		c := newFakeConsole(t)
+		c := newPinnedConsole(t)
 		assert.Nil(t, rowByKey(t, SettingRows(c), "permissions.classifierModel").Value)
 		require.NoError(t, c.settings.SetSession("permissions.classifierModel", ""))
 		row := rowByKey(t, SettingRows(c), "permissions.classifierModel")

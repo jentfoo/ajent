@@ -230,6 +230,30 @@ startup, exiting after printing the result without opening a TUI or starting a
 session. Neither surface writes to the transcript nor reaches the model, because an
 update is a build concern, not conversation content.
 
+### `/model-bench`: the classifier bench
+
+`/model-bench` is the one command whose output is a measurement of models
+rather than an answer: it runs the models you pick as the barrier's
+classifier against the embedded bench set in **`pkg/modelbench`**. The
+handler in `pkg/command` only chooses models and hands them, with the
+concurrent flag, to the `Console.StartModelBench` seam. The host's
+controller (`pkg/app/modelbench.go`) runs the bench on its own goroutine so
+the pump never waits. One bench runs at a time, a second refused rather
+than queued. Models run one after another or all at once, each case
+dispatching with bounded concurrency through `modelbench.Evaluate`, and the
+report prints through `Print` when done. A test pins every dataset case to
+reach the model classifier rather than settle in the static analyser, so an
+analyser change cannot silently bench nothing. The prompt contract is in
+`prompt-design.md`.
+
+The run is deliberately outside every session rule. Nothing of the session is
+read or written: the models under bench are request targets only, so the
+active model, `State`, the ledger and the transcript stay exactly as they
+were, and a turn may run alongside the whole bench. A submitted prompt does
+not abort it (unlike a `/help` answer). `Esc` does, through the hub's
+interrupt chain. `pkg/modelbench` imports only `llm` and `strutil`, so the
+front end supplies the provider cache and nothing else crosses the boundary.
+
 ### `/tools` and the enabled set
 
 The set only ever *widens* once this run has dispatched a prompt, because the

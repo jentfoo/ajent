@@ -144,6 +144,24 @@ func TestMultiPick(t *testing.T) {
 		assert.ElementsMatch(t, []int{0, 1}, picked) // items only, never headers
 	})
 
+	t.Run("pinned_stays_through_filter", func(t *testing.T) {
+		m := startMultiPick(t, 12, []PickItem{
+			{Label: "all at once"},
+			{Label: "read", Group: "builtin"},
+			{Label: "stat", Group: "mcp"},
+		}, MultiPickOptions{Pinned: []int{0}, Initial: []int{1}}, "all at once")
+
+		// the pinned row leads, and a filter that hides every model keeps it
+		press(t, m.pw, "mcp")
+		require.Eventually(t, func() bool { return strings.Contains(m.u.snapshot(m.v), "> [ ] all at once") }, time.Second, testPoll)
+		assert.NotContains(t, m.u.snapshot(m.v), "read")
+
+		press(t, m.pw, "\t\r") // toggle the pinned row, then confirm
+		picked, err := m.await(t)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []int{0, 1}, picked) // the hidden preselected model stays
+	})
+
 	t.Run("esc_cancels", func(t *testing.T) {
 		m := startMultiPick(t, 12, []PickItem{{Label: "read"}}, MultiPickOptions{}, "Tools")
 

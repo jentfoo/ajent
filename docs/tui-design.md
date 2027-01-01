@@ -310,7 +310,10 @@ approval `OpenDecision` dialog, all blocking and all callable from a goroutine
 that is not the input goroutine. A pick filter lists the items carrying it
 verbatim and falls back to the fuzzy subsequence match only when none do: a
 subsequence hit is scored but never thresholded, so mixing the two buries what
-was typed under rows that merely lend their letters in order.
+was typed under rows that merely lend their letters in order. A `MultiPick`
+may pin indexes (`MultiPickOptions.Pinned`): they lead the list in index
+order, never filter out and stay out of the match count, so a command can
+offer a toggle row beside the items without widening the `PickItem` shape.
 
 A secret input (`InputSecretContext`) masks every echo of its value: one bullet
 per grapheme cluster stands in on screen and the summary line committed to

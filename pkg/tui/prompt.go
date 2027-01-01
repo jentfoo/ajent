@@ -60,6 +60,7 @@ type MultiPickOptions struct {
 	Placeholder string
 	Initial     []int  // indexes selected when the list opens
 	Filter      string // initial filter text
+	Pinned      []int  // indexes kept on top, never filtered and outside the item count
 }
 
 // SelectContext is Select, abandoned when ctx ends.
@@ -120,7 +121,7 @@ func (u *UI) MultiPickContext(ctx context.Context, prompt string, items []PickIt
 	if len(items) == 0 {
 		return nil, ErrCancelled
 	}
-	s := &multiPickState{prompt: prompt, items: items, filter: opts.Filter, placeholder: opts.Placeholder, selected: make(map[int]struct{}, len(items))}
+	s := &multiPickState{prompt: prompt, items: items, filter: opts.Filter, placeholder: opts.Placeholder, selected: make(map[int]struct{}, len(items)), pinned: bulk.SliceToSet(opts.Pinned)}
 	for _, i := range opts.Initial {
 		s.selected[i] = struct{}{}
 	}
@@ -563,13 +564,16 @@ type pickRow struct {
 // multiPickState is a multi-select list narrowed by a live filter. Space/Tab
 // toggle the highlighted row, Enter confirms, Esc cancels. Typed text (other
 // than space) narrows the filter. Rows group under a navigable checkbox header
-// when PickItem.Group changes between matches.
+// when PickItem.Group changes between matches. Pinned indexes lead the list and
+// never filter out.
 type multiPickState struct {
 	prompt      string
 	placeholder string
 	items       []PickItem
 	filter      string
+	pinned      map[int]struct{}
 	picks       []pickRow // visible rows, headers included, best first
+	matches     int       // unpinned items the filter matched
 	cursor      int       // index into picks
 	selected    map[int]struct{}
 	chosen      []int // indexes into items, in item order
@@ -577,17 +581,27 @@ type multiPickState struct {
 
 // refilter recomputes the row set, keeping the order stable for equal scores.
 func (s *multiPickState) refilter() {
-	s.picks = buildRows(s.items, s.filter)
+	s.picks, s.matches = buildRows(s.items, s.filter, s.pinned)
 	s.cursor = 0
 }
 
 // buildRows orders matching items best-first with a synthetic header before each
-// group change so the list reads as grouped sections.
-func buildRows(items []PickItem, filter string) []pickRow {
+// group change so the list reads as grouped sections. Pinned indexes lead the
+// list in index order and never filter out, so they stay out of the count.
+func buildRows(items []PickItem, filter string, pinned map[int]struct{}) ([]pickRow, int) {
+	out := make([]pickRow, 0, len(items))
+	for i := range items {
+		if _, ok := pinned[i]; ok {
+			out = append(out, pickRow{item: i})
+		}
+	}
 	matches := refilterMatches(items, filter)
-	out := make([]pickRow, 0, len(matches)*2)
+	n := len(matches) - len(pinned)
 	var prev string
 	for _, idx := range matches {
+		if _, ok := pinned[idx]; ok {
+			continue
+		}
 		g := items[idx].Group
 		if g != "" && g != prev {
 			out = append(out, pickRow{group: g, item: -1})
@@ -595,12 +609,12 @@ func buildRows(items []PickItem, filter string) []pickRow {
 		}
 		out = append(out, pickRow{item: idx})
 	}
-	return out
+	return out, n
 }
 
 func (s *multiPickState) rows(t Theme, width, maxRows int) ([]string, int, int) {
 	header := t.Accent.Wrap(s.prompt) + t.Dim.Wrap("  "+strconv.Itoa(len(s.selected))+
-		" selected · "+strconv.Itoa(len(s.picks))+" of "+strconv.Itoa(len(s.items)))
+		" selected · "+strconv.Itoa(s.matches)+" of "+strconv.Itoa(len(s.items)-len(s.pinned)))
 	filterRow := t.User.Wrap(userMarker) + filterEcho(t, s.filter, s.placeholder)
 	list := listSection(t, s.cursor, len(s.picks), maxRows-pickerChrome, func(i int) string {
 		r := s.picks[i]

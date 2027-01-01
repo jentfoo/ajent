@@ -60,6 +60,12 @@ type fakeConsole struct {
 
 	helpAsks []string // questions handed to Help
 
+	benchModels [][]llm.Model    // each StartModelBench selection, in order
+	benchConc   []bool           // each StartModelBench concurrent flag
+	benchErr    error            // returned by StartModelBench when non-nil
+	multiItems  [][]tui.PickItem // items each MultiPick was offered
+	multiOpts   []tui.MultiPickOptions
+
 	copyCalls []string // texts handed to CopyClipboard
 	copyErr   error    // returned by CopyClipboard when non-nil
 
@@ -148,10 +154,12 @@ func (f *fakeConsole) Pick(_ context.Context, prompt string, items []tui.PickIte
 	return next.result, next.err
 }
 
-func (f *fakeConsole) MultiPick(_ context.Context, prompt string, _ []tui.PickItem, _ tui.MultiPickOptions) ([]int, error) {
+func (f *fakeConsole) MultiPick(_ context.Context, prompt string, items []tui.PickItem, opts tui.MultiPickOptions) ([]int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
+	f.multiItems = append(f.multiItems, items)
+	f.multiOpts = append(f.multiOpts, opts)
 	if len(f.multiPicks) == 0 {
 		return nil, tui.ErrCancelled
 	}
@@ -297,6 +305,15 @@ func (f *fakeConsole) Help(_ context.Context, question string) error {
 
 	f.helpAsks = append(f.helpAsks, question)
 	return nil
+}
+
+func (f *fakeConsole) StartModelBench(_ context.Context, models []llm.Model, concurrent bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.benchModels = append(f.benchModels, slices.Clone(models))
+	f.benchConc = append(f.benchConc, concurrent)
+	return f.benchErr
 }
 
 func (f *fakeConsole) Reload(context.Context) error {

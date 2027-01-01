@@ -156,6 +156,8 @@ Depth lives in the design docs above.
 - **`pkg/llmtext`**: display rendering of llm messages: clipboard turns, final
   answers, image placeholders (leaf, imports `llm` and strutil).
 - **`pkg/mcp`**: MCP client/server manager. It never imports tools/tui/command, and its adapters live in `pkg/app`.
+- **`pkg/modelbench`**: the `/model-bench` set: embedded tool-classify cases, the three-way
+  prompt, concurrent evaluation and the scored report. Imports only `llm` and `strutil`, never the session.
 - **`pkg/permit`**: permission barrier, importing only agent/tools and never tui.
 - **`pkg/plan`**: the `/plan` two-model workflow, never importing tools/tui/command/session.
 - **`pkg/projinit`**: `/init` scaffolding, never importing tui/command/session/subagent.

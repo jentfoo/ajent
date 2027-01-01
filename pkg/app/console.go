@@ -39,14 +39,15 @@ type uiConsole struct {
 	tools      *tools.Registry
 	commands   *command.Registry
 	rec        *session.Recorder
-	sess       *sessRec        // the open transcript, nil when recording is off
-	comp       *compactor      // nil when session recording is off
-	mcp        mcpAdapter      // the MCP server manager adapter, or nil
-	agents     agentsAdapter   // the sub-agent manager adapter, or nil
-	permit     *permit.Barrier // live permission gate, nil when tools are disabled
-	hub        *sessionHub     // control plane, rename tracking
-	help       *helpController // docs answers behind /help; nil when the build carried no docs
-	reload     reloadDeps      // what /reload re-applies beyond the fields above
+	sess       *sessRec              // the open transcript, nil when recording is off
+	comp       *compactor            // nil when session recording is off
+	mcp        mcpAdapter            // the MCP server manager adapter, or nil
+	agents     agentsAdapter         // the sub-agent manager adapter, or nil
+	permit     *permit.Barrier       // live permission gate, nil when tools are disabled
+	hub        *sessionHub           // control plane, rename tracking
+	help       *helpController       // docs answers behind /help; nil when the build carried no docs
+	bench      *modelBenchController // /model-bench runs; nil without a provider seam
+	reload     reloadDeps            // what /reload re-applies beyond the fields above
 
 	// q gates state writes against a live drain goroutine
 	q *steerQueue
@@ -537,6 +538,14 @@ func (c *uiConsole) Help(ctx context.Context, question string) error {
 	}
 	c.help.ask(ctx, question)
 	return nil
+}
+
+// StartModelBench hands the picked models to the bench controller, which runs
+// on its own goroutine. The session is never touched: the models under bench
+// are request targets only, so State, the registry's active model and the
+// ledger stay exactly as they were.
+func (c *uiConsole) StartModelBench(ctx context.Context, models []llm.Model, concurrent bool) error {
+	return c.bench.start(ctx, models, concurrent)
 }
 
 func (c *uiConsole) Exit() {

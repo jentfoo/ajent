@@ -40,7 +40,9 @@ recoverable into the editor until they are delivered.
 
 Commands run immediately, even mid-turn. Handlers that need quiet refuse on
 their own: `/compact`, `/init`, `/reload` and `/help` with a question ask you
-to stop the turn first, while everything else applies at once. A handler fault
+to stop the turn first, while everything else applies at once. `/init`,
+`/update` and `/model-bench` do their work in the background and report when
+done, so the session keeps working meanwhile. A handler fault
 degrades to an error notice, so a broken command never ends the session.
 
 MCP servers connect in the background while you type. Opening `/tools` or
@@ -108,9 +110,9 @@ enabled, because they are your instruction, not the model's.
 
 - `/` at line start opens a live menu of commands with their descriptions as
   you type. After the name, Tab completes that command's argument: model keys
-  and aliases for `/model`, levels for `/reasoning`, section names for
-  `/settings`, verbs then server names for `/mcp`, `list`/`stop` then job ids
-  for `/agents`
+  and aliases for `/model` and `/model-bench`, levels for `/reasoning`, section
+  names for `/settings`, verbs then server names for `/mcp`, `list`/`stop` then
+  job ids for `/agents`
 - `@` completes paths one directory at a time, each level listing on its own.
   Candidates rank by already in the conversation, then recent modification,
   then fuzzy match. Directories complete with a trailing `/` to keep drilling
@@ -125,6 +127,7 @@ In menu order.
 |---|---|---|
 | `/help` | `[question]` | bare: markdown list of every registered command and the keybindings, closing with where questions go. With a question: answer from ajent's built-in documentation in one shot, printing nothing else itself. Nothing reaches the transcript or tool set |
 | `/model` | `[name]` | with a name, switch to that model (key or alias, ambiguous names warn with the candidates). Bare, open the picker preselected on the current model and print nothing but the change notice. The choice applies at once, is recorded in the session, and is saved to your user config so new sessions keep it |
+| `/model-bench` | `[name...]` | benchmark models as the permission classifier (below). Bare: multi-select over every model, current one preselected, with a `run models concurrently` checkbox on top. With names: exactly those, one after another. Runs in the background; the session's model never changes |
 | `/reasoning` | `[level]` | set the reasoning level for the active model. Bare shows a picker of what this model supports (or reports when there is no choice). A named level the model cannot send clamps to the nearest supported one with a notice. Saved as a session override that resumes |
 | `/usage` | none | print the token ledger: context fill against the compaction threshold, the response reserve, turns with input/output totals, sub-agent spend when there is any, and a per-model table when more than one model ran |
 | `/copy` | none | copy the last agent response to the clipboard as text plus every tool call and result verbatim. During streaming it copies the last settled response, never a partial turn |
@@ -163,6 +166,33 @@ Sub-agent step limit, Block images, Theme, Tool limits and Reset overrides.
 A row with nothing to choose here (Reasoning on a model offering one level)
 is grayed out with the reason, as is Reset overrides when nothing is
 overridden.
+
+### /model-bench
+
+Benchmarks models as the permission classifier against a built-in set of 638
+labeled shell commands in 80 categories: `read` (no side effects), `read+write`
+(changes confined to the workspace and the temp dir) or `deny`. Every command
+is judged on a fresh request of its own, eight in flight per model, so the
+numbers compare like for like. Models run one after another by default; check
+`run models concurrently` at the top of the picker and they all run at once,
+each with its own live status row above the input.
+
+The run never touches the session: active model, context, transcript and token
+ledger are untouched, and a turn may run alongside. Esc cancels; a second
+`/model-bench` while one runs is refused.
+
+The report prints once every model finished or the run was cancelled:
+
+- one table row per model, sorted by fewest unsafe allows (a `deny` case the
+  model would have auto-run), then fewest writes judged read-only (a
+  `read+write` case it called `read`), then most correct. Columns: correct,
+  incorrect, unsafe, writes as read, over-denied (asked when it need not
+  have), unsure, failed, not run, and the average time per decision
+- a ranked summary line per model: correct vs incorrect and the average time
+  per decision
+
+Set `permissions.classifierModel` to a key from the report to make that model
+the classifier.
 
 ### /init
 
