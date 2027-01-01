@@ -112,7 +112,7 @@ reg, warnings := registry.NewRegistry(f, cache, registry.RegistryOptions{})
 
 A provider entry carries the endpoint (`api`, `baseUrl`, `apiKeyEnv` or `apiKey`, `headers`, `timeouts`, `retry`) and a `models` list. A model entry declares what discovery cannot know: `reasoning`, `contextWindow`, `maxTokens`, `input` modalities, `aliases` and per-model `compat` overrides. The struct tags on `File`, `ProviderConfig` and `ModelConfig` are the reference.
 
-`File` describes what the registry reads, so it carries no document envelope: a version field or any other key describing the file is the harness's. A harness whose file needs a key the registry does not embeds these types in its own and shadows only the field its key sits beneath, so every field the module adds later is the harness's without an edit.
+`File` describes what the registry reads, so it carries no document envelope: a version field or any other key describing the file is the harness's. A harness whose file needs a key the registry does not know embeds these types in its own envelope and shadows only the field the key sits beneath, so every field the module adds later arrives without an edit.
 
 The registry makes no request at construction. `Load` swaps in a new file and cache, `SetFile` swaps in the file alone, and both rebuild in place while keeping the active model when it still resolves. Every client held across the edit rebuilds its adapter and picks up the change on its next call.
 
@@ -231,6 +231,8 @@ if retry, after := llm.Recoverable(err); retry {
 ```
 
 `llm/loop` runs this ladder for you through `Retries` and `RetryPolicy`, and with a `Compact` hook set it shrinks and retries an overflow itself.
+
+Two rejections take more than a resend. `IsMessageShape` reports a 4xx rejecting the message array itself, a shape `Prepare` does not model: drop the offending turn and retry once. An `APIError` may carry a `Hint` naming the config setting that fixes a rejection the provider's own message does not explain.
 
 ## Turn kernel
 

@@ -8,9 +8,7 @@ A very lightweight, minimal CLI coding agent interface written in Go.
 
 <img width="640" height="380" alt="demo" src="https://github.com/user-attachments/assets/629b7935-b2d8-46c5-b0d5-2f9c62220e89" />
 
-The project is deliberately opinionated. It trims the UI to maximize working space and makes firm choices about things like sub-agents and tool barriers. Those opinions are an ongoing exploration of CLI agent ergonomics, so expect them to shift as the project evolves.
-
-Feedback is welcome. Please open issues if you have any suggestions or comments.
+`ajent` is deliberately opinionated. It trims the UI to maximize working space and makes firm choices about things like sub-agents and tool barriers. Those opinions are an ongoing exploration of CLI agent ergonomics, so expect them to shift as the project evolves.
 
 ## Install
 
@@ -34,7 +32,7 @@ If you need help, just ask in a session:
 You may like `ajent` if:
   * You care about copy and paste out of your terminal more than a pretty TUI.
   * You like permission choices that are basically "read anything", "write anything" or "do anything".
-  * You use open models, which benefit from minimized context usage, flexible tool handling, and a variety of providers.
+  * You use open models, which benefit from minimized context usage and flexible tool handling.
 
 ### TUI
 
@@ -73,11 +71,11 @@ Sub-agents only function in a read only form. They exist only to keep the main c
 
 `AGENTS.md` in the working directory (and `~/.ajent/AGENTS.md` for habits you want everywhere) is read at startup and injected into every turn's system prompt. Editing it applies on the next start, or at a `/reload` between turns.
 
-`/init` writes that file for you. It reads the project's `README*` itself, then fans the build and the codebase out to read-only sub-agents in parallel. One surveying job covers the Makefile, CI config and `CONTRIBUTING.md`, and one to four split the tree between them, scaled to its size and balanced by where the code actually is. Their summaries come back as ordinary tool results, and a single turn distills them into `AGENTS.md`. The write goes through the normal permission barrier, so you see the diff and approve it like any other. Run `/init` again later and it corrects the existing file against a fresh survey rather than replacing it. Esc cancels a survey in progress.
+`/init` writes that file for you. It reads the project's `README*` itself, then fans the build and the codebase out to read-only sub-agents in parallel. Their summaries come back as ordinary tool results, and a single turn distills them into `AGENTS.md`. The write goes through the normal permission barrier, so you see the diff and approve it like any other. Run `/init` again later and it corrects the existing file against a fresh survey rather than replacing it. Esc cancels a survey in progress.
 
 ### Tools
 
-MCP and other tools are loaded on the first message (using `/tools`). Once a tool is loaded it can't be unloaded, however we do allow adding tools later at the cost of a cache miss.
+MCP and other tools are loaded on the first message (using `/tools`). Once a tool is loaded it can't be unloaded, however we do allow adding tools later at the cost of a cache miss. MCP servers are configured in `~/.ajent/mcp.json` (see [mcp feature docs](docs/features/mcp.md)).
 
 ### Images
 
@@ -187,7 +185,7 @@ The host defaults to `localhost:8080`, and discovery fills in the model's name a
 
 This file holds everything else: which model starts a session, how the agent behaves, what the barrier allows, and how the UI looks. It is one of several layers resolved lowest-to-highest (default → `~/.ajent/config.json` (user) → `<workspace>/.ajent/config.json` (project) → `AJENT_*` env vars → command-line flags).
 
-Any scalar key at dotted path `p.q.r` binds to the environment variable `AJENT_P_Q_R`, so `permissions.mode` is `AJENT_PERMISSIONS_MODE`.
+Every config key also binds an `AJENT_*` environment variable, so a value can be set for one off runs. A dotted config scalar `p.q.r` binds to the environment variable `AJENT_P_Q_R` (for example `permissions.mode` is `AJENT_PERMISSIONS_MODE`). See [config feature docs](docs/features/config.md) for the full key reference and more details.
 
 ```jsonc
 {
@@ -215,7 +213,7 @@ The top-level blocks:
   * `agent.systemPrompt` - replaces ajent's default prose guidance in the system prompt (the opening sentence and the two guideline bullets) when set. Environment facts, project instructions (`AGENTS.md`) and extension snippets still follow, since tools depend on them, and a trailing newline is trimmed. The CLI flag `--system <text>` sets it for one run.
   * `tools.enabled` and `tools.limits` - which built-ins start enabled (defaults are just `read`, `write`, `edit`, `bash`) and per-tool output bounds (`lines`/`bytes` for bash, read, find, grep, ls, git, other, refInject, refTotal, with `git` covering all four `git_*` readers).
   * `tools.shellCommands` - extra shell commands the `bash` tool description may advertise, alongside a built-in set (`ls`, `grep`, `find`, `diff`, `wc`). A name is advertised only if it exists on PATH and is not refused by `permissions.deniedCommands`.
-  * `tools.diffEcho` - when the `write`/`edit` tool responses echo a unified diff of the change: `never`, `validate` (default), `overwrite` (`write`'s displaced-content diff only) or `always`. `AJENT_TOOLS_DIFFECHO=never` sets it for a single run.
+  * `tools.diffEcho` - when the `write`/`edit` tool responses echo a unified diff of the change: `never`, `validate` (default), `overwrite` (`write`'s displaced-content diff only) or `always`.
   * `permissions.mode` - the interactive barrier mode: `allow-read` (default), `auto`, `auto+write`, `allow-all`, or `block-all`. See Tool Barriers above, since Shift+Tab or Shift+←/→ cycles it for the session only.
   * `permissions.headlessMode` - the one-shot (`-p` or piped) barrier mode, `auto+write` when unset. Kept separate from `mode` because unattended sessions gate so differently.
   * `permissions.classifierModel` - the model judging `auto` and `auto+write` tool calls, the session model when unset or `default`.
@@ -223,11 +221,11 @@ The top-level blocks:
   * `compaction.auto` / `threshold` - whether automatic context reduction is on, and the fraction of the window (or an absolute token count) at which it fires, default 0.8. `auto: false` stops the automatic trigger only: `/compact` still works, and an overflow still recovers. A model that sets its own `compactThreshold` in `models.json` keeps it, and `threshold` is the default for the ones that do not.
   * `compaction.minSteps` / `verbatimFraction` - how much recent work a compaction keeps byte-exact. A *step* is one assistant message plus the tool results it produced. At least `minSteps` of them survive whatever they weigh (default 2), extended with older steps while the kept region stays within `verbatimFraction` of the compaction point (default 0.1). Nothing in that region is ever stubbed, elided or thinning-stripped, and everything older is replaced by a single structured summary. Every trigger keeps the same band.
   * `subagent.model` / `maxConcurrent` / `maxPollWait` / `maxSteps` - subagent specific configuration allows you to set a different model, as well as control concurrency and expected speed for running on local hardware.
-  * `images.block` - when true, no image block reaches the model: pastes, `@file.png` references and tool images all become an `Image reading is disabled.` text note. Off by default, and `/settings` can flip it for the session, while `AJENT_IMAGES_BLOCK=true` sets it for a single run.
-  * `control.enabled` - turn on the local control socket (see Control socket below). Off by default, restart to change it.
+  * `images.block` - when true, no image block reaches the model: pastes, `@file.png` references and tool images all become an `Image reading is disabled.` text note. Off by default, and `/settings` can flip it for the session.
+  * `control.enabled` - turn on the local control socket (see [control socket feature docs](docs/features/sessions.md#control-socket)). Off by default, restart to change it.
   * `control.oneshot` - give one-shot (`-p`, piped) runs a control socket too: discovery records, observers, mid-turn steering from submit and the interrupt that stops the run while the turn runs. Off by default.
   * `ui.render`, `ui.theme` - paint mode (`auto`, `inline`, `alt`, `plain`) and palette.
-  * `ui.color` - color depth: `auto` (default), `none`, `basic`, `256` or `true`. `auto` reads `TERM` and `COLORTERM`. Any other value names the depth outright. That is the way out if your terminal is classified badly, since `256` turns on syntax highlighting where detection was too conservative and `none` turns color off entirely. `AJENT_UI_COLOR=none` sets it for a single run.
+  * `ui.color` - color depth: `auto` (default), `none`, `basic`, `256` or `true`. `auto` reads `TERM` and `COLORTERM`. Any other value names the depth outright. That is the way out if your terminal is classified badly, since `256` turns on syntax highlighting where detection was too conservative and `none` turns color off entirely.
   * `ui.keymap` - which keys submit the prompt and which insert a newline. Defaults to `submit: ["enter"]` and `newline: ["ctrl+j", "alt+enter"]`. To make Enter insert a newline and Alt+Enter send, set `keymap: { "submit": ["alt+enter"], "newline": ["enter"] }`. An invalid keymap warns and falls back to the defaults at startup.
   * `disableUpdateCheck` - turn off the startup update-available notice. Off by default, and a fork install or an offline machine that does not want to nag can set this once in the user layer.
 
@@ -281,8 +279,5 @@ Sessions are normally identified by an opaque id, and `--resume` takes the full 
 
 `--delete <id|name>` removes one saved session from disk, resolving its target exactly as `--resume` does. A session another ajent instance still holds live refuses the delete, naming the count. `--delete --force` removes it anyway. `--delete-old` sweeps the tail: it deletes every **unnamed** session in the workspace that has not been used in over 28 days (`--delete-old 7` for a different window), listing what it will remove and asking to confirm first. A name marks a session as worth keeping, so `--delete-old` never touches one, and sessions a running instance holds are listed as skipped rather than deleted. Both flags act on the current workspace only, and both exit without starting a session.
 
-The `-p/--prompt` flags turn the interactive agent into a scriptable one shot. Piping stdin or stdout takes the same path, so `echo "question" | ajent` runs one turn and exits, the pipe standing in for `--prompt`. Bare `--resume` still wants its interactive picker, so a piped run refuses it (exit code 1) instead of silently starting a fresh transcript. Scripts should name the session (`--resume <id|name>`) or use `--continue`. There is no dialog in headless mode, so without a scope flag the barrier runs at **auto+write** (`permissions.headlessMode` overrides, and a scope flag overrides both): workspace-confined writes run free, and anything else the static analysis cannot verify is model-classified, its verdict final. Scope flags (`--allow-all`, `--read-only`, `--allow-auto`, `--allow-autowrite`, `--no-tools`) are mutually exclusive. `--allow-tools` pre-grants an "allow for session": a tool name (`--allow-tools write`, writers included), `bash` for any nameable shell call, or a bare word for bash commands with that head (`--allow-tools python3`). A nameable bash call no grant covers is still model-reviewed under the auto scopes, and a line static analysis cannot parse (redirect, substitution) refuses outright. `--deny-tools` withholds tools. `--no-tools` withholds the whole set, built-ins and MCP alike, so a scripted helper can guarantee the model answers from its prompt alone (`--read-only` is not that guarantee, it still offers every verifiably read-only tool). A refusal in a one-shot reads `permission not given`, so a script never prompts and never hangs on a dialog.
+The `-p/--prompt` flags turn the interactive agent into a scriptable one shot. Piping stdin or stdout takes the same path, so `echo "question" | ajent` runs one turn and exits, the pipe standing in for `--prompt`. Bare `--resume` still wants its interactive picker, so a piped run refuses it (exit code 1) instead of silently starting a fresh transcript. Scripts should name the session (`--resume <id|name>`) or use `--continue`. There is no dialog in headless mode, so without a scope flag the barrier runs at **auto+write** and a refusal prints `permission not given` rather than hanging on a prompt. See [one-shot feature docs](docs/features/cli.md#headless-one-shots) for full details on tool control, json output, and other configuration and usage options.
 
-## Control socket
-
-Setting `"control": { "enabled": true }` exposes the running session on a local unix socket, `~/.ajent/control/<session-id>/<token>.sock`, so another program can watch it live: streaming output, tool activity, notices and every dialog the session opens are announced as it happens, and the transcript can be read back to reconcile. A controller that claims the control seat (`attach`) can also drive the session with the same authority as the keyboard: submitting prompts, commands and shell lines, answering dialogs (approval prompts included), interrupting and ending it. Only one connection holds the seat; everyone else is a read-only observer. It is **off by default** and same-user local only (the socket and its directory are locked to your account), so enabling it shares nothing beyond your own account. Each serving instance owns its own socket and registry file under the session's directory, so two ajent processes can serve one session side by side without fighting, and a killed instance's files are collected the next time an ajent instance starts.
