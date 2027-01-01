@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-analyze/bulk"
 	"github.com/jentfoo/ajent/pkg/strutil"
 	"github.com/rivo/uniseg"
 	"github.com/stretchr/testify/assert"
@@ -153,6 +154,56 @@ func TestRefilterMatches(t *testing.T) {
 		}
 		assert.Equal(t, []int{1, 0}, refilterMatches(ranked, "opus"))
 	})
+}
+
+func TestBuildRows(t *testing.T) {
+	t.Parallel()
+
+	items := []PickItem{
+		{Label: "pinned row"},
+		{Label: "read", Group: "builtin"},
+		{Label: "stat", Group: "mcp"},
+	}
+
+	tests := []struct {
+		name    string
+		filter  string
+		pinned  map[int]struct{}
+		want    []pickRow
+		matches int
+	}{
+		{
+			name:    "empty_filter_groups_everything",
+			want:    []pickRow{{item: 0}, {group: "builtin", item: -1}, {item: 1}, {group: "mcp", item: -1}, {item: 2}},
+			matches: 3,
+		},
+		{
+			name:    "pinned_keeps_the_count",
+			pinned:  bulk.SliceToSet([]int{0}),
+			want:    []pickRow{{item: 0}, {group: "builtin", item: -1}, {item: 1}, {group: "mcp", item: -1}, {item: 2}},
+			matches: 2,
+		},
+		{
+			name:    "pinned_survives_filter_miss",
+			filter:  "zzz",
+			pinned:  bulk.SliceToSet([]int{0}),
+			want:    []pickRow{{item: 0}},
+			matches: 0,
+		},
+		{
+			name:    "filter_hides_the_other_group",
+			filter:  "stat",
+			want:    []pickRow{{group: "mcp", item: -1}, {item: 2}},
+			matches: 1,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, matches := buildRows(items, tc.filter, tc.pinned)
+			assert.Equal(t, tc.want, rows)
+			assert.Equal(t, tc.matches, matches)
+		})
+	}
 }
 
 func TestListSection(t *testing.T) {

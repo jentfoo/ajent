@@ -176,11 +176,11 @@ func TestProviderSetup(t *testing.T) {
 		stubProbe(t, llmconfig.CacheEntry{}, errors.New("refused"))
 		st := stubFiles(t, config.ModelsFile{})
 		c.picks = []fakePick{{result: pickName("lmstudio")}}
-		c.inputs = []string{"http://192.168.1.100:1234/v1"}
+		c.inputs = []string{"http://192.0.2.100:1234/v1"}
 
 		require.NoError(t, ProviderSetup(t.Context(), c))
 
-		assert.Equal(t, "http://192.168.1.100:1234/v1", st.saved.Providers["lmstudio"].BaseURL)
+		assert.Equal(t, "http://192.0.2.100:1234/v1", st.saved.Providers["lmstudio"].BaseURL)
 		assert.Empty(t, st.saved.DefaultModel)
 	})
 
@@ -189,11 +189,11 @@ func TestProviderSetup(t *testing.T) {
 		stubProbe(t, llmconfig.CacheEntry{}, errors.New("refused"))
 		st := stubFiles(t, config.ModelsFile{})
 		c.picks = []fakePick{{result: pickName("lmstudio")}}
-		c.inputs = []string{"http://192.168.1.100:1234"}
+		c.inputs = []string{"http://192.0.2.100:1234"}
 
 		require.NoError(t, ProviderSetup(t.Context(), c))
 
-		assert.Equal(t, "http://192.168.1.100:1234/v1", st.saved.Providers["lmstudio"].BaseURL)
+		assert.Equal(t, "http://192.0.2.100:1234/v1", st.saved.Providers["lmstudio"].BaseURL)
 	})
 
 	t.Run("scheme_less_local_url_defaults_to_http", func(t *testing.T) {
@@ -201,11 +201,11 @@ func TestProviderSetup(t *testing.T) {
 		stubProbe(t, llmconfig.CacheEntry{}, errors.New("refused"))
 		st := stubFiles(t, config.ModelsFile{})
 		c.picks = []fakePick{{result: pickName("llamacpp")}}
-		c.inputs = []string{"192.168.1.100:8080"}
+		c.inputs = []string{"192.0.2.100:8080"}
 
 		require.NoError(t, ProviderSetup(t.Context(), c))
 
-		assert.Equal(t, "http://192.168.1.100:8080", st.saved.Providers["llamacpp"].BaseURL)
+		assert.Equal(t, "http://192.0.2.100:8080", st.saved.Providers["llamacpp"].BaseURL)
 	})
 
 	t.Run("scheme_less_custom_url_defaults_to_http", func(t *testing.T) {

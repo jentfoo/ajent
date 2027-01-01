@@ -153,7 +153,12 @@ func TestMultiPick(t *testing.T) {
 
 		// the pinned row leads, and a filter that hides every model keeps it
 		press(t, m.pw, "mcp")
-		require.Eventually(t, func() bool { return strings.Contains(m.u.snapshot(m.v), "> [ ] all at once") }, time.Second, testPoll)
+		// the pinned row is already on screen pre-filter, so the wait needs the
+		// filter's effect too: a hidden row must have vanished first
+		require.Eventually(t, func() bool {
+			snap := m.u.snapshot(m.v)
+			return strings.Contains(snap, "> [ ] all at once") && !strings.Contains(snap, "read")
+		}, time.Second, testPoll)
 		assert.NotContains(t, m.u.snapshot(m.v), "read")
 
 		press(t, m.pw, "\t\r") // toggle the pinned row, then confirm

@@ -217,7 +217,7 @@ func TestResolveModel(t *testing.T) {
 	base := flavorDefaults[llm.FlavorLMStudio].caps
 	tagCtx := modelContext{
 		provider: "lmstudio", dialect: llm.DialectOpenAICompletions,
-		baseURL: resolveBaseURL("http://192.168.1.100:1111/v1", flavorDefaults[llm.FlavorLMStudio].baseURL),
+		baseURL: resolveBaseURL("http://192.0.2.100:1111/v1", flavorDefaults[llm.FlavorLMStudio].baseURL),
 	}
 
 	t.Run("copies_declared_fields", func(t *testing.T) {
@@ -340,7 +340,7 @@ func TestResolveModel(t *testing.T) {
 
 	t.Run("base_url_falls_back_to_the_provider", func(t *testing.T) {
 		got := resolveModel(tagCtx, base, nil, config.ModelConfig{ID: "m1"})
-		assert.Equal(t, "http://192.168.1.100:1111/v1", got.BaseURL)
+		assert.Equal(t, "http://192.0.2.100:1111/v1", got.BaseURL)
 	})
 
 	t.Run("sampling_params_fold_into_the_body_escape_hatch", func(t *testing.T) {

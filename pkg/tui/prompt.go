@@ -595,13 +595,12 @@ func buildRows(items []PickItem, filter string, pinned map[int]struct{}) ([]pick
 			out = append(out, pickRow{item: i})
 		}
 	}
-	matches := refilterMatches(items, filter)
-	n := len(matches) - len(pinned)
+	matches := bulk.SliceFilterInPlace(func(idx int) bool {
+		_, ok := pinned[idx]
+		return !ok
+	}, refilterMatches(items, filter)) // pinned never filter out, so a pinned miss must not drag the count negative
 	var prev string
 	for _, idx := range matches {
-		if _, ok := pinned[idx]; ok {
-			continue
-		}
 		g := items[idx].Group
 		if g != "" && g != prev {
 			out = append(out, pickRow{group: g, item: -1})
@@ -609,7 +608,7 @@ func buildRows(items []PickItem, filter string, pinned map[int]struct{}) ([]pick
 		}
 		out = append(out, pickRow{item: idx})
 	}
-	return out, n
+	return out, len(matches)
 }
 
 func (s *multiPickState) rows(t Theme, width, maxRows int) ([]string, int, int) {

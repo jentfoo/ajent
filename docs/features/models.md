@@ -46,7 +46,7 @@ The loader is deliberately lenient:
   "defaultModel": "lmstudio/deepseek-v4-flash",   // what a fresh session picks
   "providers": {
     "lmstudio": {
-      "baseUrl": "http://192.168.1.100:1111/v1",
+      "baseUrl": "http://192.0.2.100:1111/v1",
       "api": "openai-completions",
       "timeouts": { "idle": "0s" },
       "models": [ /* ... */ ]

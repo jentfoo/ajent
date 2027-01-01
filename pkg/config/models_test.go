@@ -40,7 +40,7 @@ func TestLoadModelsFile(t *testing.T) {
 
 		require.Len(t, f.Providers, 2)
 		lms := f.Providers["lmstudio"]
-		assert.Equal(t, "http://192.168.1.100:1111/v1", lms.BaseURL)
+		assert.Equal(t, "http://192.0.2.100:1111/v1", lms.BaseURL)
 		assert.Equal(t, llm.DialectOpenAICompletions, lms.API)
 		assert.Equal(t, "lmstudio", lms.APIKey)
 		require.Len(t, lms.Models, 3)
