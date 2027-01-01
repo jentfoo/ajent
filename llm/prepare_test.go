@@ -1327,6 +1327,28 @@ func TestPrepareUserOpener(t *testing.T) {
 		assert.Same(t, &in[0], &out[0]) // clean lists share the caller's slice
 	})
 
+	t.Run("system_head_user_untouched", func(t *testing.T) {
+		in := []Message{Text(RoleSystem, "rules"), Text(RoleUser, "q")}
+		out := repairUserOpener(in, m.Caps, nil)
+		assert.Equal(t, in, out)
+	})
+
+	t.Run("system_head_opener_after_system", func(t *testing.T) {
+		in := []Message{Text(RoleSystem, "rules"), Text(RoleAssistant, "hi")}
+		out := repairUserOpener(in, m.Caps, nil)
+		require.Len(t, out, 3)
+		assert.Equal(t, RoleSystem, out[0].Role)
+		assert.Equal(t, RoleUser, out[1].Role)
+		assert.Equal(t, BlockList{TextBlock{Text: userOpener}}, out[1].Content)
+		assert.Equal(t, RoleAssistant, out[2].Role)
+	})
+
+	t.Run("system_only_untouched", func(t *testing.T) {
+		in := []Message{Text(RoleSystem, "rules")}
+		out := repairUserOpener(in, m.Caps, nil)
+		assert.Equal(t, in, out)
+	})
+
 	t.Run("empty_list_untouched", func(t *testing.T) {
 		out := Prepare(Request{Model: m}).Messages
 		assert.Empty(t, out)

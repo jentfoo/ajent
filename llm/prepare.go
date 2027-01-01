@@ -854,17 +854,32 @@ func trHasText(content BlockList) bool {
 
 // repairUserOpener leads an assistant-first history with one synthetic user
 // turn when the target requires it, since qwen-class chat templates scan for a
-// user query and raise when none precedes the first assistant message. Only the
-// head matters: transcripts never hold system messages, the compat builders
-// emit theirs as the first wire message themselves, liftSystem has already
-// moved a leading one into System on the dialects that carry it as a field, and
-// foldSystem has merged every later one into the leading prompt.
+// user query and raise when none precedes the first assistant message. The
+// opener lands after any leading run of system messages: on a dialect that
+// carries the prompt as a role a leading system message is the legal head, and
+// the template needs it first. Only the first non-system message matters:
+// liftSystem has already moved a leading one into System on the dialects that
+// carry it as a field, and foldSystem has merged every later one into the
+// leading prompt.
 func repairUserOpener(msgs []Message, caps Capabilities, rec *Report) []Message {
-	if !caps.RequiresUserOpener || len(msgs) == 0 || msgs[0].Role == RoleUser {
+	if !caps.RequiresUserOpener || len(msgs) == 0 {
+		return msgs
+	}
+	head := 0
+	for head < len(msgs) && msgs[head].Role == RoleSystem {
+		head++
+	}
+	if head >= len(msgs) || msgs[head].Role == RoleUser {
 		return msgs
 	}
 	reportAdd(rec, Change{Kind: ChangeUserOpenerInjected, Text: userOpener})
-	return bulk.SlicePrepend(Text(RoleUser, userOpener), msgs)
+	if head == 0 {
+		return bulk.SlicePrepend(Text(RoleUser, userOpener), msgs)
+	}
+	out := make([]Message, 0, len(msgs)+1)
+	out = append(out, msgs[:head]...)
+	out = append(out, Text(RoleUser, userOpener))
+	return append(out, msgs[head:]...)
 }
 
 // repairUserTail closes a history that ends on tool results with one synthetic
